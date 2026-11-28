@@ -83,3 +83,60 @@ export function splitFeeds<T extends { key: string }>(cells: readonly T[], large
     rest: cells.filter((cell) => cell !== chosen)
   };
 }
+
+/** The height of the name line under a picture, in pixels. style.css uses the same. */
+export const NAME_LINE = 28;
+/** The space between two grid tiles, in pixels. style.css uses the same. */
+export const GRID_GAP = 8;
+/** The narrowest grid tile. With more tiles, the rows keep this size and scroll. */
+export const MIN_TILE_WIDTH = 120;
+// The grid plans each tile for a 16:9 picture. A picture of another shape
+// then fits inside its tile, as in the large view.
+const TILE_RATIO = 16 / 9;
+
+export type GridFit = {
+  columns: number;
+  // The size of each tile, with its name line, in whole pixels.
+  tileWidth: number;
+  tileHeight: number;
+  // The width of one full row of tiles with the gaps between them.
+  rowWidth: number;
+};
+
+/**
+ * The grid for `count` tiles in a space of `width` by `height` pixels (the
+ * grid's content box). It takes the number of columns that gives the
+ * largest tiles that all fit, so the tiles shrink when the space gets
+ * smaller, for example when the device panel opens. When even the best fit
+ * is narrower than `MIN_TILE_WIDTH`, the tiles keep that width and the grid
+ * scrolls. Null when there is no tile or no space to measure yet.
+ */
+export function gridFit(count: number, width: number, height: number): GridFit | null {
+  const tiles = Math.floor(count);
+  if (!(tiles >= 1) || !(width > 0) || !(height > 0) || !Number.isFinite(width) || !Number.isFinite(height)) {
+    return null;
+  }
+  let columns = 1;
+  let tile = -Infinity;
+  for (let next = 1; next <= tiles; next += 1) {
+    const rows = Math.ceil(tiles / next);
+    const byWidth = (width - (next - 1) * GRID_GAP) / next;
+    const byHeight = ((height - (rows - 1) * GRID_GAP) / rows - NAME_LINE) * TILE_RATIO;
+    const size = Math.min(byWidth, byHeight);
+    if (size > tile) {
+      columns = next;
+      tile = size;
+    }
+  }
+  if (tile < MIN_TILE_WIDTH) {
+    columns = Math.max(1, Math.min(tiles, Math.floor((width + GRID_GAP) / (MIN_TILE_WIDTH + GRID_GAP))));
+    tile = Math.max(MIN_TILE_WIDTH, (width - (columns - 1) * GRID_GAP) / columns);
+  }
+  const tileWidth = Math.floor(tile);
+  return {
+    columns,
+    tileWidth,
+    tileHeight: Math.floor(tileWidth / TILE_RATIO) + NAME_LINE,
+    rowWidth: columns * tileWidth + (columns - 1) * GRID_GAP
+  };
+}

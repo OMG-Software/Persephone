@@ -100,6 +100,25 @@ already has.
   a camera that is on, so it applies at once (ADR-0059, and
   [ADR-0070](0070-choose-the-camera-send-resolution.md), proposed).
 
+### Amendment of 28 November 2026 (proposed, needs owner approval)
+
+* The owner found that the open device panel took about half of the call
+  window, and that the video did not shrink to fit the rest. The panel now
+  puts its controls in columns, each label above its control, with the notes
+  under them. It is at most 220 pixels high; more content scrolls inside it.
+  Its head has the refresh button and its own close button. That button
+  closes the panel as the settings button and Escape do, and the focus
+  returns to the settings button.
+* The grid now fits its space. `gridFit` in `frontend/src/callView.ts`
+  takes the number of columns that gives the largest tiles that all fit the
+  grid's measured space. It plans each tile for a 16:9 picture and its name
+  line; a picture of another shape fits inside its tile. A tile narrower
+  than 120 pixels is hard to see, so with more tiles than that allows the
+  tiles keep that width and the grid scrolls. The small tiles of the large
+  view also shrink with a low stage: each picture is at most a quarter of
+  the stage's height, and at least 96 pixels wide.
+* Only CSS sizes change. The core sends the same pictures as before.
+
 ### Positive Consequences
 
 * A viewer can read a shared screen or watch one person at a larger size.

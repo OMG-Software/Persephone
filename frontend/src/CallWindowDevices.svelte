@@ -5,7 +5,9 @@
   import { DevicePanel } from './callDevicePanel';
   import CallVideoEffects from './CallVideoEffects.svelte';
   import CallVideoQualitySelect from './CallVideoQuality.svelte';
+  import Icon from './Icon.svelte';
   import {
+    DEVICES_CLOSE_LABEL,
     DEVICES_PANEL_LABEL,
     EFFECT_REFUSED_TEXT,
     NO_VIDEO_EFFECT,
@@ -33,10 +35,13 @@
   // is the call status's: the worker answers after the save's reply, so
   // only the status has its refusal. The send resolution (ADR-0070) goes
   // through the same queue; a camera that is on restarts in the core.
+  // `onclose` is the panel's own close button; the parent's settings button
+  // and Escape also close it.
   let {
     change = null,
-    effectRefused = false
-  }: { change?: CallDeviceChange | null; effectRefused?: boolean } = $props();
+    effectRefused = false,
+    onclose = () => {}
+  }: { change?: CallDeviceChange | null; effectRefused?: boolean; onclose?: () => void } = $props();
 
   let recording = $state('');
   let playout = $state('');
@@ -89,60 +94,83 @@
 </script>
 
 <section id="call-window-devices" class="call-window-devices" aria-label={DEVICES_PANEL_LABEL}>
-  <h2>{DEVICES_PANEL_LABEL}</h2>
-  {#if devices && !devices.supported}
-    <p class="note">{devicesNote(devices)}</p>
-  {:else}
-    <label for="call-window-microphone">Microphone</label>
-    <select id="call-window-microphone" class="field" disabled={!devices || view.loading} bind:value={recording} onchange={save}>
-      {#each recordingOptions as option (option.value)}
-        <option value={option.value}>{option.label}</option>
-      {/each}
-    </select>
-    <label for="call-window-speaker">Speaker</label>
-    <select id="call-window-speaker" class="field" disabled={!devices || view.loading} bind:value={playout} onchange={save}>
-      {#each playoutOptions as option (option.value)}
-        <option value={option.value}>{option.label}</option>
-      {/each}
-    </select>
-    <label for="call-window-camera">Camera</label>
-    <select id="call-window-camera" class="field" disabled={!devices || view.loading} bind:value={camera} onchange={save}>
-      {#each cameraOptions as option (option.value)}
-        <option value={option.value}>{option.label}</option>
-      {/each}
-    </select>
-    <CallVideoQualitySelect
-      bind:quality={videoQuality}
-      disabled={!devices || devices.unreadable || view.loading}
-      prefix="call-window"
-      onsave={saveQuality}
-    />
-    <CallVideoEffects
-      bind:effect={videoEffect}
-      bind:mirror
-      available={devices?.backgroundEffects ?? false}
-      disabled={!devices || devices.unreadable || view.loading}
-      prefix="call-window-effect"
-      heading="h3"
-      onsave={saveEffect}
-    />
-    {#if effectRefused}
-      <p class="note" role="status">{EFFECT_REFUSED_TEXT}</p>
-    {/if}
-    {#if effectView.failure}
-      <p class="error" role="alert">{effectView.failure}</p>
-    {/if}
-    {#if qualityView.failure}
-      <p class="error" role="alert">{qualityView.failure}</p>
+  <header class="call-window-devices-head">
+    <h2>{DEVICES_PANEL_LABEL}</h2>
+    {#if !devices || devices.supported}
+      <button
+        type="button"
+        class="secondary"
+        disabled={view.loading || view.saving || effectView.saving || qualityView.saving}
+        onclick={() => void panel.load()}
+      >
+        {view.loading ? 'Looking for devices…' : 'Refresh devices'}
+      </button>
     {/if}
     <button
       type="button"
-      class="secondary"
-      disabled={view.loading || view.saving || effectView.saving || qualityView.saving}
-      onclick={() => void panel.load()}
+      class="secondary call-window-devices-close"
+      aria-label={DEVICES_CLOSE_LABEL}
+      title={DEVICES_CLOSE_LABEL}
+      onclick={onclose}
     >
-      {view.loading ? 'Looking for devices…' : 'Refresh devices'}
+      <Icon name="close" />
     </button>
+  </header>
+  {#if devices && !devices.supported}
+    <p class="note">{devicesNote(devices)}</p>
+  {:else}
+    <!-- Each label and its control share a `.call-field`, so the panel can
+         put the controls in columns and the notes under them (style.css). -->
+    <div class="call-window-devices-fields">
+      <div class="call-field">
+        <label for="call-window-microphone">Microphone</label>
+        <select id="call-window-microphone" class="field" disabled={!devices || view.loading} bind:value={recording} onchange={save}>
+          {#each recordingOptions as option (option.value)}
+            <option value={option.value}>{option.label}</option>
+          {/each}
+        </select>
+      </div>
+      <div class="call-field">
+        <label for="call-window-speaker">Speaker</label>
+        <select id="call-window-speaker" class="field" disabled={!devices || view.loading} bind:value={playout} onchange={save}>
+          {#each playoutOptions as option (option.value)}
+            <option value={option.value}>{option.label}</option>
+          {/each}
+        </select>
+      </div>
+      <div class="call-field">
+        <label for="call-window-camera">Camera</label>
+        <select id="call-window-camera" class="field" disabled={!devices || view.loading} bind:value={camera} onchange={save}>
+          {#each cameraOptions as option (option.value)}
+            <option value={option.value}>{option.label}</option>
+          {/each}
+        </select>
+      </div>
+      <CallVideoQualitySelect
+        bind:quality={videoQuality}
+        disabled={!devices || devices.unreadable || view.loading}
+        prefix="call-window"
+        onsave={saveQuality}
+      />
+      <CallVideoEffects
+        bind:effect={videoEffect}
+        bind:mirror
+        available={devices?.backgroundEffects ?? false}
+        disabled={!devices || devices.unreadable || view.loading}
+        prefix="call-window-effect"
+        heading="h3"
+        onsave={saveEffect}
+      />
+      {#if effectRefused}
+        <p class="note" role="status">{EFFECT_REFUSED_TEXT}</p>
+      {/if}
+      {#if effectView.failure}
+        <p class="error" role="alert">{effectView.failure}</p>
+      {/if}
+      {#if qualityView.failure}
+        <p class="error" role="alert">{qualityView.failure}</p>
+      {/if}
+    </div>
   {/if}
   {#if result !== ''}
     <p class="note" role="status">{result}</p>

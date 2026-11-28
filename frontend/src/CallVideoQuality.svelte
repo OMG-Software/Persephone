@@ -20,17 +20,21 @@
   } = $props();
 </script>
 
-<label for="{prefix}-quality">{VIDEO_QUALITY_LABEL}</label>
-<select
-  id="{prefix}-quality"
-  class="field"
-  {disabled}
-  aria-describedby="{prefix}-quality-help"
-  bind:value={quality}
-  onchange={(event) => onsave(videoQualityValue(event.currentTarget.value))}
->
-  {#each VIDEO_QUALITY_OPTIONS as option (option.value)}
-    <option value={option.value}>{option.label}</option>
-  {/each}
-</select>
+<!-- The label and its menu share a `.call-field`: no box of its own in the
+     settings, a column in the call window's device panel (style.css). -->
+<div class="call-field">
+  <label for="{prefix}-quality">{VIDEO_QUALITY_LABEL}</label>
+  <select
+    id="{prefix}-quality"
+    class="field"
+    {disabled}
+    aria-describedby="{prefix}-quality-help"
+    bind:value={quality}
+    onchange={(event) => onsave(videoQualityValue(event.currentTarget.value))}
+  >
+    {#each VIDEO_QUALITY_OPTIONS as option (option.value)}
+      <option value={option.value}>{option.label}</option>
+    {/each}
+  </select>
+</div>
 <p id="{prefix}-quality-help" class="note">{VIDEO_QUALITY_HELP}</p>

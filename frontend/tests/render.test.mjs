@@ -382,6 +382,20 @@ test('GIVEN a call with a screen share WHEN the call window renders THEN the gai
   assert.doesNotMatch(html, /<button[^>]*call-feed[^>]*>(?:(?!<\/button>)[\s\S])*call-fullscreen/);
 });
 
+test('GIVEN the call window device panel WHEN it renders THEN its head has the refresh button and its own close button, and the controls sit in the field grid', async () => {
+  const { default: CallWindowDevices } = await vite.ssrLoadModule('/src/CallWindowDevices.svelte');
+  const { body } = render(CallWindowDevices, { props: {} });
+  const head = body.slice(body.indexOf('class="call-window-devices-head"'), body.indexOf('</header>'));
+  assert.match(head, /<h2>Call devices<\/h2>/);
+  assert.match(head, />\s*(?:Refresh devices|Looking for devices…)\s*</);
+  assert.match(head, /<button[^>]*class="secondary call-window-devices-close"[^>]*aria-label="Close call devices"[^>]*title="Close call devices"/);
+  // The selects are in the field grid, each in a field box with its label.
+  const fields = body.slice(body.indexOf('class="call-window-devices-fields"'));
+  const selects = (fields.match(/<select/g) ?? []).length;
+  assert.equal(selects, 6, 'microphone, speaker, camera, quality, background, filter');
+  assert.equal((fields.match(/<div class="call-field">\s*<label/g) ?? []).length, selects);
+});
+
 test('GIVEN the technical details panel WHEN it renders before a reading THEN it waits, has a close button and shows no table', async () => {
   const { default: CallStats } = await vite.ssrLoadModule('/src/CallStats.svelte');
   const { body } = render(CallStats, { props: { onclose() {} } });
