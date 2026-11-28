@@ -3872,11 +3872,11 @@ mark {
   overflow: hidden;
 }
 
-/* The grid of tiles. `gridFit` in callView.ts sets the tile size and the row
-   width from the grid's measured space, so all tiles fit and shrink with it;
-   only past its smallest tile does the grid scroll. Its gap and name line
-   are the ones here. A short last row is centred. The auto margin centres
-   the tiles without cutting off the top when they scroll. */
+/* The grid of tiles. `gridFit` in callView.ts sets the columns, the tile
+   size and the row width from the grid's measured space, so all tiles fit
+   and shrink with it; only past its smallest tile does the grid scroll. Its
+   gap and name line are the ones here. The auto margin centres the tiles
+   without cutting off the top when they scroll. */
 .call-grid {
   display: flex;
   flex: 1;
@@ -3887,26 +3887,33 @@ mark {
 }
 
 .call-tiles {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
+  display: grid;
+  grid-template-columns: repeat(var(--columns, 1), var(--tile-width, 220px));
+  grid-auto-rows: var(--tile-height, 151px);
   gap: 8px;
   margin: auto;
 }
 
 .call-slot {
+  --slot-height: var(--tile-height, 151px);
   display: flex;
-  flex: none;
   align-items: center;
   justify-content: center;
-  width: var(--tile-width, 220px);
-  height: var(--tile-height, 151px);
+  min-width: 0;
 }
 
-/* A picture of another shape fits inside its tile. In full screen the
-   rules further down win, as they come later. */
+/* The shared screen is wider than a camera tile, so text on it can be read
+   (ADR-0053): two columns and two rows, when `gridFit` says so. */
+.call-slot-span {
+  --slot-height: calc(2 * var(--tile-height, 151px) + 8px);
+  grid-column: span 2;
+  grid-row: span 2;
+}
+
+/* A picture of another shape fits inside its tile. The browser's own full
+   screen sizes win over these. */
 .call-slot .call-cell {
-  width: min(100%, calc((var(--tile-height, 151px) - 28px) * var(--ratio, 1.7778)));
+  width: min(100%, calc((var(--slot-height) - 28px) * var(--ratio, 1.7778)));
 }
 
 .call-grid-empty {
@@ -4133,10 +4140,24 @@ mark {
   height: 40px;
 }
 
+/* One line under each picture, as the tile sizes plan for (28px with the
+   gap): a long name ends in an ellipsis, and the marks beside it stay. */
 .call-cell .video-name {
   display: flex;
   align-items: center;
   gap: 6px;
+  white-space: nowrap;
+}
+
+.call-cell .video-name > * {
+  flex: none;
+}
+
+.call-cell .video-name > .call-name {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .call-roster {

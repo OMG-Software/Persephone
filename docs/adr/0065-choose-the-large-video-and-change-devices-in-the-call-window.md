@@ -114,7 +114,12 @@ already has.
   grid's measured space. It plans each tile for a 16:9 picture and its name
   line; a picture of another shape fits inside its tile. A tile narrower
   than 120 pixels is hard to see, so with more tiles than that allows the
-  tiles keep that width and the grid scrolls. The small tiles of the large
+  tiles keep that width and the grid scrolls. A shared screen in the grid
+  stays wider than a camera tile, as in ADR-0053: with two columns or more
+  it takes two columns and two rows, first in the grid, and the grid that
+  gives the widest screen wins. The name under a tile stays on one line, as
+  the sizes plan for; a longer name ends in an ellipsis, and the participant
+  list shows it whole. The small tiles of the large
   view also shrink with a low stage: each picture is at most a quarter of
   the stage's height, and at least 96 pixels wide.
 * Only CSS sizes change. The core sends the same pictures as before.
