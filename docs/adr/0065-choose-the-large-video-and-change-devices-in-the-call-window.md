@@ -120,8 +120,9 @@ already has.
   gives the widest screen wins. The name under a tile stays on one line, as
   the sizes plan for; a longer name ends in an ellipsis, and the participant
   list shows it whole. The small tiles of the large
-  view also shrink with a low stage: each picture is at most a quarter of
-  the stage's height, and at least 96 pixels wide.
+  view also shrink with a low stage: each picture is a quarter of the
+  stage's height, from 54 to 90 pixels, at its own shape, and at most 160
+  pixels wide, so a portrait picture is no taller than the others.
 * Only CSS sizes change. The core sends the same pictures as before.
 
 ### Positive Consequences

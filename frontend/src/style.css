@@ -4035,10 +4035,12 @@ mark {
 }
 
 /* On a low stage the small tiles shrink too, so the large feed keeps most
-   of it: each small picture is at most a quarter of the stage's height. */
+   of it: each small picture is a quarter of the stage's height, from 54px
+   to 90px, at its own ratio, and at most 160px wide. A 16:9 picture is
+   then 96px to 160px wide; a portrait one keeps the same height. */
 .call-strip .call-cell {
   flex: none;
-  width: clamp(96px, calc(25cqh * 16 / 9), 160px);
+  width: min(160px, calc(clamp(54px, 25cqh, 90px) * var(--ratio, 1.7778)));
 }
 
 /* The call window's device panel: low, so the video keeps most of the
