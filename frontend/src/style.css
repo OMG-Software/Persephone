@@ -3863,20 +3863,57 @@ mark {
   gap: 6px;
 }
 
+/* Clipped: in a very small window the panels below can leave the body no
+   height, and the tiles must not paint over them. */
 .call-window-body {
   display: flex;
   flex: 1;
   min-height: 0;
+  overflow: hidden;
 }
 
+/* The grid of tiles. `gridFit` in callView.ts sets the columns, the tile
+   size and the row width from the grid's measured space, so all tiles fit
+   and shrink with it; only past its smallest tile does the grid scroll. Its
+   gap and name line are the ones here. The auto margin centres the tiles
+   without cutting off the top when they scroll. */
 .call-grid {
-  display: grid;
+  display: flex;
   flex: 1;
-  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-  align-content: start;
-  gap: 8px;
+  min-width: 0;
+  min-height: 0;
   padding: 12px;
   overflow: auto;
+}
+
+.call-tiles {
+  display: grid;
+  grid-template-columns: repeat(var(--columns, 1), var(--tile-width, 220px));
+  grid-auto-rows: var(--tile-height, 151px);
+  gap: 8px;
+  margin: auto;
+}
+
+.call-slot {
+  --slot-height: var(--tile-height, 151px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+}
+
+/* The shared screen is wider than a camera tile, so text on it can be read
+   (ADR-0053): two columns and two rows, when `gridFit` says so. */
+.call-slot-span {
+  --slot-height: calc(2 * var(--tile-height, 151px) + 8px);
+  grid-column: span 2;
+  grid-row: span 2;
+}
+
+/* A picture of another shape fits inside its tile. The browser's own full
+   screen sizes win over these. */
+.call-slot .call-cell {
+  width: min(100%, calc((var(--slot-height) - 28px) * var(--ratio, 1.7778)));
 }
 
 .call-grid-empty {
@@ -3898,6 +3935,7 @@ mark {
   flex-direction: column;
   min-width: 0;
   min-height: 0;
+  container-type: size;
 }
 
 .call-stage > .call-grid {
@@ -3996,31 +4034,94 @@ mark {
   background: var(--panel);
 }
 
+/* On a low stage the small tiles shrink too, so the large feed keeps most
+   of it: each small picture is a quarter of the stage's height, from 54px
+   to 90px, at its own ratio, and at most 160px wide. A 16:9 picture is
+   then 96px to 160px wide; a portrait one keeps the same height. */
 .call-strip .call-cell {
   flex: none;
-  width: 160px;
+  width: min(160px, calc(clamp(54px, 25cqh, 90px) * var(--ratio, 1.7778)));
 }
 
+/* The call window's device panel: low, so the video keeps most of the
+   window. The controls sit in columns, each label above its control, with
+   the notes under them. It never grows past 220px; more content scrolls. */
 .call-window-devices {
-  display: flex;
   flex: none;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 6px;
-  max-height: 40vh;
-  padding: 8px 16px;
+  max-height: min(40vh, 220px);
+  padding: 6px 16px 8px;
   overflow: auto;
   border-top: 1px solid var(--line);
   background: var(--panel);
 }
 
-.call-window-devices h2 {
+.call-window-devices-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+
+.call-window-devices-head h2 {
+  flex: 1;
   margin: 0;
   font-size: 15px;
 }
 
+.call-window-devices-close {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px;
+}
+
+.call-window-devices-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  align-items: end;
+  gap: 6px 16px;
+}
+
+/* Headings and notes take a full row; the notes go after the controls. */
+.call-window-devices-fields > * {
+  grid-column: 1 / -1;
+  margin: 0;
+}
+
+.call-window-devices-fields > .call-field,
+.call-window-devices-fields > .switch-row {
+  grid-column: auto;
+}
+
+.call-window-devices-fields > .note,
+.call-window-devices-fields > .error {
+  order: 1;
+}
+
+.call-window-devices .device-tests-title {
+  margin: 2px 0 0;
+  font-size: 14px;
+}
+
+.call-window-devices .call-field {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
 .call-window-devices .field {
-  max-width: 100%;
+  height: 32px;
+  padding: 0 8px;
+}
+
+.call-window-devices .switch-row {
+  min-height: 32px;
+}
+
+/* Elsewhere a `.call-field` makes no box: its label and control stay items
+   of the settings' own grid. */
+.call-field {
+  display: contents;
 }
 
 .call-cell.speaking .video-frame {
@@ -4041,10 +4142,24 @@ mark {
   height: 40px;
 }
 
+/* One line under each picture, as the tile sizes plan for (28px with the
+   gap): a long name ends in an ellipsis, and the marks beside it stay. */
 .call-cell .video-name {
   display: flex;
   align-items: center;
   gap: 6px;
+  white-space: nowrap;
+}
+
+.call-cell .video-name > * {
+  flex: none;
+}
+
+.call-cell .video-name > .call-name {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .call-roster {

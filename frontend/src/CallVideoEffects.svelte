@@ -53,54 +53,62 @@
 </script>
 
 <svelte:element this={heading} class="device-tests-title">{VIDEO_EFFECTS_TITLE}</svelte:element>
-<label for="{prefix}-background">{BACKGROUND_LABEL}</label>
-<select
-  id="{prefix}-background"
-  class="field"
-  {disabled}
-  value={effect.background}
-  onchange={(event) => {
-    effect = { ...effect, background: backgroundValue(event.currentTarget.value, effect.background) };
-    onsave('effect');
-  }}
->
-  {#each backgrounds as option (option.value)}
-    <option value={option.value} disabled={option.disabled}>{option.label}</option>
-  {/each}
-</select>
+<!-- Each label and its control share a `.call-field`: no box of its own in
+     the settings, a column in the call window's device panel (style.css). -->
+<div class="call-field">
+  <label for="{prefix}-background">{BACKGROUND_LABEL}</label>
+  <select
+    id="{prefix}-background"
+    class="field"
+    {disabled}
+    value={effect.background}
+    onchange={(event) => {
+      effect = { ...effect, background: backgroundValue(event.currentTarget.value, effect.background) };
+      onsave('effect');
+    }}
+  >
+    {#each backgrounds as option (option.value)}
+      <option value={option.value} disabled={option.disabled}>{option.label}</option>
+    {/each}
+  </select>
+</div>
 {#if !available}
   <p class="note">{BACKGROUND_EFFECTS_UNAVAILABLE_TEXT}</p>
 {/if}
 {#if effect.background === 'blur'}
-  <label for="{prefix}-blur">{BLUR_LABEL}: <output for="{prefix}-blur">{blurText(effect.blur)}</output></label>
-  <input
-    id="{prefix}-blur"
-    type="range"
-    min={BLUR_MIN}
-    max={BLUR_MAX}
-    step={BLUR_STEP}
-    {disabled}
-    value={effect.blur}
-    aria-valuetext={blurText(effect.blur)}
-    oninput={(event) => (effect = { ...effect, blur: blurValue(Number(event.currentTarget.value)) })}
-    onchange={() => onsave('effect')}
-  />
+  <div class="call-field">
+    <label for="{prefix}-blur">{BLUR_LABEL}: <output for="{prefix}-blur">{blurText(effect.blur)}</output></label>
+    <input
+      id="{prefix}-blur"
+      type="range"
+      min={BLUR_MIN}
+      max={BLUR_MAX}
+      step={BLUR_STEP}
+      {disabled}
+      value={effect.blur}
+      aria-valuetext={blurText(effect.blur)}
+      oninput={(event) => (effect = { ...effect, blur: blurValue(Number(event.currentTarget.value)) })}
+      onchange={() => onsave('effect')}
+    />
+  </div>
 {/if}
-<label for="{prefix}-filter">{FILTER_LABEL}</label>
-<select
-  id="{prefix}-filter"
-  class="field"
-  {disabled}
-  value={effect.filter}
-  onchange={(event) => {
-    effect = { ...effect, filter: filterValue(event.currentTarget.value, effect.filter) };
-    onsave('effect');
-  }}
->
-  {#each filters as option (option.value)}
-    <option value={option.value}>{option.label}</option>
-  {/each}
-</select>
+<div class="call-field">
+  <label for="{prefix}-filter">{FILTER_LABEL}</label>
+  <select
+    id="{prefix}-filter"
+    class="field"
+    {disabled}
+    value={effect.filter}
+    onchange={(event) => {
+      effect = { ...effect, filter: filterValue(event.currentTarget.value, effect.filter) };
+      onsave('effect');
+    }}
+  >
+    {#each filters as option (option.value)}
+      <option value={option.value}>{option.label}</option>
+    {/each}
+  </select>
+</div>
 <p class="note">{VIDEO_EFFECTS_HELP}</p>
 <label class="switch-row">
   <input

@@ -67,7 +67,7 @@
     volumeValue
   } from './calls';
   import { callGrid, ROSTER_LABEL, SelfClose, statsStayOpen, type CallCell } from './callWindow';
-  import { AUTO_PICK, feedKeys, keepPick, largeKey, selectFeed, showAll, splitFeeds, type ViewPick } from './callView';
+  import { AUTO_PICK, feedKeys, gridFit, keepPick, largeKey, selectFeed, showAll, splitFeeds, type ViewPick } from './callView';
   import CallWindowDevices from './CallWindowDevices.svelte';
   import CallStatsPanel from './CallStats.svelte';
   import { STATS_LABEL } from './callStats';
@@ -287,6 +287,19 @@
   const keys = $derived(feedKeys(grid));
   const large = $derived(largeKey(pick, keys));
   const view = $derived(splitFeeds(grid, large));
+  // The grid's space, measured by the browser. The tiles take the largest
+  // size at which all of them fit it, so they shrink when the space does
+  // (a smaller window, the device panel). Before the first measure the
+  // tiles keep the size the style sheet gives them.
+  let gridBox = $state<DOMRectReadOnly | undefined>();
+  const fit = $derived(
+    gridBox ? gridFit(view.rest.length, gridBox.width, gridBox.height, view.rest.some((cell) => cell.screen)) : null
+  );
+  // A shared screen that spans two columns and two rows comes first, at the
+  // top left, so the focus order follows the grid as it is seen.
+  const gridCells = $derived(
+    fit?.screenSpan ? [...view.rest.filter((cell) => cell.screen), ...view.rest.filter((cell) => !cell.screen)] : view.rest
+  );
 
   // A feed that went away drops its pick.
   $effect(() => {
@@ -401,12 +414,17 @@
           <span class="call-placeholder" aria-hidden="true"><Icon name="video-off" /></span>
         {/if}
       </span>
+      <!-- One line, as the tile sizes plan for: a long name ends in an
+           ellipsis on screen, and stays whole in the button's name and in
+           the participant list. -->
       <span class="video-name">
-        {#if cell.own}
-          {OWN_TILE_LABEL}
-        {:else if cell.userId !== null}
-          <PersonName userId={cell.userId} />
-        {/if}
+        <span class="call-name">
+          {#if cell.own}
+            {OWN_TILE_LABEL}
+          {:else if cell.userId !== null}
+            <PersonName userId={cell.userId} />
+          {/if}
+        </span>
         {#if cell.screen}<span class="note">{SCREEN_TILE_LABEL}</span>{/if}
         {#if cell.muted}<span class="call-muted" role="img" aria-label={PARTICIPANT_MUTED_LABEL}><Icon name="mic-off" /></span>{/if}
         {#if cell.deafened}<span class="call-deafened" role="img" aria-label={PARTICIPANT_DEAFENED_LABEL}><Icon name="headphones-off" /></span>{/if}
@@ -461,10 +479,18 @@
             {/each}
           </div>
         {:else}
-          <div class="call-grid">
-            {#each view.rest as cell (cell.key)}
-              {@render feed(cell, false)}
-            {/each}
+          <div class="call-grid" bind:contentRect={gridBox}>
+            <div
+              class="call-tiles"
+              style:width={fit ? `${fit.rowWidth}px` : undefined}
+              style:--columns={fit ? String(fit.columns) : undefined}
+              style:--tile-width={fit ? `${fit.tileWidth}px` : undefined}
+              style:--tile-height={fit ? `${fit.tileHeight}px` : undefined}
+            >
+              {#each gridCells as cell (cell.key)}
+                <div class="call-slot" class:call-slot-span={cell.screen && fit?.screenSpan}>{@render feed(cell, false)}</div>
+              {/each}
+            </div>
           </div>
         {/if}
       </section>
@@ -527,7 +553,7 @@
 
   {#if joined}
     {#if devicesOpen}
-      <CallWindowDevices change={status.deviceChange} effectRefused={status.effectRefused} />
+      <CallWindowDevices change={status.deviceChange} effectRefused={status.effectRefused} onclose={closeDevices} />
     {/if}
     <footer class="call-window-controls">
       <button type="button" class="secondary" aria-pressed={status.muted} disabled={busy} onclick={() => command(() => callMute(!status.muted), 'The microphone did not change. Try again.')}>

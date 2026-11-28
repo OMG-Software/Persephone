@@ -972,6 +972,8 @@ export const DEVICE_SAVED_TEXT =
 export const DEVICE_SWITCHING_TEXT = 'Switching…';
 export const DEVICES_BUTTON_LABEL = 'Device settings';
 export const DEVICES_PANEL_LABEL = 'Call devices';
+/** The call window device panel's own close button. */
+export const DEVICES_CLOSE_LABEL = `Close ${DEVICES_PANEL_LABEL.toLowerCase()}`;
 
 /**
  * The line under the device menus: "switching" while a save runs, the

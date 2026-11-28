@@ -83,3 +83,89 @@ export function splitFeeds<T extends { key: string }>(cells: readonly T[], large
     rest: cells.filter((cell) => cell !== chosen)
   };
 }
+
+/** The height of the name line under a picture, in pixels. style.css uses the same. */
+export const NAME_LINE = 28;
+/** The space between two grid tiles, in pixels. style.css uses the same. */
+export const GRID_GAP = 8;
+/** The narrowest grid tile. With more tiles, the rows keep this size and scroll. */
+export const MIN_TILE_WIDTH = 120;
+// The grid plans each tile for a 16:9 picture. A picture of another shape
+// then fits inside its tile, as in the large view.
+const TILE_RATIO = 16 / 9;
+
+export type GridFit = {
+  columns: number;
+  // The size of each tile, with its name line, in whole pixels.
+  tileWidth: number;
+  tileHeight: number;
+  // The width of one full row of tiles with the gaps between them.
+  rowWidth: number;
+  // The shared screen takes a block of two columns and two rows.
+  screenSpan: boolean;
+};
+
+// The rows that `tiles` tiles take in `columns` columns. A shared screen
+// that spans takes four places (two columns, two rows) and comes first, so
+// the other tiles fill the rows beside and under it with no gap.
+function gridRows(tiles: number, columns: number, screenSpan: boolean): number {
+  return screenSpan ? Math.max(2, Math.ceil((tiles + 3) / columns)) : Math.ceil(tiles / columns);
+}
+
+/**
+ * The grid for `count` tiles in a space of `width` by `height` pixels (the
+ * grid's content box), from the grids whose tiles all fit and are at least
+ * `MIN_TILE_WIDTH` wide. Without a shared screen it takes the one with the
+ * largest tiles, so the tiles shrink when the space gets smaller, for
+ * example when the device panel opens. When `screen` is true, one of the
+ * tiles is a shared screen, which can span two columns and two rows so text
+ * on it can be read (ADR-0053): then the grid with the widest screen wins,
+ * and of those the one with the largest tiles. When no grid fits, the tiles
+ * keep the narrowest width and the grid scrolls. Null when there is no tile
+ * or no space to measure yet.
+ */
+export function gridFit(count: number, width: number, height: number, screen = false): GridFit | null {
+  const tiles = Math.floor(count);
+  if (!(tiles >= 1) || !(width > 0) || !(height > 0) || !Number.isFinite(width) || !Number.isFinite(height)) {
+    return null;
+  }
+  // A spanning screen needs one column more than its tiles alone.
+  const most = screen ? tiles + 1 : tiles;
+  let columns = 1;
+  let tile = -Infinity;
+  let screenSpan = false;
+  let best = -Infinity;
+  for (let next = 1; next <= most; next += 1) {
+    // A screen can span from two columns on; a grid where it does not can
+    // still be the better one, so both are tried.
+    const spans = screen && next >= 2 ? (next > tiles ? [true] : [true, false]) : [false];
+    for (const span of spans) {
+      const rows = gridRows(tiles, next, span);
+      const byWidth = (width - (next - 1) * GRID_GAP) / next;
+      const byHeight = ((height - (rows - 1) * GRID_GAP) / rows - NAME_LINE) * TILE_RATIO;
+      const size = Math.min(byWidth, byHeight);
+      if (size < MIN_TILE_WIDTH) continue;
+      // The width of the screen's tile, or of every tile without a screen.
+      const score = span ? 2 * size + GRID_GAP : size;
+      if (score > best || (score === best && size > tile)) {
+        columns = next;
+        tile = size;
+        screenSpan = span;
+        best = score;
+      }
+    }
+  }
+  if (tile < MIN_TILE_WIDTH) {
+    columns = Math.max(1, Math.min(most, Math.floor((width + GRID_GAP) / (MIN_TILE_WIDTH + GRID_GAP))));
+    tile = Math.max(MIN_TILE_WIDTH, (width - (columns - 1) * GRID_GAP) / columns);
+    screenSpan = screen && columns >= 2;
+  }
+  const tileWidth = Math.floor(tile);
+  return {
+    columns,
+    tileWidth,
+    tileHeight: Math.floor(tileWidth / TILE_RATIO) + NAME_LINE,
+    rowWidth: columns * tileWidth + (columns - 1) * GRID_GAP,
+    screenSpan
+  };
+}

@@ -3,9 +3,13 @@ import { test } from 'node:test';
 import {
   AUTO_PICK,
   feedKeys,
+  GRID_GAP,
   GRID_PICK,
+  gridFit,
   keepPick,
   largeKey,
+  MIN_TILE_WIDTH,
+  NAME_LINE,
   selectFeed,
   showAll,
   splitFeeds
@@ -141,4 +145,118 @@ test('GIVEN the device panel WHEN a change is read THEN each result has its own 
   assert.match(DEVICE_SWITCH_TEXT.not_found, /not connected/);
   assert.match(DEVICE_SWITCH_TEXT.unsupported, /next call/);
   assert.match(DEVICE_SWITCH_TEXT.failed, /rejoin/);
+});
+
+// The space a grid of `count` tiles takes with this fit. A spanning screen
+// fills four places in the first two rows.
+const used = (fit, count) => {
+  const places = fit.screenSpan ? count + 3 : count;
+  const rows = Math.max(fit.screenSpan ? 2 : 1, Math.ceil(places / fit.columns));
+  return { width: fit.rowWidth, height: rows * fit.tileHeight + (rows - 1) * GRID_GAP };
+};
+
+test('GIVEN one tile in a wide, low space WHEN the grid is fitted THEN the tile is as tall as the space allows', () => {
+  const fit = gridFit(1, 1000, 300);
+  assert.equal(fit.columns, 1);
+  assert.equal(fit.tileWidth, Math.floor((300 - NAME_LINE) * (16 / 9)));
+  assert.ok(fit.tileHeight <= 300);
+  assert.equal(fit.rowWidth, fit.tileWidth);
+});
+
+test('GIVEN three tiles WHEN the device panel makes the space lower THEN the tiles shrink into one row and still fit', () => {
+  const open = gridFit(3, 676, 503);
+  const panel = gridFit(3, 676, 234);
+  assert.deepEqual([open.columns, open.tileWidth], [2, 334]);
+  assert.deepEqual([panel.columns, panel.tileWidth], [3, 220]);
+  for (const [fit, height] of [[open, 503], [panel, 234]]) {
+    const space = used(fit, 3);
+    assert.ok(space.width <= 676 && space.height <= height, 'every tile fits');
+  }
+});
+
+test('GIVEN a tall, narrow space WHEN the grid is fitted THEN the tiles stack in one column', () => {
+  const fit = gridFit(3, 300, 900);
+  assert.equal(fit.columns, 1);
+  assert.equal(fit.tileWidth, 300);
+  assert.equal(fit.screenSpan, false);
+});
+
+test('GIVEN a shared screen and two cameras WHEN the grid is fitted THEN the screen spans two columns and two rows, and all tiles fit', () => {
+  const fit = gridFit(3, 676, 503, true);
+  assert.equal(fit.screenSpan, true);
+  assert.equal(fit.columns, 2);
+  // Without the span, two columns would give 334px tiles, the screen
+  // included; with it the screen gets two tiles and a gap: 2 × 238 + 8.
+  assert.equal(gridFit(3, 676, 503).tileWidth, 334);
+  assert.equal(fit.tileWidth, Math.floor(((503 - 2 * GRID_GAP) / 3 - NAME_LINE) * (16 / 9)));
+  assert.equal(2 * fit.tileWidth + GRID_GAP, 484);
+  const space = used(fit, 3);
+  assert.ok(space.width <= 676 && space.height <= 503, 'every tile fits');
+});
+
+test('GIVEN a shared screen in a tall, narrow space WHEN one column fits best THEN the screen does not span', () => {
+  const fit = gridFit(3, 300, 900, true);
+  assert.equal(fit.columns, 1);
+  assert.equal(fit.screenSpan, false);
+  assert.equal(fit.tileWidth, 300);
+});
+
+test('GIVEN no shared screen WHEN the grid is fitted THEN nothing spans', () => {
+  assert.equal(gridFit(3, 676, 503).screenSpan, false);
+  assert.equal(gridFit(5, 356, 102).screenSpan, false);
+});
+
+// Whether `count` tiles of the narrowest size fit the space in some grid.
+const narrowestFits = (count, width, height) => {
+  for (let columns = 1; columns <= count; columns += 1) {
+    const rows = Math.ceil(count / columns);
+    const tileHeight = MIN_TILE_WIDTH / (16 / 9) + NAME_LINE;
+    if (columns * MIN_TILE_WIDTH + (columns - 1) * GRID_GAP <= width && rows * tileHeight + (rows - 1) * GRID_GAP <= height) {
+      return true;
+    }
+  }
+  return false;
+};
+
+test('GIVEN any count, space and screen WHEN tiles of the narrowest size could all fit THEN the fitted tiles all fit, and none is narrower', () => {
+  let checked = 0;
+  for (const screen of [false, true]) {
+    for (let count = screen ? 2 : 1; count <= 6; count += 1) {
+      for (let width = 100; width <= 1920; width += 50) {
+        for (let height = 60; height <= 1080; height += 40) {
+          const fit = gridFit(count, width, height, screen);
+          const at = `${count} tiles${screen ? ' with a screen' : ''} in ${width}x${height}`;
+          assert.ok(fit.tileWidth >= MIN_TILE_WIDTH, `${at}: no tile is narrower`);
+          assert.ok(fit.columns >= 1 && fit.columns <= count + (screen ? 1 : 0), at);
+          if (fit.screenSpan) assert.ok(screen && fit.columns >= 2, `${at}: only a screen spans, in two columns or more`);
+          if (!narrowestFits(count, width, height)) continue;
+          const space = used(fit, count);
+          assert.ok(space.width <= width && space.height <= height, `${at} fit`);
+          checked += 1;
+        }
+      }
+    }
+  }
+  assert.ok(checked > 2000, 'the sweep covers the fitting case');
+});
+
+test('GIVEN too many tiles for the space WHEN the grid is fitted THEN they keep the narrowest size or more, fill the width and scroll', () => {
+  const fit = gridFit(5, 356, 102);
+  assert.ok(fit.tileWidth >= MIN_TILE_WIDTH);
+  assert.equal(fit.columns, 2);
+  assert.ok(fit.rowWidth <= 356);
+  assert.ok(used(fit, 5).height > 102, 'the rows go past the space');
+});
+
+test('GIVEN no tile or no measured space WHEN the grid is fitted THEN there is no fit', () => {
+  for (const [count, width, height] of [
+    [0, 500, 500],
+    [3, 0, 500],
+    [3, 500, 0],
+    [3, -10, 500],
+    [3, Number.NaN, 500],
+    [3, 500, Number.POSITIVE_INFINITY]
+  ]) {
+    assert.equal(gridFit(count, width, height), null, `${count} in ${width}x${height}`);
+  }
 });
