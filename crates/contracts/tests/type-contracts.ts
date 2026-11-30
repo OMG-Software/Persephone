@@ -283,7 +283,7 @@ void bigintFilter;
 void unknownAttachment;
 void unknownSync;
 void missingHealth;
-const idleCall: CallStatus = { phase: "idle", roomId: null, muted: false, deafened: false, volume: 100, participants: [], ended: null, joinError: null, camera: "off", screen: "off", video: [], ringDeclined: false, deviceChange: null, effectRefused: false, mirror: true, autoLevel: true, micGain: 100 };
+const idleCall: CallStatus = { phase: "idle", roomId: null, muted: false, deafened: false, volume: 100, participants: [], ended: null, joinError: null, camera: "off", screen: "off", video: [], ringDeclined: false, deviceChange: null, effectRefused: false, mirror: true, autoLevel: true, micGain: 100, strongNoise: true };
 const readyCall: CallReadiness = { available: false, reason: "no_call_server", activeMembers: 0 };
 // @ts-expect-error a status carries codes, never a token or URL
 const callWithToken: CallStatus = { ...idleCall, token: "secret" };
@@ -293,7 +293,7 @@ const unknownReason: CallUnavailable = "no_microphone";
 const unknownEnd: CallEnd = "crashed";
 // @ts-expect-error only the defined join errors are accepted
 const unknownJoin: CallJoinError = "busy";
-const noDevices: CallDevices = { supported: true, recording: [{ id: "a", name: "Microphone" }], playout: [], cameras: [{ id: "c", name: "Camera" }], selectedRecording: null, selectedPlayout: null, selectedCamera: null, volume: 100, autoLevel: true, micGain: 100, effect: { background: "none", blur: 50, filter: "none" }, mirror: true, videoQuality: "auto", backgroundEffects: false, unreadable: false };
+const noDevices: CallDevices = { supported: true, recording: [{ id: "a", name: "Microphone" }], playout: [], cameras: [{ id: "c", name: "Camera" }], selectedRecording: null, selectedPlayout: null, selectedCamera: null, volume: 100, autoLevel: true, micGain: 100, strongNoise: true, effect: { background: "none", blur: 50, filter: "none" }, mirror: true, videoQuality: "auto", backgroundEffects: false, unreadable: false };
 // @ts-expect-error only the defined backgrounds are accepted, never a picture path
 const backgroundPath: CallDevices = { ...noDevices, effect: { background: "C:/me.jpg", blur: 50, filter: "none" } };
 // @ts-expect-error only the defined colour filters are accepted

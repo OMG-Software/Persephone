@@ -1623,11 +1623,19 @@ impl Core {
                 }
                 self.call_volume(*percent)
             }
-            Call::CallMicrophone { auto_level, gain } => {
+            Call::CallMicrophone {
+                auto_level,
+                gain,
+                strong_noise,
+            } => {
                 if !call_video_within_limits(call) {
                     return Outcome::Error(ErrorCode::InvalidArgument);
                 }
-                self.call_microphone(*auto_level, *gain)
+                self.call_microphone(calls::controller::MicSettings {
+                    auto_level: *auto_level,
+                    gain: *gain,
+                    strong_noise: *strong_noise,
+                })
             }
             Call::CallVideoEffect { effect, mirror } => {
                 if !call_video_within_limits(call) {
@@ -2841,17 +2849,18 @@ impl Core {
         ok(&calls::status::status(&self.calls.state()))
     }
 
-    /// Sets the automatic microphone level and the manual microphone gain
-    /// (ADR-0062): at once for a running call, and saved in the profile's
+    /// Sets the automatic microphone level, the manual microphone gain
+    /// (ADR-0062) and strong noise suppression (ADR-0074): at once for a
+    /// running call, and saved in the profile's
     /// call device record for later calls, like the volume (`call_volume`).
     /// The other choices in the record are kept. A record that cannot be read
     /// is not replaced; the reply is then `unavailable`.
-    fn call_microphone(&self, auto_level: bool, gain: u16) -> Outcome {
+    fn call_microphone(&self, settings: calls::controller::MicSettings) -> Outcome {
         if let Err(code) = self.calls_open() {
             return Outcome::Error(code);
         }
         // A running call changes now, even if the save below fails.
-        let _ = self.calls.set_microphone(auto_level, gain);
+        let _ = self.calls.set_microphone(settings);
         if self.session.is_configured() {
             let lease = match self.session.admit() {
                 Ok(lease) => lease,
@@ -2865,8 +2874,9 @@ impl Core {
                 let Ok(mut selection) = calls::devices::load(stores).await else {
                     return Err(ErrorCode::Unavailable);
                 };
-                selection.auto_level = Some(auto_level);
-                selection.mic_gain = Some(gain);
+                selection.auto_level = Some(settings.auto_level);
+                selection.mic_gain = Some(settings.gain);
+                selection.strong_noise = Some(settings.strong_noise);
                 if calls::devices::save(stores, &selection).await {
                     Ok(())
                 } else {
@@ -3143,6 +3153,7 @@ impl Core {
             };
         let volume = selection.volume();
         let (auto_level, mic_gain) = (selection.auto_level(), selection.mic_gain());
+        let strong_noise = selection.strong_noise();
         let (effect, mirror) = (selection.effect(), selection.mirror());
         let video_quality = selection.video_quality();
         let devices = persephone_contracts::CallDevices {
@@ -3156,6 +3167,7 @@ impl Core {
             volume,
             auto_level,
             mic_gain,
+            strong_noise,
             effect,
             mirror,
             video_quality,
@@ -3205,6 +3217,7 @@ impl Core {
             volume: None,
             auto_level: None,
             mic_gain: None,
+            strong_noise: None,
             effect: None,
             mirror: None,
             video_quality: None,
@@ -3231,6 +3244,7 @@ impl Core {
                 selection.volume = saved.volume;
                 selection.auto_level = saved.auto_level;
                 selection.mic_gain = saved.mic_gain;
+                selection.strong_noise = saved.strong_noise;
                 selection.effect = saved.effect;
                 selection.mirror = saved.mirror;
                 selection.video_quality = saved.video_quality;
@@ -4602,6 +4616,7 @@ mod tests {
             volume: 100,
             auto_level: true,
             mic_gain: 100,
+            strong_noise: true,
             effect: persephone_contracts::CallVideoEffect::default(),
             mirror: false,
             video_quality: persephone_contracts::CallVideoQuality::Auto,

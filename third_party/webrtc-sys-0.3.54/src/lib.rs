@@ -21,6 +21,8 @@ pub mod audio_resampler;
 pub mod audio_track;
 pub mod candidate;
 pub mod data_channel;
+// PERSEPHONE PATCH (ADR-0074): RNNoise for the capture post-processor.
+pub mod denoise;
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 pub mod desktop_capturer;
 pub mod frame_cryptor;

@@ -51,5 +51,6 @@
   "effectRefused": true,
   "mirror": false,
   "autoLevel": false,
-  "micGain": 250
+  "micGain": 250,
+  "strongNoise": false
 }

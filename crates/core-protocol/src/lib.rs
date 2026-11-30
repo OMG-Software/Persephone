@@ -771,13 +771,15 @@ pub enum Call {
         percent: u8,
     },
     /// Set the automatic microphone level and the manual microphone gain
-    /// (ADR-0062). `gain` is a whole percent, 0 to
-    /// [`MAX_CALL_MIC_GAIN_PERCENT`] in steps of [`CALL_MIC_GAIN_STEP_PERCENT`].
-    /// Both are saved for later calls and apply at once to a running call.
-    /// Replies `CallStatus`.
+    /// (ADR-0062), and strong noise suppression (ADR-0074). `gain` is a
+    /// whole percent, 0 to [`MAX_CALL_MIC_GAIN_PERCENT`] in steps of
+    /// [`CALL_MIC_GAIN_STEP_PERCENT`]. `strong_noise` adds RNNoise to
+    /// WebRTC's own noise suppression. All three are saved for later calls
+    /// and apply at once to a running call. Replies `CallStatus`.
     CallMicrophone {
         auto_level: bool,
         gain: u16,
+        strong_noise: bool,
     },
     /// Set the own camera's video effect, whether its preview is shown
     /// mirrored, or both (ADR-0068). A field that is not sent keeps its
@@ -2717,8 +2719,9 @@ mod tests {
                 Call::CallMicrophone {
                     auto_level: false,
                     gain: 250,
+                    strong_noise: false,
                 },
-                r#"{"id":1,"call":{"command":"call_microphone","auto_level":false,"gain":250}}"#,
+                r#"{"id":1,"call":{"command":"call_microphone","auto_level":false,"gain":250,"strong_noise":false}}"#,
             ),
             (
                 Call::CallVideoEffect {
@@ -3268,12 +3271,16 @@ mod tests {
             br#"{"id":1,"call":{"command":"call_microphone"}}"#,
             br#"{"id":1,"call":{"command":"call_microphone","auto_level":true}}"#,
             br#"{"id":1,"call":{"command":"call_microphone","gain":100}}"#,
-            br#"{"id":1,"call":{"command":"call_microphone","auto_level":1,"gain":100}}"#,
-            br#"{"id":1,"call":{"command":"call_microphone","auto_level":true,"gain":-5}}"#,
-            br#"{"id":1,"call":{"command":"call_microphone","auto_level":true,"gain":65536}}"#,
-            br#"{"id":1,"call":{"command":"call_microphone","auto_level":true,"gain":50.5}}"#,
-            br#"{"id":1,"call":{"command":"call_microphone","auto_level":true,"gain":"100"}}"#,
-            br#"{"id":1,"call":{"command":"call_microphone","auto_level":true,"gain":100,"x":1}}"#,
+            br#"{"id":1,"call":{"command":"call_microphone","auto_level":1,"gain":100,"strong_noise":true}}"#,
+            br#"{"id":1,"call":{"command":"call_microphone","auto_level":true,"gain":100}}"#,
+            br#"{"id":1,"call":{"command":"call_microphone","auto_level":true,"gain":-5,"strong_noise":true}}"#,
+            br#"{"id":1,"call":{"command":"call_microphone","auto_level":true,"gain":65536,"strong_noise":true}}"#,
+            br#"{"id":1,"call":{"command":"call_microphone","auto_level":true,"gain":50.5,"strong_noise":true}}"#,
+            br#"{"id":1,"call":{"command":"call_microphone","auto_level":true,"gain":"100","strong_noise":true}}"#,
+            br#"{"id":1,"call":{"command":"call_microphone","auto_level":true,"gain":100,"strong_noise":true,"x":1}}"#,
+            br#"{"id":1,"call":{"command":"call_microphone","auto_level":true,"gain":100,"strong_noise":1}}"#,
+            br#"{"id":1,"call":{"command":"call_microphone","auto_level":true,"gain":100,"strong_noise":null}}"#,
+            br#"{"id":1,"call":{"command":"call_microphone","auto_level":true,"gain":100,"strong_noise":"strong"}}"#,
             br#"{"id":1,"call":{"command":"call_video_effect","effect":{"background":"blur","blur":55,"filter":"none"},"mirror":false}}"#,
             br#"{"id":1,"call":{"command":"call_video_effect","effect":{"background":"blur","blur":0,"filter":"none"},"mirror":false}}"#,
             br#"{"id":1,"call":{"command":"call_video_effect","effect":{"background":"photo","blur":50,"filter":"none"},"mirror":false}}"#,
@@ -4060,6 +4067,7 @@ mod tests {
         let gain = |gain| Call::CallMicrophone {
             auto_level: true,
             gain,
+            strong_noise: true,
         };
         for accepted in [0, 5, 100, 395, MAX_CALL_MIC_GAIN_PERCENT] {
             assert!(call_video_within_limits(&gain(accepted)), "{accepted}");

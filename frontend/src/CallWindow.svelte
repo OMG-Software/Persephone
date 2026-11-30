@@ -162,13 +162,14 @@
     }
   }
 
-  // The gain goes with the call's own automatic level flag, read from the
-  // newest status when the slider moves, never from an older copy.
+  // The gain goes with the call's own automatic level flag and noise
+  // suppression choice (ADR-0074), read from the newest status when the
+  // slider moves, never from an older copy.
   // One send at a time: the newest chosen gain is the one the call uses and
   // the profile saves. The draft shows the chosen value while sends wait.
   let gainRequest = 0;
   const gainSender = new GainSender(
-    (gain) => callMicrophone(status.autoLevel, gain),
+    (gain) => callMicrophone(status.autoLevel, gain, status.strongNoise),
     (next, newest) => {
       if (newest && gainRequest === request) take(next);
     },

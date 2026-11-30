@@ -118,6 +118,7 @@ pub async fn run(first: ToWorker, input: &mut Receiver<Input>, output: &Output) 
         volume,
         auto_level,
         mic_gain,
+        strong_noise,
         video_effect,
         video_quality,
     } = first
@@ -125,7 +126,7 @@ pub async fn run(first: ToWorker, input: &mut Receiver<Input>, output: &Output) 
         return fail(output, FailureCode::Protocol).await;
     };
     // Checked again here, where the value is used (ADR-0062).
-    let microphone = match Microphone::new(auto_level, mic_gain) {
+    let microphone = match Microphone::new(auto_level, mic_gain, strong_noise) {
         Ok(microphone) => microphone,
         Err(code) => return fail(output, code).await,
     };
@@ -185,8 +186,9 @@ pub async fn run(first: ToWorker, input: &mut Receiver<Input>, output: &Output) 
         Err(code) => return fail(output, code).await,
     };
     // The manual gain goes to the audio processing module before the first
-    // sound is captured (ADR-0062).
+    // sound is captured (ADR-0062), and so does the noise switch (ADR-0074).
     let gain_set = capture_processing::set_capture_gain_percent(microphone.gain_percent);
+    capture_processing::set_strong_noise_suppression(microphone.strong_noise);
     // Read once, before the event loop: a change during the call reuses it.
     let media_defaults = MediaDefaults::read();
     let sound_devices = match select_devices(
@@ -3652,12 +3654,13 @@ impl Call<'_> {
     }
 
     /// Applies the microphone settings to the audio processing module and
-    /// the published track: the gain, then the automatic level (ADR-0062).
-    /// Both are set again after anything that may have reconfigured the
-    /// module (a device change). A refusal is noted, never fatal: the call
-    /// goes on with the settings it had.
+    /// the published track: the gain, the noise switch (ADR-0074), then the
+    /// automatic level (ADR-0062). They are set again after anything that
+    /// may have reconfigured the module (a device change). A refusal is
+    /// noted, never fatal: the call goes on with the settings it had.
     fn apply_microphone(&self) {
         let gain_set = capture_processing::set_capture_gain_percent(self.microphone.gain_percent);
+        capture_processing::set_strong_noise_suppression(self.microphone.strong_noise);
         let level_set = apply_auto_level(self.publication, self.microphone);
         note_microphone(self.microphone, gain_set, level_set);
     }
@@ -3909,8 +3912,9 @@ impl Call<'_> {
             ToWorker::SetMicrophone {
                 auto_level,
                 mic_gain,
+                strong_noise,
             } => {
-                self.microphone = Microphone::new(auto_level, mic_gain)?;
+                self.microphone = Microphone::new(auto_level, mic_gain, strong_noise)?;
                 self.apply_microphone();
                 Ok(Vec::new())
             }
@@ -4711,7 +4715,9 @@ fn note_devices(
 /// Notes the microphone settings and what the audio processing module
 /// reports for them (ADR-0062): the gain it applies, and for echo
 /// cancellation, noise suppression and automatic gain control what was
-/// requested and what runs. The report waits for libwebrtc's worker thread,
+/// requested and what runs; and what the RNNoise denoisers do (ADR-0074):
+/// the switch, the live denoisers, the format and the frame counts. The
+/// report waits for libwebrtc's worker thread,
 /// so the note is written off the runtime ([`NoteQueue`]).
 fn note_microphone(microphone: Microphone, gain_set: bool, level_set: bool) {
     if crate::diagnostics::global().is_on() {
@@ -4788,6 +4794,20 @@ fn write_microphone_note(note: MicrophoneNote) {
             },
             if microphone.auto_level { "on" } else { "off" },
             if level_set { "set" } else { "refused" },
+        ),
+    );
+    let rnnoise = capture_processing::noise_suppression();
+    note_audio(
+        crate::diagnostics::INFO,
+        format_args!(
+            "strong noise suppression: {} asked, switch {}; {} denoisers; format {} Hz, {}              channels; {} frames denoised, {} passed through",
+            if microphone.strong_noise { "on" } else { "off" },
+            if rnnoise.strong { "on" } else { "off" },
+            rnnoise.denoisers,
+            rnnoise.sample_rate_hz,
+            rnnoise.channels,
+            rnnoise.frames_denoised,
+            rnnoise.frames_passed,
         ),
     );
 }

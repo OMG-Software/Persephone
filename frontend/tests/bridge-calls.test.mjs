@@ -242,7 +242,8 @@ test('GIVEN the room, account, settings and profile calls WHEN made THEN each ma
     [() => bridge.callDeafen(true), 'call_deafen', { deafened: true }],
     [() => bridge.callDeafen(false), 'call_deafen', { deafened: false }],
     [() => bridge.callVolume(35), 'call_volume', { percent: 35 }],
-    [() => bridge.callMicrophone(false, 250), 'call_microphone', { autoLevel: false, gain: 250 }],
+    [() => bridge.callMicrophone(false, 250, false), 'call_microphone', { autoLevel: false, gain: 250, strongNoise: false }],
+    [() => bridge.callMicrophone(true, 100, true), 'call_microphone', { autoLevel: true, gain: 100, strongNoise: true }],
     [
       () => bridge.callVideoEffect({ effect: { background: 'sea', blur: 30, filter: 'cool', url: 'https://x' } }),
       'call_video_effect',

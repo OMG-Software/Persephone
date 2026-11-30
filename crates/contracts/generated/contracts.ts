@@ -303,7 +303,13 @@ autoLevel: boolean,
  * (ADR-0062): the saved choice at the join, then each change. 100 when
  * idle, and in a status from before the call window set the gain.
  */
-micGain: number, };
+micGain: number, 
+/**
+ * Strong noise suppression in the call (ADR-0074): the saved choice at
+ * the join, then each change. True when idle, and in a status from
+ * before the choice existed.
+ */
+strongNoise: boolean, };
 
 export type CallIntent = "audio" | "video";
 
@@ -326,7 +332,7 @@ export type CallVideoEffect = { background: CallBackground, blur: number, filter
 
 export type CallVideoQuality = "auto" | "480p" | "720p" | "1080p" | "1440p";
 
-export type CallDevices = { supported: boolean, recording: Array<CallDevice>, playout: Array<CallDevice>, cameras: Array<CallDevice>, selectedRecording: string | null, selectedPlayout: string | null, selectedCamera: string | null, volume: number, autoLevel: boolean, micGain: number, 
+export type CallDevices = { supported: boolean, recording: Array<CallDevice>, playout: Array<CallDevice>, cameras: Array<CallDevice>, selectedRecording: string | null, selectedPlayout: string | null, selectedCamera: string | null, volume: number, autoLevel: boolean, micGain: number, strongNoise: boolean, 
 /**
  * The saved video effect of the own camera (ADR-0068). No effect when
  * nothing is saved.

@@ -21,6 +21,9 @@ use crate::{
     jsep::ffi::IceCandidate, media_stream::ffi::MediaStream, rtp_receiver::ffi::RtpReceiver,
     rtp_transceiver::ffi::RtpTransceiver,
 };
+// PERSEPHONE PATCH (ADR-0074): the RNNoise state that each factory's audio
+// processing module owns, through the C++ capture post-processor.
+use crate::denoise::{new_capture_denoiser, CaptureDenoiser};
 
 #[cxx::bridge(namespace = "livekit_ffi")]
 pub mod ffi {
@@ -167,6 +170,18 @@ pub mod ffi {
     }
 
     impl WeakPtr<PeerConnectionFactory> {}
+
+    // PERSEPHONE PATCH (ADR-0074): RNNoise for the capture post-processor
+    // that each factory gives its audio processing module. See
+    // `src/denoise.rs`.
+    extern "Rust" {
+        type CaptureDenoiser;
+
+        fn new_capture_denoiser() -> Box<CaptureDenoiser>;
+        fn initialize(self: &mut CaptureDenoiser, sample_rate_hz: i32, num_channels: i32);
+        fn begin_frame(self: &mut CaptureDenoiser) -> bool;
+        fn process_channel(self: &mut CaptureDenoiser, channel: usize, samples: &mut [f32]);
+    }
 
     extern "Rust" {
         type PeerConnectionObserverWrapper;

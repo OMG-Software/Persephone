@@ -158,6 +158,7 @@ const listed = (effect, mirror) => ({
   volume: 100,
   autoLevel: true,
   micGain: 100,
+  strongNoise: true,
   effect,
   mirror,
   backgroundEffects: true,

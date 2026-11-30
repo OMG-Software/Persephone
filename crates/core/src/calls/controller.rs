@@ -1352,22 +1352,25 @@ struct RunHandle {
 }
 
 /// The automatic microphone level and the manual microphone gain of a
-/// joining or running call (ADR-0062). The gain is a whole percent, 0 to 400 in steps of
-/// 5; `set_microphone` refuses any other value, so a value in a channel is
+/// joining or running call (ADR-0062), and strong noise suppression
+/// (ADR-0074). The gain is a whole percent, 0 to 400 in steps of 5;
+/// `set_microphone` refuses any other value, so a value in a channel is
 /// always valid.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct MicSettings {
     pub auto_level: bool,
     pub gain: u16,
+    pub strong_noise: bool,
 }
 
 impl Default for MicSettings {
     /// What the device record gives when nothing is saved: the automatic
-    /// level on and a gain of 100 percent.
+    /// level on, a gain of 100 percent and strong noise suppression on.
     fn default() -> Self {
         Self {
             auto_level: true,
             gain: DEFAULT_MIC_GAIN_PERCENT,
+            strong_noise: true,
         }
     }
 }
@@ -2240,6 +2243,7 @@ impl CallController {
             volume: scope.devices.volume(),
             auto_level: scope.devices.auto_level(),
             mic_gain: scope.devices.mic_gain(),
+            strong_noise: scope.devices.strong_noise(),
             video_effect: own.effect,
             video_quality: quality,
         };
@@ -2276,6 +2280,7 @@ impl CallController {
                 .with_microphone(MicSettings {
                     auto_level: scope.devices.auto_level(),
                     gain: scope.devices.mic_gain(),
+                    strong_noise: scope.devices.strong_noise(),
                 })
                 .with_mirror(own.mirror),
             changes,
@@ -2392,17 +2397,18 @@ impl CallController {
         }
     }
 
-    /// Sets the automatic microphone level and the manual microphone gain of
-    /// the running or joining call (ADR-0062). A gain over 400 percent or off
-    /// the 5 percent step is refused. Only the newest value is applied. The
+    /// Sets the automatic microphone level, the manual microphone gain
+    /// (ADR-0062) and strong noise suppression (ADR-0074) of the running or
+    /// joining call. A gain over 400 percent or off the 5 percent step is
+    /// refused. Only the newest value is applied. The
     /// caller saves it for later calls. The value is kept even before the
     /// call task watches it, which then applies it when it starts, so a value
     /// set during the join replaces the saved one that the join sent.
-    pub fn set_microphone(&self, auto_level: bool, gain: u16) -> Result<(), CallError> {
-        if !valid_mic_gain(gain) {
+    pub fn set_microphone(&self, settings: MicSettings) -> Result<(), CallError> {
+        if !valid_mic_gain(settings.gain) {
             return Err(CallError::InvalidValue);
         }
-        let settings = Some(MicSettings { auto_level, gain });
+        let settings = Some(settings);
         match &*self.inner.slot() {
             Slot::Running(run) => {
                 run.microphone.send_replace(settings);
@@ -5211,8 +5217,9 @@ impl Call {
         self.apply_unsent_devices()
     }
 
-    /// The user changed the microphone level or gain: the worker applies it
-    /// to the audio processing at once and does not answer. The values were
+    /// The user changed the microphone level, gain or noise suppression: the
+    /// worker applies it to the audio processing at once and does not
+    /// answer. The values were
     /// checked when they were set; the check here keeps a bad one from ever
     /// reaching the wire.
     fn microphone_changed(&mut self, settings: MicSettings) -> Result<(), EndReason> {
@@ -5222,6 +5229,7 @@ impl Call {
         self.send_worker(ToWorker::SetMicrophone {
             auto_level: settings.auto_level,
             mic_gain: settings.gain,
+            strong_noise: settings.strong_noise,
         })
     }
 
@@ -7081,6 +7089,7 @@ mod tests {
         let louder = MicSettings {
             auto_level: false,
             gain: 250,
+            strong_noise: false,
         };
         assert_eq!(view.set_microphone(louder), Applied::Changed);
         assert_eq!(view.set_microphone(louder), Applied::Same);
@@ -7179,8 +7188,9 @@ mod tests {
         assert_eq!(*watched.borrow(), 70, "only the newest value is kept");
     }
 
-    /// GIVEN a running call task WHEN the microphone level and gain change
-    /// THEN the worker gets them as one message, and a gain that is off the
+    /// GIVEN a running call task WHEN the microphone level, gain and noise
+    /// suppression change THEN the worker gets them as one message, and a
+    /// gain that is off the
     /// range or the step never reaches the wire.
     #[test]
     fn given_a_running_call_when_the_microphone_changes_then_the_worker_gets_it() {
@@ -7190,26 +7200,42 @@ mod tests {
             Arc::new(AtomicBool::new(false)),
         );
         let (mut call, mut to_worker) = (fixture.call, fixture.to_worker);
-        let settings = |auto_level, gain| MicSettings { auto_level, gain };
-        call.microphone_changed(settings(false, 250)).unwrap();
+        let settings = |auto_level, gain, strong_noise| MicSettings {
+            auto_level,
+            gain,
+            strong_noise,
+        };
+        call.microphone_changed(settings(false, 250, false))
+            .unwrap();
         assert_eq!(
             to_worker.try_recv().unwrap(),
             ToWorker::SetMicrophone {
                 auto_level: false,
-                mic_gain: 250
+                mic_gain: 250,
+                strong_noise: false,
             }
         );
-        call.microphone_changed(settings(true, 0)).unwrap();
+        call.microphone_changed(settings(true, 0, true)).unwrap();
         assert_eq!(
             to_worker.try_recv().unwrap(),
             ToWorker::SetMicrophone {
                 auto_level: true,
-                mic_gain: 0
+                mic_gain: 0,
+                strong_noise: true,
             }
         );
         for gain in [1, 99, 401, 405, u16::MAX] {
-            call.microphone_changed(settings(true, gain)).unwrap();
+            call.microphone_changed(settings(true, gain, true)).unwrap();
             assert!(to_worker.try_recv().is_err(), "{gain} was sent");
+        }
+    }
+
+    /// Microphone settings with strong noise suppression on.
+    fn mic_settings(auto_level: bool, gain: u16) -> MicSettings {
+        MicSettings {
+            auto_level,
+            gain,
+            strong_noise: true,
         }
     }
 
@@ -7220,17 +7246,24 @@ mod tests {
     #[test]
     fn given_the_microphone_settings_when_set_then_only_valid_ones_are_kept() {
         let calls = controller(FakeHost::new(true, None));
-        assert_eq!(calls.set_microphone(true, 100), Err(CallError::NotInCall));
         assert_eq!(
-            calls.set_microphone(true, 405),
+            calls.set_microphone(mic_settings(true, 100)),
+            Err(CallError::NotInCall)
+        );
+        assert_eq!(
+            calls.set_microphone(mic_settings(true, 405)),
             Err(CallError::InvalidValue)
         );
         let (_store, _commands, _killed) = running_call(&calls, active_state());
-        assert_eq!(calls.set_microphone(false, 150), Ok(()));
-        assert_eq!(calls.set_microphone(true, 250), Ok(()));
+        assert_eq!(calls.set_microphone(mic_settings(false, 150)), Ok(()));
+        let standard = MicSettings {
+            strong_noise: false,
+            ..mic_settings(true, 250)
+        };
+        assert_eq!(calls.set_microphone(standard), Ok(()));
         for gain in [1, 401, 405, u16::MAX] {
             assert_eq!(
-                calls.set_microphone(false, gain),
+                calls.set_microphone(mic_settings(false, gain)),
                 Err(CallError::InvalidValue),
                 "{gain}"
             );
@@ -7243,7 +7276,8 @@ mod tests {
             *watched.borrow(),
             Some(MicSettings {
                 auto_level: true,
-                gain: 250
+                gain: 250,
+                strong_noise: false,
             }),
             "only the newest valid value is kept"
         );
@@ -7264,9 +7298,9 @@ mod tests {
             None,
             "the join sends the saved one"
         );
-        assert_eq!(calls.set_microphone(false, 150), Ok(()));
+        assert_eq!(calls.set_microphone(mic_settings(false, 150)), Ok(()));
         assert_eq!(
-            calls.set_microphone(true, 405),
+            calls.set_microphone(mic_settings(true, 405)),
             Err(CallError::InvalidValue)
         );
         // The call task subscribes after the worker connects, as `run` does.
@@ -7277,7 +7311,8 @@ mod tests {
             *task.borrow_and_update(),
             Some(MicSettings {
                 auto_level: false,
-                gain: 150
+                gain: 150,
+                strong_noise: true,
             })
         );
     }

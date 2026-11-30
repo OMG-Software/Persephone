@@ -48,6 +48,7 @@
 #include "livekit/video_decoder_factory.h"
 #include "livekit/video_encoder_factory.h"
 #include "livekit/webrtc.h"
+#include "modules/audio_processing/audio_buffer.h"
 #include "rtc_base/thread.h"
 #include "webrtc-sys/src/peer_connection.rs.h"
 #include "webrtc-sys/src/peer_connection_factory.rs.h"
@@ -85,6 +86,42 @@ constexpr uint16_t kMaxCaptureGainPercent = 400;
 int8_t tri_state(const std::optional<bool>& value) {
   return value.has_value() ? (*value ? 1 : 0) : -1;
 }
+
+// PERSEPHONE PATCH (ADR-0074): RNNoise after the audio processing module's
+// own processing. The module calls Initialize and Process under its capture
+// lock, on its capture thread, so the denoiser is never used by two threads
+// at once. The Rust side (`src/denoise.rs`) denoises 48 kHz frames of 480
+// samples, for at most two channels, while strong noise suppression is on,
+// and lets everything else pass through. The module owns this object and
+// drops it with itself; it holds no reference to anything else.
+class RnnoiseCapturePostProcessor final : public webrtc::CustomProcessing {
+ public:
+  RnnoiseCapturePostProcessor() : denoiser_(new_capture_denoiser()) {}
+
+  void Initialize(int sample_rate_hz, int num_channels) override {
+    denoiser_->initialize(sample_rate_hz, num_channels);
+  }
+
+  void Process(webrtc::AudioBuffer* audio) override {
+    if (audio == nullptr || !denoiser_->begin_frame()) {
+      return;
+    }
+    float* const* channels = audio->channels();
+    const size_t frames = audio->num_frames();
+    for (size_t channel = 0; channel < audio->num_channels(); ++channel) {
+      denoiser_->process_channel(
+          channel, rust::Slice<float>(channels[channel], frames));
+    }
+  }
+
+  std::string ToString() const override { return "RNNoise"; }
+
+  void SetRuntimeSetting(
+      webrtc::AudioProcessing::RuntimeSetting /* setting */) override {}
+
+ private:
+  rust::Box<CaptureDenoiser> denoiser_;
+};
 
 class ZeroPlayoutDelayFieldTrials final : public webrtc::FieldTrialsView {
  public:
@@ -228,8 +265,13 @@ PeerConnectionFactory::PeerConnectionFactory(
   dependencies.audio_decoder_factory = webrtc::CreateBuiltinAudioDecoderFactory();
   // PERSEPHONE PATCH (ADR-0062): the module is built here and handed to the
   // voice engine, so the microphone gain can reach it. It is the module that
-  // BuiltinAudioProcessingBuilder would have built.
-  audio_processing_ = webrtc::BuiltinAudioProcessingBuilder().Build(env_);
+  // BuiltinAudioProcessingBuilder would have built, with one addition:
+  // PERSEPHONE PATCH (ADR-0074): RNNoise as its capture post-processor.
+  audio_processing_ =
+      webrtc::BuiltinAudioProcessingBuilder()
+          .SetCapturePostProcessing(
+              std::make_unique<RnnoiseCapturePostProcessor>())
+          .Build(env_);
   if (audio_processing_) {
     dependencies.audio_processing_builder =
         webrtc::CustomAudioProcessing(audio_processing_);
@@ -237,7 +279,7 @@ PeerConnectionFactory::PeerConnectionFactory(
     // The engine builds its own module, which the gain cannot reach: the
     // gain setter reports false while this factory lives.
     RTC_LOG(LS_ERROR) << "No audio processing module was built; the "
-                         "microphone gain cannot apply";
+                         "microphone gain and RNNoise cannot apply";
     dependencies.audio_processing_builder =
         std::make_unique<webrtc::BuiltinAudioProcessingBuilder>();
   }

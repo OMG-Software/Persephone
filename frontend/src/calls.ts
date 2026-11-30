@@ -130,7 +130,8 @@ export const IDLE_CALL: CallStatus = {
   effectRefused: false,
   mirror: true,
   autoLevel: true,
-  micGain: 100
+  micGain: 100,
+  strongNoise: true
 };
 
 /** This account is in a call, or joining one. */
@@ -511,6 +512,19 @@ export const MIC_GAIN_LABEL = 'Microphone gain';
 export const MIC_GAIN_HELP =
   'Makes your voice louder or quieter before the call cleans it up. It applies at once, also in a call that runs. With the automatic level on, the automatic level then evens out the result. The microphone test below uses neither the gain nor the automatic level.';
 export const MIC_SAVE_TEXT = 'The microphone settings could not be saved.';
+export const NOISE_LABEL = 'Noise suppression';
+/** The noise suppression choices (ADR-0074): strong adds RNNoise. */
+export const NOISE_OPTIONS = [
+  { value: 'strong', label: 'Strong' },
+  { value: 'standard', label: 'Standard' }
+] as const;
+export const NOISE_HELP =
+  'Strong adds a small speech model (RNNoise) to the noise suppression that every call uses. It removes more background noise, such as fans, traffic and typing. Standard uses only the built-in noise suppression, which keeps more of the natural sound of your voice. It applies at once, also in a call that runs. The microphone test below does not use it.';
+
+/** Whether a noise suppression menu value is the strong choice. */
+export function strongNoiseValue(value: string): boolean {
+  return value !== 'standard';
+}
 
 /**
  * A slider value as a microphone gain: a whole percent from 0 to 400 in steps

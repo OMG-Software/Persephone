@@ -79,3 +79,31 @@ pub fn capture_processing() -> Option<CaptureProcessing> {
         recording: state.recording,
     })
 }
+
+// PERSEPHONE PATCH (ADR-0074): strong noise suppression with RNNoise, which
+// each factory's audio processing module runs after its own processing.
+
+/// What the RNNoise denoisers do now: the switch, the live denoisers (one for
+/// each factory with its own audio processing module), the format the newest
+/// initialization gave, and the channel frames denoised and passed through.
+pub use webrtc_sys::denoise::State as NoiseSuppression;
+
+/// The denoiser itself, for the lifecycle workload in the call worker only:
+/// the crates that hold it are patch sources, whose own tests do not run.
+#[doc(hidden)]
+pub use webrtc_sys::denoise::{
+    new_capture_denoiser, CaptureDenoiser, FRAME_SAMPLES, MAX_CHANNELS, SAMPLE_RATE_HZ,
+};
+
+/// Turns strong noise suppression on or off for every factory, now and
+/// later; it takes effect at the next 10 ms frame. When it is off, only
+/// WebRTC's own noise suppression runs. On at the start.
+pub fn set_strong_noise_suppression(strong: bool) {
+    webrtc_sys::denoise::set_strong(strong);
+}
+
+/// What the RNNoise denoisers do now. It reads atomics only: it does not
+/// wait for any thread.
+pub fn noise_suppression() -> NoiseSuppression {
+    webrtc_sys::denoise::state()
+}

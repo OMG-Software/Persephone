@@ -52,6 +52,7 @@ const DEVICES = {
   volume: 100,
   autoLevel: true,
   micGain: 100,
+  strongNoise: true,
   effect: NO_VIDEO_EFFECT,
   mirror: true,
   videoQuality: 'auto',
