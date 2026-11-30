@@ -301,13 +301,20 @@ accessors for its size and planes; its write access is still private.
   that does not load refuses blur and the pictures, `Devices` reports no
   background effects, and a camera that needs one stays off
   (`EffectUnavailable`). The load also makes one feed state and input tensor
-  and counts as failed without them. When the camera's effect needs a mask,
-  `begin_camera` on the event loop then only makes the feed's state and
-  tensor (not timed), before its effect check, so a camera that needs a mask
-  and gets no segmenter stays off. A camera with another effect makes no
-  segmenter at its start. Its feed opens one on the capture thread at the
-  first picture whose effect needs a mask (a later `SetVideoEffect`), and
-  tries once: after a failed open it drops each picture that needs a mask.
+  and counts as failed without them. `begin_camera` on the event loop only
+  checks `available()`. When the camera's effect needs a mask, the camera's
+  open thread makes the feed's state and tensor (not timed) before the
+  camera starts, and the open fails with `EffectUnavailable` without them. A
+  camera with another effect makes no segmenter at its start. Its feed opens
+  one on the capture thread at the first picture whose effect needs a mask
+  (a later `SetVideoEffect`), and tries once: after a failed open it drops
+  each picture that needs a mask.
+* After 15 pictures in a row that needed a mask and got none (a failed open
+  or failed masks), the feed tells the event loop once, on the channel that
+  a capture failure uses. The event loop stops the camera as for a capture
+  failure and reports `EffectUnavailable`. A mask, or an effect that needs
+  none, starts the count again. The camera test does not use this rule: its
+  pictures go only to the local preview, and it ends after 30 s.
 
 **Threads, files and the network.** The worker's code path was read in the
 sources of `tract-core`, `tract-data`, `tract-linalg`, `tract-hir`,
@@ -395,10 +402,9 @@ should be checked against Google's own release.
   example keeps the person where the value is high. Look at a real camera
   picture before anyone relies on the blur.
 * The rule "after 15 pictures without a mask in a row the worker stops the
-  camera" in "Failing closed" is still not built. A model that does not load
-  refuses the effect and keeps the camera off, so the user is told. A mask that
-  fails on a later picture drops that picture; many failures in a row show a
-  frozen picture to others. Nothing leaks, but the user is not told then.
+  camera" in "Failing closed" is built and has a unit test for the count.
+  The stop itself goes through the capture failure path, and no test drives
+  it with a real camera.
 * The model's origin is the `onnx-community` copy; its converter is unknown.
 * `wmic` and the file reads above (containment).
 * A person at the edge of the picture, several people, a poor light and a

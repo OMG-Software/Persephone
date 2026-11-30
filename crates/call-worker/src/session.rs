@@ -261,7 +261,7 @@ pub async fn run(first: ToWorker, input: &mut Receiver<Input>, output: &Output) 
         }
     }
 
-    let (camera_failed_tx, mut camera_failed) = mpsc::channel::<u64>(1);
+    let (camera_failed_tx, mut camera_failed) = mpsc::channel::<(u64, CameraState)>(1);
     // At most one camera open is in flight, so one slot is enough.
     let (open_tx, mut open_done) = mpsc::channel::<Opened<OpenedCamera, CameraState>>(1);
     // The same for the screen share (ADR-0053).
@@ -1581,8 +1581,10 @@ struct Call<'a> {
     /// Decides what an open request and its completion do. It also holds the
     /// key index every own track encrypts with.
     gate: CameraGate,
-    /// The capture thread reports its generation here when it ends by itself.
-    camera_failed: mpsc::Sender<u64>,
+    /// The capture thread reports its generation here when it ends by itself
+    /// (`Unavailable`), and the camera feed when its effect gave up
+    /// (`EffectUnavailable`, ADR-0068).
+    camera_failed: mpsc::Sender<(u64, CameraState)>,
     /// The open thread reports its result here.
     open_tx: mpsc::Sender<Opened<OpenedCamera, CameraState>>,
     /// The own screen share while it is on (ADR-0053).
@@ -2313,6 +2315,11 @@ struct CameraFeed {
     tier: Arc<SharedTier>,
     /// The size of the first picture, for the session's cap on the tier.
     first: Arc<FirstSize>,
+    /// Where to report, once, that the effect gave up after
+    /// `MASK_MISS_LIMIT` pictures without a mask in a row, and this feed's
+    /// generation: the event loop then stops the camera with
+    /// `EffectUnavailable` (ADR-0068).
+    give_up: Option<(mpsc::Sender<(u64, CameraState)>, u64)>,
 }
 
 impl CameraFeed {
@@ -2336,6 +2343,13 @@ impl CameraFeed {
         // The effect applies before the preview and the SFU get the
         // picture; a picture that it refuses goes to neither (ADR-0068).
         if !apply_effects(&mut self.effects, &mut picture) {
+            if self.effects.gave_up()
+                && let Some((failed, generation)) = self.give_up.take()
+            {
+                // A full slot already holds a capture failure, which stops
+                // the camera too.
+                let _ = failed.try_send((generation, CameraState::EffectUnavailable));
+            }
             return;
         }
         if let Some((width, height, rgba)) = preview_rgba(&mut picture) {
@@ -2635,15 +2649,13 @@ impl Call<'_> {
         // An effect that cannot run keeps the camera off: the camera never
         // sends the background that the user chose to hide (ADR-0068). An
         // effect that needs a mask needs this feed's own segmenter, not only
-        // a loaded model, so it is made first. Other effects make none here:
-        // the feed opens one on its capture thread if a later effect needs
-        // a mask.
-        let feed_segmenter = self
-            .video_effect
-            .needs_mask()
-            .then(segmenter::open)
-            .flatten();
-        if !effects::can_apply(self.video_effect, feed_segmenter.is_some()) {
+        // a loaded model: the open thread makes it before the camera starts
+        // (`CameraEffects::prepare`), not the event loop, and the open fails
+        // with `EffectUnavailable` without it. Other effects make none: the
+        // feed opens one on its capture thread if a later effect needs a
+        // mask. `available()` only reads the model that the mode loaded
+        // before its event loop.
+        if !effects::can_apply(self.video_effect, segmenter::available()) {
             return Some(CameraState::EffectUnavailable);
         }
         // A capture that did not stop still holds the camera: open no second
@@ -2684,13 +2696,10 @@ impl Call<'_> {
             live: live.clone(),
             pictures: self.output.pictures(),
             limiter: RateLimiter::default(),
-            effects: CameraEffects::new(
-                self.shared_effect.clone(),
-                feed_segmenter,
-                segmenter::open,
-            ),
+            effects: CameraEffects::new(self.shared_effect.clone(), None, segmenter::open),
             tier: self.send_tier.clone(),
             first: first.clone(),
+            give_up: Some((self.camera_failed.clone(), generation)),
         };
         let failed = self.camera_failed.clone();
         let choice = self.camera_device.clone();
@@ -2701,13 +2710,19 @@ impl Call<'_> {
             generation,
             CameraState::Unavailable,
             move || {
+                // The segmenter for an effect that needs a mask opens here,
+                // off the event loop and before the camera starts: without
+                // one the camera stays off (ADR-0068).
+                if !feed.effects.prepare() {
+                    return Err(CameraState::EffectUnavailable);
+                }
                 let capture = camera::open(
                     choice.as_deref(),
                     grant,
                     top,
                     move |frame| feed.frame(frame),
                     move || {
-                        let _ = failed.try_send(generation);
+                        let _ = failed.try_send((generation, CameraState::Unavailable));
                     },
                 )?;
                 // The mode that the camera opened decides how large the
@@ -2996,8 +3011,9 @@ impl Call<'_> {
         }
     }
 
-    /// The capture thread ended by itself.
-    async fn camera_ended(&mut self, generation: u64) -> Result<(), Closed> {
+    /// The capture thread ended by itself, or the camera's effect gave up:
+    /// the camera stops, and `state` is reported.
+    async fn camera_ended(&mut self, generation: u64, state: CameraState) -> Result<(), Closed> {
         if self
             .camera
             .as_ref()
@@ -3012,11 +3028,7 @@ impl Call<'_> {
         self.output
             .send(FromWorker::VideoStopped { tile: OWN_TILE })
             .await?;
-        self.output
-            .send(FromWorker::Camera {
-                state: CameraState::Unavailable,
-            })
-            .await
+        self.output.send(FromWorker::Camera { state }).await
     }
 
     /// Starts turning the screen share on. The open runs on its own thread;
@@ -4233,7 +4245,7 @@ async fn event_loop(
     input: &mut Receiver<Input>,
     output: &Output,
     call: &mut Call<'_>,
-    camera_failed: &mut Receiver<u64>,
+    camera_failed: &mut Receiver<(u64, CameraState)>,
     open_done: &mut Receiver<Opened<OpenedCamera, CameraState>>,
     screens: &mut ScreenInbox,
     others: &mut OtherInbox,
@@ -4316,8 +4328,8 @@ async fn event_loop(
                 }
                 Some(Input::Bad) => return End::Failed(FailureCode::Protocol),
             },
-            Some(generation) = camera_failed.recv() => {
-                if call.camera_ended(generation).await.is_err() {
+            Some((generation, state)) = camera_failed.recv() => {
+                if call.camera_ended(generation, state).await.is_err() {
                     return End::Failed(FailureCode::Internal);
                 }
             }
