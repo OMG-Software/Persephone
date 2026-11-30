@@ -79,10 +79,18 @@ const INPUT_PIXELS: usize = INPUT_WIDTH * INPUT_HEIGHT;
 type Plan = TypedSimplePlan;
 type State = SimpleState<TypedFact, Box<dyn TypedOp>>;
 
-/// The optimised plan, made once. `None` when the model did not load.
+/// The optimised plan, made once. `None` when the model did not load, or
+/// when no feed state and input can be made from it: making them depends
+/// only on the plan, so one try here means [`open`] gives a segmenter
+/// whenever [`available`] is true.
 fn shared_plan() -> Option<&'static Arc<Plan>> {
     static PLAN: OnceLock<Option<Arc<Plan>>> = OnceLock::new();
-    PLAN.get_or_init(|| load_plan().ok()).as_ref()
+    PLAN.get_or_init(|| {
+        load_plan()
+            .ok()
+            .filter(|plan| TractSegmenter::new(plan).is_some())
+    })
+    .as_ref()
 }
 
 /// Parses the embedded model with a fixed input shape and optimises it. The

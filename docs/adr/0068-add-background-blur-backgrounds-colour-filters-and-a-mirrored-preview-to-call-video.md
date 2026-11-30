@@ -300,8 +300,10 @@ accessors for its size and planes; its write access is still private.
   measured machine. `segmenter::available()` is whether it loaded, so a model
   that does not load refuses blur and the pictures, `Devices` reports no
   background effects, and a camera that needs one stays off
-  (`EffectUnavailable`). `begin_camera` on the event loop then only makes a
-  new state and tensor (not timed).
+  (`EffectUnavailable`). The load also makes one feed state and input tensor
+  and counts as failed without them. `begin_camera` on the event loop then
+  only makes the feed's state and tensor (not timed), before its effect
+  check, so a camera that needs a mask and gets no segmenter stays off.
 
 **Threads, files and the network.** The worker's code path was read in the
 sources of `tract-core`, `tract-data`, `tract-linalg`, `tract-hir`,

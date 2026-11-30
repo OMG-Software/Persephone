@@ -2629,8 +2629,11 @@ impl Call<'_> {
     /// closes its portal remote.
     fn begin_camera(&mut self, grant: camera::Grant) -> Option<CameraState> {
         // An effect that cannot run keeps the camera off: the camera never
-        // sends the background that the user chose to hide (ADR-0068).
-        if !effects::can_apply(self.video_effect, segmenter::available()) {
+        // sends the background that the user chose to hide (ADR-0068). The
+        // feed's segmenter is made first, so an effect that needs a mask
+        // also needs this feed's own segmenter, not only a loaded model.
+        let feed_segmenter = segmenter::open();
+        if !effects::can_apply(self.video_effect, feed_segmenter.is_some()) {
             return Some(CameraState::EffectUnavailable);
         }
         // A capture that did not stop still holds the camera: open no second
@@ -2671,7 +2674,7 @@ impl Call<'_> {
             live: live.clone(),
             pictures: self.output.pictures(),
             limiter: RateLimiter::default(),
-            effects: CameraEffects::new(self.shared_effect.clone(), segmenter::open()),
+            effects: CameraEffects::new(self.shared_effect.clone(), feed_segmenter),
             tier: self.send_tier.clone(),
             first: first.clone(),
         };
