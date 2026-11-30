@@ -1,6 +1,7 @@
 //! Native lifecycle workloads for the vendored patches: the remote audio
-//! volume (ADR-0055), the hidden built-in echo canceller (ADR-0043) and the
-//! microphone gain and automatic gain control (ADR-0062).
+//! volume (ADR-0055), the hidden built-in echo canceller (ADR-0043), the
+//! microphone gain and automatic gain control (ADR-0062) and strong noise
+//! suppression with RNNoise (ADR-0074).
 //!
 //! `third_party/webrtc-sys-0.3.54/AGENTS.md` asks every new C++-reachable
 //! feature for a repeated initialize, use, disconnect or drop, and shutdown
@@ -221,14 +222,16 @@ fn platform_audio_offers_no_builtin_aec() {
     }
 }
 
-/// The microphone gain is one value for the whole process. Every test that
-/// sets it holds this lock for its whole run, so no other test changes the
-/// gain between a set and the read that checks it.
+/// The microphone gain and the strong noise suppression switch (ADR-0074)
+/// are each one value for the whole process. Every test that sets either
+/// holds this lock for its whole run, so no other test changes them between
+/// a set and the read that checks it. The worker's own setters (`run` and
+/// `apply_microphone` in `session.rs`) are not reached by unit tests.
 static GAIN_TESTS: Mutex<()> = Mutex::new(());
 
 fn gain_tests() -> MutexGuard<'static, ()> {
     // A test that failed while it held the lock leaves nothing to repair:
-    // the next one sets the gain it checks.
+    // the next one sets the gain and the switch that it checks.
     GAIN_TESTS.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
@@ -349,7 +352,9 @@ fn given_a_device_track_when_automatic_level_changes_then_webrtc_takes_it() {
 /// WHEN automatic gain control is turned off and on again, and the gain is
 /// set, while the track is sent
 /// THEN the audio processing module reports each change: the gain, and
-/// automatic gain control as running or not (ADR-0062).
+/// automatic gain control as running or not (ADR-0062); and RNNoise
+/// denoises the captured frames while strong noise suppression is on, and
+/// not while it is off (ADR-0074).
 ///
 /// Run by choice, alone, as it records: `cargo test --locked -p
 /// persephone-call-worker -- --ignored loopback_automatic_level`.
@@ -487,9 +492,198 @@ fn loopback_automatic_level_follows_the_request_while_the_track_is_sent() {
         assert_eq!(kept.gain_percent, Some(250), "{kept:?}");
         assert_eq!(kept.auto_gain_control.active, Some(false), "{kept:?}");
         assert!(capture_processing::set_capture_gain_percent(100));
+        // Strong noise suppression (ADR-0074).
+        capture_processing::set_strong_noise_suppression(true);
+        let first = capture_processing::noise_suppression();
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let running = capture_processing::noise_suppression();
+        eprintln!("LOOPBACK strong noise suppression on: {running:?}");
+        assert!(
+            running.frames_denoised > first.frames_denoised,
+            "{running:?}"
+        );
+        capture_processing::set_strong_noise_suppression(false);
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        let stopped = capture_processing::noise_suppression();
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let still = capture_processing::noise_suppression();
+        eprintln!("LOOPBACK strong noise suppression off: {still:?}");
+        assert_eq!(still.frames_denoised, stopped.frames_denoised);
+        capture_processing::set_strong_noise_suppression(true);
         sender.close();
         receiver.close();
         drop(track);
         drop(factory);
     });
+}
+
+/// One round of the noise suppression workload (ADR-0074): a factory, whose
+/// audio processing module owns one RNNoise denoiser while it lives, a local
+/// track, the switch turned off and on, and the factory dropped.
+fn denoiser_round() {
+    let factory = PeerConnectionFactory::default();
+    assert!(
+        capture_processing::noise_suppression().denoisers >= 1,
+        "a live factory's audio processing module owns a denoiser"
+    );
+    let track = local_track(&factory);
+    capture_processing::set_strong_noise_suppression(false);
+    capture_processing::set_strong_noise_suppression(true);
+    drop(track);
+    drop(factory);
+}
+
+/// GIVEN strong noise suppression, which each peer connection factory's
+/// audio processing module runs through a denoiser that it owns
+/// WHEN factories are made, used and dropped many times
+/// THEN no denoiser outlives its factory, and the process's native
+/// resources return to their level after the warm-up rounds.
+///
+/// Other tests in this process can hold a factory at the same time (the
+/// LiveKit runtime keeps one for the process), so the count of live
+/// denoisers may differ by those few; a denoiser leaked in each round would
+/// add one for each of the rounds.
+#[test]
+fn given_repeated_factories_when_dropped_then_their_denoisers_are_released() {
+    let _gain = gain_tests();
+    denoiser_round();
+    denoiser_round();
+    let before = capture_processing::noise_suppression().denoisers;
+    let resources = native_resources();
+    for _ in 0..ROUNDS {
+        denoiser_round();
+    }
+    let after = capture_processing::noise_suppression().denoisers;
+    assert!(
+        after <= before + 3,
+        "live denoisers went from {before} to {after} over {ROUNDS} rounds"
+    );
+    if let (Some(before), Some(after)) = (resources, native_resources()) {
+        assert!(
+            after <= before + ALLOWED_GROWTH,
+            "native resources grew from {before} to {after} over {ROUNDS} rounds"
+        );
+    }
+    assert!(capture_processing::noise_suppression().strong);
+}
+
+/// Steady room noise in WebRTC's float range, like a fan or traffic: white
+/// noise from a fixed linear congruential generator, so every run gets the
+/// same sound, through a one-pole low-pass filter (most of its energy is
+/// under about 400 Hz at 48 kHz).
+struct RoomNoise {
+    seed: u32,
+    filtered: f32,
+}
+
+impl RoomNoise {
+    fn frame(&mut self, amplitude: f32) -> [f32; capture_processing::FRAME_SAMPLES] {
+        let mut frame = [0.0; capture_processing::FRAME_SAMPLES];
+        for sample in &mut frame {
+            self.seed = self
+                .seed
+                .wrapping_mul(1_664_525)
+                .wrapping_add(1_013_904_223);
+            // The top 16 bits, as a value from -1.0 to just under 1.0.
+            let unit = f32::from(u16::try_from(self.seed >> 16).unwrap_or(0)) / 32_768.0 - 1.0;
+            self.filtered = 0.95 * self.filtered + 0.05 * unit;
+            *sample = self.filtered * amplitude;
+        }
+        frame
+    }
+}
+
+fn energy(frame: &[f32]) -> f64 {
+    frame.iter().map(|&s| f64::from(s) * f64::from(s)).sum()
+}
+
+/// GIVEN a denoiser made as the audio processing module makes it
+/// WHEN steady room noise goes through it at 48 kHz, with the switch on,
+/// off and on again, and frames of other formats go through it
+/// THEN the noise is at least 20 dB quieter once RNNoise has adapted, a
+/// frame passes through unchanged while the switch is off, and a format or
+/// a channel that RNNoise does not take passes through unchanged and is
+/// counted.
+///
+/// RNNoise lowers noise like this by 40 to 60 dB, measured on 30 November
+/// 2026. It lowers full-band white hiss by only 1 to 10 dB; WebRTC's own
+/// noise suppression, which stays on, is the part that handles steady hiss
+/// (ADR-0074). Whether speech stays clear needs a listening test: no speech
+/// sample is in the repository.
+#[test]
+fn given_steady_noise_when_denoised_then_it_is_quieter_and_other_formats_pass() {
+    let _gain = gain_tests();
+    capture_processing::set_strong_noise_suppression(true);
+    let mut denoiser = capture_processing::new_capture_denoiser();
+    denoiser.initialize(capture_processing::SAMPLE_RATE_HZ, 1);
+    let mut noise = RoomNoise {
+        seed: 7,
+        filtered: 0.0,
+    };
+    let (mut input, mut output) = (0.0, 0.0);
+    // Two seconds: the first second lets RNNoise adapt to the noise.
+    for index in 0..200 {
+        let original = noise.frame(4000.0);
+        let mut frame = original;
+        assert!(denoiser.begin_frame());
+        denoiser.process_channel(0, &mut frame);
+        assert!(frame.iter().all(|s| s.is_finite()));
+        if index >= 100 {
+            input += energy(&original);
+            output += energy(&frame);
+        }
+    }
+    let reduction_db = 10.0 * (input / output.max(f64::MIN_POSITIVE)).log10();
+    assert!(
+        reduction_db >= 20.0,
+        "steady room noise was lowered by {reduction_db:.1} dB"
+    );
+
+    // Off: the frame passes through unchanged.
+    capture_processing::set_strong_noise_suppression(false);
+    let original = noise.frame(4000.0);
+    let mut frame = original;
+    assert!(!denoiser.begin_frame());
+    assert_eq!(frame, original);
+    // On again: RNNoise runs from a fresh state.
+    capture_processing::set_strong_noise_suppression(true);
+    let denoised = capture_processing::noise_suppression().frames_denoised;
+    assert!(denoiser.begin_frame());
+    denoiser.process_channel(0, &mut frame);
+    assert!(capture_processing::noise_suppression().frames_denoised > denoised);
+
+    // A channel past the format's, or a short frame, passes and is counted.
+    let passed = capture_processing::noise_suppression().frames_passed;
+    let mut extra = original;
+    denoiser.process_channel(1, &mut extra);
+    assert_eq!(extra, original);
+    let mut short = [1000.0_f32; 160];
+    denoiser.process_channel(0, &mut short);
+    assert!(short.iter().all(|&s| s == 1000.0));
+    assert!(capture_processing::noise_suppression().frames_passed >= passed + 2);
+
+    // Formats RNNoise does not take pass through unchanged.
+    for (rate, channels) in [
+        (16_000, 1),
+        (32_000, 1),
+        (44_100, 1),
+        (48_000, 0),
+        (48_000, 3),
+        (-1, 1),
+    ] {
+        denoiser.initialize(rate, channels);
+        let mut frame = original;
+        denoiser.begin_frame();
+        denoiser.process_channel(0, &mut frame);
+        assert_eq!(frame, original, "{rate} Hz, {channels} channels");
+    }
+    // Stereo at 48 kHz: both channels are denoised.
+    denoiser.initialize(capture_processing::SAMPLE_RATE_HZ, 2);
+    let denoised = capture_processing::noise_suppression().frames_denoised;
+    for channel in 0..capture_processing::MAX_CHANNELS {
+        let mut frame = original;
+        denoiser.process_channel(channel, &mut frame);
+    }
+    assert!(capture_processing::noise_suppression().frames_denoised >= denoised + 2);
+    drop(denoiser);
 }

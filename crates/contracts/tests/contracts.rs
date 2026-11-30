@@ -560,7 +560,7 @@ fn room_account_and_profile_replies_keep_their_documented_shape() {
             ..defaults
         })
         .unwrap(),
-        r#"{"enterSends":false,"chatTextPercent":100,"interfaceTextPercent":100,"desktopNotifications":false,"sendTyping":false,"sendReadReceipts":false,"idleLockMinutes":0,"notificationNames":true,"loadRoomPictures":false,"captureProtection":true,"timelineEvents":{"joins":true,"leaves":true,"invitations":true,"removals":true,"joinRequests":true,"displayNames":true,"profilePictures":true,"roomName":true,"topic":true,"roomPicture":true,"encryption":true,"joinRule":true,"historyVisibility":true,"permissions":true,"addresses":true,"pinnedMessages":true,"guestAccess":true,"serverAccess":true,"creation":true,"upgrades":true,"verification":true,"calls":true,"callSignalling":true,"polls":true,"stickers":true,"locations":true,"spaces":true,"widgets":true,"otherEvents":true,"deletedMessages":true},"theme":"orange","sharePresence":true,"presence":"online"}"#
+        r#"{"enterSends":false,"chatTextPercent":100,"interfaceTextPercent":100,"desktopNotifications":false,"sendTyping":false,"sendReadReceipts":false,"idleLockMinutes":0,"notificationNames":true,"loadRoomPictures":false,"captureProtection":true,"timelineEvents":{"joins":true,"leaves":true,"invitations":true,"removals":true,"joinRequests":true,"displayNames":true,"profilePictures":true,"roomName":true,"topic":true,"roomPicture":true,"encryption":true,"joinRule":true,"historyVisibility":true,"permissions":true,"addresses":true,"pinnedMessages":true,"guestAccess":true,"serverAccess":true,"creation":true,"upgrades":true,"verification":true,"calls":true,"callSignalling":true,"polls":true,"stickers":true,"locations":true,"spaces":true,"widgets":true,"otherEvents":true,"deletedMessages":true},"theme":"orange","sharePresence":true,"presence":"online","flashTaskbar":true,"ringSound":true,"callTones":true}"#
     );
     // Every kind of room change shows by default.
     assert_eq!(defaults.timeline_events, TimelineEvents::default());
@@ -625,6 +625,27 @@ fn room_account_and_profile_replies_keep_their_documented_shape() {
             serde_json::from_str::<AccountSettings>(&sent).is_err(),
             "{sent}"
         );
+    }
+    // GIVEN settings from the page WHEN the taskbar flash, the ringtone or
+    // the call tones switch is missing or not true or false THEN they are
+    // refused: a page from before ADR-0073 cannot turn them off by leaving
+    // them out.
+    assert!(defaults.flash_taskbar && defaults.ring_sound && defaults.call_tones);
+    for field in ["flashTaskbar", "ringSound", "callTones"] {
+        let missing = complete
+            .replace(&format!(r#","{field}":true"#), "")
+            .replace(&format!(r#""{field}":true,"#), "");
+        let wrong = complete.replace(
+            &format!(r#""{field}":true"#),
+            &format!(r#""{field}":"yes""#),
+        );
+        for sent in [missing, wrong] {
+            assert_ne!(sent, complete);
+            assert!(
+                serde_json::from_str::<AccountSettings>(&sent).is_err(),
+                "{sent}"
+            );
+        }
     }
     for invalid in [
         r#"{}"#,
@@ -821,7 +842,20 @@ fn given_account_change_replies_then_only_fixed_shapes_are_accepted() {
             .level,
         NotificationLevel::Mentions
     );
+    // GIVEN the one-to-one level (ADR-0073) WHEN it crosses THEN it keeps
+    // its snake_case name.
+    assert_eq!(
+        serde_json::from_str::<NotificationSettings>(r#"{"level":"one_to_one"}"#)
+            .unwrap()
+            .level,
+        NotificationLevel::OneToOne
+    );
+    assert_eq!(
+        serde_json::to_string(&NotificationLevel::OneToOne).unwrap(),
+        r#""one_to_one""#
+    );
     assert!(serde_json::from_str::<NotificationSettings>(r#"{"level":"loud"}"#).is_err());
+    assert!(serde_json::from_str::<NotificationSettings>(r#"{"level":"oneToOne"}"#).is_err());
     assert!(
         serde_json::from_str::<ThreePidList>(
             r#"{"threePids":[{"medium":"email","address":"a@example.org"}],"truncated":false,"canChange":true,"pending":null}"#
@@ -861,6 +895,7 @@ fn call_devices_use_camel_case_and_reject_unknown_fields() {
         volume: 40,
         auto_level: false,
         mic_gain: 250,
+        strong_noise: false,
         effect: persephone_contracts::CallVideoEffect {
             background: persephone_contracts::CallBackground::Blur,
             blur: 70,
@@ -885,6 +920,7 @@ fn call_devices_use_camel_case_and_reject_unknown_fields() {
             "volume": 40,
             "autoLevel": false,
             "micGain": 250,
+            "strongNoise": false,
             "effect": {"background": "blur", "blur": 70, "filter": "brighten"},
             "mirror": true,
             "videoQuality": "1080p",
@@ -902,8 +938,9 @@ fn call_devices_use_camel_case_and_reject_unknown_fields() {
     let mut without = json.clone();
     without.as_object_mut().unwrap().remove("cameras");
     assert!(serde_json::from_value::<persephone_contracts::CallDevices>(without).is_err());
-    // The effect fields are required (ADR-0068).
-    for field in ["effect", "mirror", "backgroundEffects"] {
+    // The effect fields (ADR-0068) and the noise suppression choice
+    // (ADR-0074) are required; the choice is a boolean.
+    for field in ["effect", "mirror", "backgroundEffects", "strongNoise"] {
         let mut without = json.clone();
         without.as_object_mut().unwrap().remove(field);
         assert!(

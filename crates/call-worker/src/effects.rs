@@ -151,6 +151,43 @@ impl<'a> Planes<'a> {
         })
     }
 
+    /// The picture's width and height in pixels.
+    pub fn size(&self) -> (usize, usize) {
+        (self.width, self.height)
+    }
+
+    /// The luma plane, read only.
+    pub fn luma(&self) -> Plane<'_> {
+        Plane {
+            data: self.y,
+            width: self.width,
+            height: self.height,
+            stride: self.y_stride,
+        }
+    }
+
+    /// The U plane, read only. Its size is the chroma size.
+    pub fn u(&self) -> Plane<'_> {
+        let (width, height) = chroma_size(self.width, self.height);
+        Plane {
+            data: self.u,
+            width,
+            height,
+            stride: self.u_stride,
+        }
+    }
+
+    /// The V plane, read only. Its size is the chroma size.
+    pub fn v(&self) -> Plane<'_> {
+        let (width, height) = chroma_size(self.width, self.height);
+        Plane {
+            data: self.v,
+            width,
+            height,
+            stride: self.v_stride,
+        }
+    }
+
     /// The three planes with their sizes and strides, for one loop over
     /// each.
     fn planes_mut(&mut self) -> [PlaneMut<'_>; 3] {
@@ -175,6 +212,34 @@ impl<'a> Planes<'a> {
                 stride: self.v_stride,
             },
         ]
+    }
+}
+
+/// One plane of a [`Planes`], read only. [`Planes::new`] checked that every
+/// row of it is in the data.
+pub struct Plane<'p> {
+    data: &'p [u8],
+    width: usize,
+    height: usize,
+    stride: usize,
+}
+
+impl Plane<'_> {
+    pub fn width(&self) -> usize {
+        self.width
+    }
+
+    pub fn height(&self) -> usize {
+        self.height
+    }
+
+    /// Row `y` with no padding, or `None` past the last row.
+    pub fn row(&self, y: usize) -> Option<&[u8]> {
+        if y >= self.height {
+            return None;
+        }
+        let start = y * self.stride;
+        self.data.get(start..start + self.width)
     }
 }
 
@@ -215,7 +280,6 @@ pub struct Mask {
 impl Mask {
     /// Makes the mask `width` x `height`, or refuses a size outside 1x1 to a
     /// camera picture's limits. The bytes are then the segmenter's to write.
-    #[allow(dead_code)] // the segmenter's side (ADR-0068); this build has none
     pub fn resize(&mut self, width: u32, height: u32) -> bool {
         if !(1..=MAX_VIDEO_SIDE).contains(&width)
             || !(1..=MAX_VIDEO_SIDE).contains(&height)
@@ -230,13 +294,18 @@ impl Mask {
     }
 
     /// The mask's bytes, row by row with no padding.
-    #[allow(dead_code)] // the segmenter's side (ADR-0068); this build has none
     pub fn data_mut(&mut self) -> &mut [u8] {
         &mut self.data
     }
 
     fn is_empty(&self) -> bool {
         self.width == 0 || self.height == 0
+    }
+
+    /// The mask's width and height, for the segmenter's tests.
+    #[cfg(test)]
+    pub fn size(&self) -> (usize, usize) {
+        (self.width, self.height)
     }
 }
 
@@ -682,23 +751,72 @@ fn to_yuv([r, g, b]: Rgb) -> [u8; 3] {
     [y, u, v].map(|value| value.round().clamp(0.0, 255.0) as u8)
 }
 
+/// Opens a segmenter for one feed: `segmenter::open` in the worker.
+pub type OpenSegmenter = fn() -> Option<Box<dyn Segmenter>>;
+
+/// Pictures in a row that needed a mask and got none, after which the
+/// camera stops with `EffectUnavailable`: about one second at 15 pictures a
+/// second (ADR-0068).
+pub const MASK_MISS_LIMIT: u32 = 15;
+
 /// The effects of one camera feed: the shared effect in use, this feed's
 /// segmenter, if any, and the scratch planes. The camera's frame callback
 /// (and the camera test's) owns one.
 pub struct CameraEffects {
     effect: Arc<SharedEffect>,
     segmenter: Option<Box<dyn Segmenter>>,
+    /// Opens the segmenter of a feed that has none: in [`Self::prepare`] on
+    /// the camera's open thread, or at the first picture whose effect needs
+    /// a mask, on the capture thread. Taken at that try, so a failed open
+    /// is not repeated: the feed then drops each picture that needs a mask.
+    open_later: Option<OpenSegmenter>,
+    /// Pictures in a row that needed a mask and got none.
+    misses: u32,
     mask: Mask,
     effects: Effects,
 }
 
 impl CameraEffects {
-    pub fn new(effect: Arc<SharedEffect>, segmenter: Option<Box<dyn Segmenter>>) -> Self {
+    /// A feed with `segmenter`, or with none until an effect needs a mask:
+    /// `open` then makes it.
+    pub fn new(
+        effect: Arc<SharedEffect>,
+        segmenter: Option<Box<dyn Segmenter>>,
+        open: OpenSegmenter,
+    ) -> Self {
         Self {
             effect,
+            open_later: segmenter.is_none().then_some(open),
             segmenter,
+            misses: 0,
             mask: Mask::default(),
             effects: Effects::new(),
+        }
+    }
+
+    /// Opens the segmenter now when the effect in use needs a mask, so the
+    /// camera's open thread makes it before the camera starts, not the event
+    /// loop. `false` when the effect needs a mask and the feed has no
+    /// segmenter: the camera then stays off.
+    pub fn prepare(&mut self) -> bool {
+        let needs_mask = self.effect.load().is_some_and(VideoEffect::needs_mask);
+        if needs_mask {
+            self.open_if_missing();
+        }
+        !needs_mask || self.segmenter.is_some()
+    }
+
+    /// Whether the last [`MASK_MISS_LIMIT`] pictures in a row needed a mask
+    /// and got none: the camera must stop (ADR-0068).
+    pub const fn gave_up(&self) -> bool {
+        self.misses >= MASK_MISS_LIMIT
+    }
+
+    fn open_if_missing(&mut self) {
+        if self.segmenter.is_none()
+            && let Some(open) = self.open_later.take()
+        {
+            self.segmenter = open();
         }
     }
 
@@ -711,21 +829,26 @@ impl CameraEffects {
 
     /// Applies the effect in use to one picture. `false` when the picture
     /// must not go out: the effect needs a mask that the segmenter did not
-    /// give (fail closed, ADR-0068).
+    /// give (fail closed, ADR-0068). Such pictures in a row are counted for
+    /// [`Self::gave_up`]; a mask, or an effect that needs none, resets it.
     pub fn process(&mut self, planes: &mut Planes<'_>) -> bool {
         let Some(effect) = self.effect.load() else {
             return false;
         };
         let mask = if effect.needs_mask() {
+            self.open_if_missing();
             let made = self
                 .segmenter
                 .as_mut()
                 .is_some_and(|segmenter| segmenter.mask(planes, &mut self.mask));
             if !made {
+                self.misses = self.misses.saturating_add(1);
                 return false;
             }
+            self.misses = 0;
             Some(&self.mask)
         } else {
+            self.misses = 0;
             None
         };
         self.effects.apply(effect, planes, mask).is_ok()
@@ -1212,9 +1335,11 @@ mod tests {
     #[test]
     fn given_camera_effects_when_processing_then_pictures_without_their_mask_are_dropped() {
         let shared = SharedEffect::new(VideoEffect::NONE);
-        let mut none = CameraEffects::new(shared.clone(), None);
-        let mut failing = CameraEffects::new(shared.clone(), Some(Box::new(Fixed(None))));
-        let mut working = CameraEffects::new(shared.clone(), Some(Box::new(Fixed(Some(0)))));
+        let mut none = CameraEffects::new(shared.clone(), None, || None);
+        let failing: Box<dyn Segmenter> = Box::new(Fixed(None));
+        let mut failing = CameraEffects::new(shared.clone(), Some(failing), || None);
+        let working: Box<dyn Segmenter> = Box::new(Fixed(Some(0)));
+        let mut working = CameraEffects::new(shared.clone(), Some(working), || None);
         let run = |feed: &mut CameraEffects| {
             let mut picture = Picture::new(16, 8, checkerboard, 128, 128);
             let sent = feed.process(&mut picture.planes());
@@ -1228,6 +1353,115 @@ mod tests {
         assert!(!run(&mut failing).0);
         assert!(run(&mut working).0);
         assert_eq!(shared.load(), Some(blur(30)));
+    }
+
+    /// GIVEN two feeds that started without a segmenter, as a camera with
+    /// no background effect does, one whose open works and one whose open
+    /// fails
+    /// WHEN pictures pass with no effect, with a filter and then with blur
+    /// THEN neither opens a segmenter before blur; at blur each opens one
+    /// once, and the feed whose open failed drops every blurred picture.
+    #[test]
+    fn given_a_feed_without_a_segmenter_when_blur_starts_then_it_opens_one_once() {
+        static OPENED: AtomicU32 = AtomicU32::new(0);
+        static REFUSED: AtomicU32 = AtomicU32::new(0);
+        fn opens() -> Option<Box<dyn Segmenter>> {
+            OPENED.fetch_add(1, Ordering::Relaxed);
+            Some(Box::new(Fixed(Some(0))))
+        }
+        fn refuses() -> Option<Box<dyn Segmenter>> {
+            REFUSED.fetch_add(1, Ordering::Relaxed);
+            None
+        }
+        let opens_count = || OPENED.load(Ordering::Relaxed);
+        let refuses_count = || REFUSED.load(Ordering::Relaxed);
+        let shared = SharedEffect::new(VideoEffect::NONE);
+        let mut opening = CameraEffects::new(shared.clone(), None, opens);
+        let mut refused = CameraEffects::new(shared.clone(), None, refuses);
+        let run = |feed: &mut CameraEffects| {
+            let mut picture = Picture::new(16, 8, checkerboard, 128, 128);
+            feed.process(&mut picture.planes())
+        };
+
+        assert!(run(&mut opening) && run(&mut refused));
+        shared.store(filter(ColourFilter::Cool));
+        assert!(run(&mut opening) && run(&mut refused));
+        assert_eq!((opens_count(), refuses_count()), (0, 0), "no mask yet");
+
+        shared.store(blur(30));
+        for _ in 0..3 {
+            assert!(run(&mut opening));
+            assert!(!run(&mut refused), "never sent without its mask");
+        }
+        assert_eq!((opens_count(), refuses_count()), (1, 1), "one try each");
+    }
+
+    /// A segmenter for the tests that gives a mask or fails, in the order
+    /// of its script, and fails when the script ends.
+    struct Script(std::vec::IntoIter<bool>);
+
+    impl Segmenter for Script {
+        fn mask(&mut self, planes: &Planes<'_>, out: &mut Mask) -> bool {
+            self.0.next().unwrap_or(false) && Fixed(Some(0)).mask(planes, out)
+        }
+    }
+
+    /// GIVEN a blurred feed whose masks fail
+    /// WHEN failures come in a row, broken by a mask or by an effect that
+    /// needs none
+    /// THEN it gives up only after `MASK_MISS_LIMIT` failures in a row.
+    #[test]
+    fn given_mask_failures_in_a_row_when_counted_then_the_feed_gives_up_at_the_limit() {
+        let below = MASK_MISS_LIMIT as usize - 1;
+        let mut script = vec![false; below];
+        script.push(true);
+        script.extend(vec![false; below * 2 + 1]);
+        let shared = SharedEffect::new(blur(30));
+        let segmenter: Box<dyn Segmenter> = Box::new(Script(script.into_iter()));
+        let mut feed = CameraEffects::new(shared.clone(), Some(segmenter), || None);
+        let mut run = |times: usize| {
+            for _ in 0..times {
+                let mut picture = Picture::new(16, 8, checkerboard, 128, 128);
+                feed.process(&mut picture.planes());
+            }
+            feed.gave_up()
+        };
+
+        assert!(!run(below), "one short of the limit");
+        assert!(!run(1), "a mask resets the count");
+        assert!(!run(below));
+        shared.store(filter(ColourFilter::Cool));
+        assert!(!run(1), "an effect without a mask resets it too");
+        shared.store(blur(30));
+        assert!(!run(below));
+        assert!(run(1), "the limit in a row");
+    }
+
+    /// GIVEN feeds that start without a segmenter
+    /// WHEN the camera's open thread prepares them
+    /// THEN a feed opens one only for an effect that needs a mask, and
+    /// fails when that open fails; an effect without a mask needs none.
+    #[test]
+    fn given_a_starting_camera_when_prepared_then_only_a_mask_effect_opens_a_segmenter() {
+        static OPENED: AtomicU32 = AtomicU32::new(0);
+        fn opens() -> Option<Box<dyn Segmenter>> {
+            OPENED.fetch_add(1, Ordering::Relaxed);
+            Some(Box::new(Fixed(Some(0))))
+        }
+        let opened = || OPENED.load(Ordering::Relaxed);
+        let plain = SharedEffect::new(filter(ColourFilter::Warm));
+        assert!(CameraEffects::new(plain, None, opens).prepare());
+        assert_eq!(opened(), 0, "a filter needs no segmenter");
+
+        let blurred = SharedEffect::new(blur(30));
+        let mut feed = CameraEffects::new(blurred.clone(), None, opens);
+        assert!(feed.prepare() && feed.prepare());
+        assert_eq!(opened(), 1, "opened once, before any picture");
+        let mut picture = Picture::new(16, 8, checkerboard, 128, 128);
+        assert!(feed.process(&mut picture.planes()));
+        assert_eq!(opened(), 1);
+
+        assert!(!CameraEffects::new(blurred, None, || None).prepare());
     }
 
     /// GIVEN every effect and each segmenter state

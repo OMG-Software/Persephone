@@ -771,25 +771,31 @@ pub enum Call {
         percent: u8,
     },
     /// Set the automatic microphone level and the manual microphone gain
-    /// (ADR-0062). `gain` is a whole percent, 0 to
-    /// [`MAX_CALL_MIC_GAIN_PERCENT`] in steps of [`CALL_MIC_GAIN_STEP_PERCENT`].
-    /// Both are saved for later calls and apply at once to a running call.
-    /// Replies `CallStatus`.
+    /// (ADR-0062), and strong noise suppression (ADR-0074). `gain` is a
+    /// whole percent, 0 to [`MAX_CALL_MIC_GAIN_PERCENT`] in steps of
+    /// [`CALL_MIC_GAIN_STEP_PERCENT`]. `strong_noise` adds RNNoise to
+    /// WebRTC's own noise suppression. All three are saved for later calls
+    /// and apply at once to a running call. Replies `CallStatus`.
     CallMicrophone {
         auto_level: bool,
         gain: u16,
+        strong_noise: bool,
     },
-    /// Set the own camera's video effect, whether its preview is shown
-    /// mirrored, or both (ADR-0068). A field that is not sent keeps its
-    /// saved value, so a window that changes one never sends its own,
-    /// possibly old, copy of the other; at least one is needed. Both are
+    /// Set the own camera's background, its blur strength, its colour
+    /// filter, whether its preview is shown mirrored, or any of them
+    /// (ADR-0068). Each field is sent alone, and a field that is not sent
+    /// keeps its saved value, so a window that changes one never sends its
+    /// own, possibly old, copy of another; at least one is needed. All are
     /// saved for later calls; the effect applies at once to a running or
-    /// joining call and to a camera test. The blur strength is checked by
-    /// the type and again by [`call_video_within_limits`]. Replies
-    /// `CallStatus`.
+    /// joining call and to a camera test. The blur strength is checked
+    /// again by [`call_video_within_limits`]. Replies `CallStatus`.
     CallVideoEffect {
         #[serde(default)]
-        effect: Option<persephone_contracts::CallVideoEffect>,
+        background: Option<persephone_contracts::CallBackground>,
+        #[serde(default)]
+        blur: Option<u8>,
+        #[serde(default)]
+        filter: Option<persephone_contracts::CallColourFilter>,
         #[serde(default)]
         mirror: Option<bool>,
     },
@@ -926,6 +932,12 @@ pub const MAX_DEVICE_ID_BYTES: usize = persephone_contracts::CALL_DEVICE_ID_BYTE
 
 /// Longest room or sender name in a [`Event::Notification`], in bytes.
 pub const MAX_NOTIFICATION_NAME_BYTES: usize = 512;
+
+/// A notification from before ADR-0073 had no `toast` field and was always
+/// shown.
+fn shown() -> bool {
+    true
+}
 
 /// Longest room topic either side accepts, in bytes.
 pub const MAX_TOPIC_BYTES: usize = 4096;
@@ -1180,18 +1192,26 @@ pub enum Event {
         on: bool,
     },
     /// A message arrived that the account's push rules say to notify of, and
-    /// desktop notifications are on (ADR-0022). The UI process shows a
-    /// desktop notification with these names and never forwards it to the
+    /// desktop notifications or the taskbar flash are on (ADR-0022,
+    /// ADR-0073). The UI process acts on it and never forwards it to the
     /// page. Names only, never message text; each is projected and at most
     /// [`MAX_NOTIFICATION_NAME_BYTES`]. Both are empty when the account's
-    /// settings leave names out. Coalesced: only the latest waits. `call` is
-    /// true for an incoming call ring (ADR-0052): the text is then "Incoming
-    /// call", with the caller's name only when `sender` is not empty.
+    /// settings leave names out, and when `toast` is false. Coalesced: only
+    /// the latest waits. `call` is true for an incoming call ring
+    /// (ADR-0052): the text is then "Incoming call", with the caller's name
+    /// only when `sender` is not empty.
     Notification {
         room: String,
         sender: String,
         #[serde(default)]
         call: bool,
+        /// Show a desktop notification (ADR-0022).
+        #[serde(default = "shown")]
+        toast: bool,
+        /// Ask for attention while the main window does not have the focus
+        /// (ADR-0073): once for a message, until the focus for a call.
+        #[serde(default)]
+        flash: bool,
     },
 }
 
@@ -1823,9 +1843,8 @@ pub struct VideoPicture {
 /// control characters; [`Call::CallVolume`] is at most
 /// [`MAX_CALL_VOLUME_PERCENT`]; [`Call::CallMicrophone`] has a gain of at most
 /// [`MAX_CALL_MIC_GAIN_PERCENT`] on a step of [`CALL_MIC_GAIN_STEP_PERCENT`];
-/// [`Call::CallVideoEffect`] has an effect, a mirror or both, and an
-/// effect's blur strength is one that
-/// [`persephone_contracts::call_blur_valid`] accepts.
+/// [`Call::CallVideoEffect`] has at least one field, and a blur strength that
+/// is sent is one that [`persephone_contracts::call_blur_valid`] accepts.
 /// Any other call is not constrained here and
 /// gives `true`.
 pub fn call_video_within_limits(call: &Call) -> bool {
@@ -1853,9 +1872,14 @@ pub fn call_video_within_limits(call: &Call) -> bool {
         Call::CallMicrophone { gain, .. } => {
             *gain <= MAX_CALL_MIC_GAIN_PERCENT && gain.is_multiple_of(CALL_MIC_GAIN_STEP_PERCENT)
         }
-        Call::CallVideoEffect { effect, mirror } => {
-            (effect.is_some() || mirror.is_some())
-                && effect.is_none_or(|effect| persephone_contracts::call_blur_valid(effect.blur))
+        Call::CallVideoEffect {
+            background,
+            blur,
+            filter,
+            mirror,
+        } => {
+            (background.is_some() || blur.is_some() || filter.is_some() || mirror.is_some())
+                && blur.is_none_or(persephone_contracts::call_blur_valid)
         }
         _ => true,
     }
@@ -2648,9 +2672,12 @@ mod tests {
                         theme: persephone_contracts::Theme::Red,
                         share_presence: false,
                         presence: persephone_contracts::PresenceStatus::Unavailable,
+                        flash_taskbar: false,
+                        ring_sound: true,
+                        call_tones: false,
                     },
                 },
-                r#"{"id":1,"call":{"command":"set_account_settings","settings":{"enterSends":false,"chatTextPercent":120,"interfaceTextPercent":90,"desktopNotifications":true,"sendTyping":false,"sendReadReceipts":true,"idleLockMinutes":15,"notificationNames":false,"loadRoomPictures":true,"captureProtection":false,"timelineEvents":{"joins":true,"leaves":false,"invitations":true,"removals":true,"joinRequests":true,"displayNames":true,"profilePictures":true,"roomName":true,"topic":true,"roomPicture":true,"encryption":true,"joinRule":true,"historyVisibility":true,"permissions":true,"addresses":true,"pinnedMessages":true,"guestAccess":true,"serverAccess":true,"creation":true,"upgrades":true,"verification":true,"calls":true,"callSignalling":true,"polls":true,"stickers":true,"locations":true,"spaces":true,"widgets":true,"otherEvents":true,"deletedMessages":true},"theme":"red","sharePresence":false,"presence":"unavailable"}}}"#,
+                r#"{"id":1,"call":{"command":"set_account_settings","settings":{"enterSends":false,"chatTextPercent":120,"interfaceTextPercent":90,"desktopNotifications":true,"sendTyping":false,"sendReadReceipts":true,"idleLockMinutes":15,"notificationNames":false,"loadRoomPictures":true,"captureProtection":false,"timelineEvents":{"joins":true,"leaves":false,"invitations":true,"removals":true,"joinRequests":true,"displayNames":true,"profilePictures":true,"roomName":true,"topic":true,"roomPicture":true,"encryption":true,"joinRule":true,"historyVisibility":true,"permissions":true,"addresses":true,"pinnedMessages":true,"guestAccess":true,"serverAccess":true,"creation":true,"upgrades":true,"verification":true,"calls":true,"callSignalling":true,"polls":true,"stickers":true,"locations":true,"spaces":true,"widgets":true,"otherEvents":true,"deletedMessages":true},"theme":"red","sharePresence":false,"presence":"unavailable","flashTaskbar":false,"ringSound":true,"callTones":false}}}"#,
             ),
             (
                 Call::ProfileList {},
@@ -2717,26 +2744,27 @@ mod tests {
                 Call::CallMicrophone {
                     auto_level: false,
                     gain: 250,
+                    strong_noise: false,
                 },
-                r#"{"id":1,"call":{"command":"call_microphone","auto_level":false,"gain":250}}"#,
+                r#"{"id":1,"call":{"command":"call_microphone","auto_level":false,"gain":250,"strong_noise":false}}"#,
             ),
             (
                 Call::CallVideoEffect {
-                    effect: Some(persephone_contracts::CallVideoEffect {
-                        background: persephone_contracts::CallBackground::Sea,
-                        blur: 30,
-                        filter: persephone_contracts::CallColourFilter::Cool,
-                    }),
+                    background: Some(persephone_contracts::CallBackground::Sea),
+                    blur: Some(30),
+                    filter: Some(persephone_contracts::CallColourFilter::Cool),
                     mirror: Some(true),
                 },
-                r#"{"id":1,"call":{"command":"call_video_effect","effect":{"background":"sea","blur":30,"filter":"cool"},"mirror":true}}"#,
+                r#"{"id":1,"call":{"command":"call_video_effect","background":"sea","blur":30,"filter":"cool","mirror":true}}"#,
             ),
             (
                 Call::CallVideoEffect {
-                    effect: None,
+                    background: None,
+                    blur: None,
+                    filter: None,
                     mirror: Some(false),
                 },
-                r#"{"id":1,"call":{"command":"call_video_effect","effect":null,"mirror":false}}"#,
+                r#"{"id":1,"call":{"command":"call_video_effect","background":null,"blur":null,"filter":null,"mirror":false}}"#,
             ),
             (
                 Call::CallVideoQuality {
@@ -2947,24 +2975,54 @@ mod tests {
             room: "Plans".into(),
             sender: "Bob".into(),
             call: false,
+            toast: true,
+            flash: false,
         });
         let mut sent = Vec::new();
         send(&mut sent, &event).unwrap();
         assert_eq!(
             String::from_utf8(sent[17..].to_vec()).unwrap(),
-            r#"{"event":{"notification":{"room":"Plans","sender":"Bob","call":false}}}"#
+            r#"{"event":{"notification":{"room":"Plans","sender":"Bob","call":false,"toast":true,"flash":false}}}"#
+        );
+        // A flash with no desktop notification carries no names (ADR-0073).
+        let event = CoreMessage::Event(Event::Notification {
+            room: String::new(),
+            sender: String::new(),
+            call: false,
+            toast: false,
+            flash: true,
+        });
+        let mut sent = Vec::new();
+        send(&mut sent, &event).unwrap();
+        assert_eq!(
+            String::from_utf8(sent[17..].to_vec()).unwrap(),
+            r#"{"event":{"notification":{"room":"","sender":"","call":false,"toast":false,"flash":true}}}"#
         );
         // A ring's notification and its coalesced page event (ADR-0052).
         let event = CoreMessage::Event(Event::Notification {
             room: String::new(),
             sender: String::new(),
             call: true,
+            toast: true,
+            flash: true,
         });
         let mut sent = Vec::new();
         send(&mut sent, &event).unwrap();
         assert_eq!(
             String::from_utf8(sent[17..].to_vec()).unwrap(),
-            r#"{"event":{"notification":{"room":"","sender":"","call":true}}}"#
+            r#"{"event":{"notification":{"room":"","sender":"","call":true,"toast":true,"flash":true}}}"#
+        );
+        // GIVEN a notification without the ADR-0073 flags WHEN read THEN it
+        // is a desktop notification with no flash, as before.
+        assert_eq!(
+            serde_json::from_str::<Event>(r#"{"notification":{"room":"a","sender":"b"}}"#).unwrap(),
+            Event::Notification {
+                room: "a".into(),
+                sender: "b".into(),
+                call: false,
+                toast: true,
+                flash: false,
+            }
         );
         let mut sent = Vec::new();
         send(&mut sent, &CoreMessage::Event(Event::RingsChanged {})).unwrap();
@@ -3167,42 +3225,72 @@ mod tests {
     #[test]
     fn given_a_video_effect_command_with_one_field_then_it_decodes_and_no_field_is_refused() {
         // GIVEN the effect command with one field, none, or nulls WHEN it is
-        // read THEN a missing field is `None`, and the limits refuse a
-        // command that changes nothing (ADR-0068).
+        // read THEN a missing field is `None`, a field that is sent stays
+        // alone, and the limits refuse a command that changes nothing or a
+        // blur strength off the step (ADR-0068).
         let budgets = ResourceBudgets::default();
         let call = |body: &[u8]| {
             let mut reader = Cursor::new(frame(FrameKind::Control, body));
             receive::<_, Request>(&mut reader, &budgets).unwrap().call
         };
+        let only = |background, blur, filter, mirror| Call::CallVideoEffect {
+            background,
+            blur,
+            filter,
+            mirror,
+        };
         assert_eq!(
             call(br#"{"id":1,"call":{"command":"call_video_effect","mirror":false}}"#),
-            Call::CallVideoEffect {
-                effect: None,
-                mirror: Some(false)
-            }
+            only(None, None, None, Some(false))
         );
-        let plain = persephone_contracts::CallVideoEffect::default();
         assert_eq!(
-            call(br#"{"id":1,"call":{"command":"call_video_effect","effect":{"background":"none","blur":50,"filter":"none"}}}"#),
-            Call::CallVideoEffect {
-                effect: Some(plain),
-                mirror: None
-            }
+            call(br#"{"id":1,"call":{"command":"call_video_effect","filter":"warm"}}"#),
+            only(
+                None,
+                None,
+                Some(persephone_contracts::CallColourFilter::Warm),
+                None
+            )
+        );
+        assert_eq!(
+            call(br#"{"id":1,"call":{"command":"call_video_effect","background":"blur"}}"#),
+            only(
+                Some(persephone_contracts::CallBackground::Blur),
+                None,
+                None,
+                None
+            )
         );
         for body in [
             &br#"{"id":1,"call":{"command":"call_video_effect"}}"#[..],
-            br#"{"id":1,"call":{"command":"call_video_effect","effect":null,"mirror":null}}"#,
+            br#"{"id":1,"call":{"command":"call_video_effect","background":null,"blur":null,"filter":null,"mirror":null}}"#,
         ] {
             let decoded = call(body);
-            assert_eq!(
-                decoded,
-                Call::CallVideoEffect {
-                    effect: None,
-                    mirror: None
-                }
-            );
+            assert_eq!(decoded, only(None, None, None, None));
             assert!(!call_video_within_limits(&decoded));
         }
+        for (blur, within) in [
+            (10, true),
+            (50, true),
+            (100, true),
+            (0, false),
+            (55, false),
+            (110, false),
+        ] {
+            let decoded = call(
+                format!(r#"{{"id":1,"call":{{"command":"call_video_effect","blur":{blur}}}}}"#)
+                    .as_bytes(),
+            );
+            assert_eq!(call_video_within_limits(&decoded), within, "blur {blur}");
+        }
+        let mut reader = Cursor::new(frame(
+            FrameKind::Control,
+            br#"{"id":1,"call":{"command":"call_video_effect","effect":{"background":"none","blur":50,"filter":"none"}}}"#,
+        ));
+        assert!(
+            receive::<_, Request>(&mut reader, &budgets).is_err(),
+            "the old combined field is gone"
+        );
     }
 
     #[test]
@@ -3268,12 +3356,16 @@ mod tests {
             br#"{"id":1,"call":{"command":"call_microphone"}}"#,
             br#"{"id":1,"call":{"command":"call_microphone","auto_level":true}}"#,
             br#"{"id":1,"call":{"command":"call_microphone","gain":100}}"#,
-            br#"{"id":1,"call":{"command":"call_microphone","auto_level":1,"gain":100}}"#,
-            br#"{"id":1,"call":{"command":"call_microphone","auto_level":true,"gain":-5}}"#,
-            br#"{"id":1,"call":{"command":"call_microphone","auto_level":true,"gain":65536}}"#,
-            br#"{"id":1,"call":{"command":"call_microphone","auto_level":true,"gain":50.5}}"#,
-            br#"{"id":1,"call":{"command":"call_microphone","auto_level":true,"gain":"100"}}"#,
-            br#"{"id":1,"call":{"command":"call_microphone","auto_level":true,"gain":100,"x":1}}"#,
+            br#"{"id":1,"call":{"command":"call_microphone","auto_level":1,"gain":100,"strong_noise":true}}"#,
+            br#"{"id":1,"call":{"command":"call_microphone","auto_level":true,"gain":100}}"#,
+            br#"{"id":1,"call":{"command":"call_microphone","auto_level":true,"gain":-5,"strong_noise":true}}"#,
+            br#"{"id":1,"call":{"command":"call_microphone","auto_level":true,"gain":65536,"strong_noise":true}}"#,
+            br#"{"id":1,"call":{"command":"call_microphone","auto_level":true,"gain":50.5,"strong_noise":true}}"#,
+            br#"{"id":1,"call":{"command":"call_microphone","auto_level":true,"gain":"100","strong_noise":true}}"#,
+            br#"{"id":1,"call":{"command":"call_microphone","auto_level":true,"gain":100,"strong_noise":true,"x":1}}"#,
+            br#"{"id":1,"call":{"command":"call_microphone","auto_level":true,"gain":100,"strong_noise":1}}"#,
+            br#"{"id":1,"call":{"command":"call_microphone","auto_level":true,"gain":100,"strong_noise":null}}"#,
+            br#"{"id":1,"call":{"command":"call_microphone","auto_level":true,"gain":100,"strong_noise":"strong"}}"#,
             br#"{"id":1,"call":{"command":"call_video_effect","effect":{"background":"blur","blur":55,"filter":"none"},"mirror":false}}"#,
             br#"{"id":1,"call":{"command":"call_video_effect","effect":{"background":"blur","blur":0,"filter":"none"},"mirror":false}}"#,
             br#"{"id":1,"call":{"command":"call_video_effect","effect":{"background":"photo","blur":50,"filter":"none"},"mirror":false}}"#,
@@ -4060,6 +4152,7 @@ mod tests {
         let gain = |gain| Call::CallMicrophone {
             auto_level: true,
             gain,
+            strong_noise: true,
         };
         for accepted in [0, 5, 100, 395, MAX_CALL_MIC_GAIN_PERCENT] {
             assert!(call_video_within_limits(&gain(accepted)), "{accepted}");
@@ -4070,11 +4163,9 @@ mod tests {
         // The blur strength is 10 to 100 percent in steps of 10 (ADR-0068),
         // also for a value made in Rust rather than read from JSON.
         let blur = |blur, mirror| Call::CallVideoEffect {
-            effect: Some(persephone_contracts::CallVideoEffect {
-                background: persephone_contracts::CallBackground::Blur,
-                blur,
-                filter: persephone_contracts::CallColourFilter::None,
-            }),
+            background: Some(persephone_contracts::CallBackground::Blur),
+            blur: Some(blur),
+            filter: None,
             mirror,
         };
         for accepted in [10, 50, 100] {
@@ -4094,11 +4185,26 @@ mod tests {
             );
             assert!(!call_video_within_limits(&blur(refused, None)), "{refused}");
         }
-        // A change of the mirror alone keeps the saved effect; a command
-        // that changes nothing is refused.
-        let only = |effect, mirror| Call::CallVideoEffect { effect, mirror };
-        assert!(call_video_within_limits(&only(None, Some(true))));
-        assert!(!call_video_within_limits(&only(None, None)));
+        // Each field alone is a change; a command that changes nothing is
+        // refused.
+        let only = |background, filter, mirror| Call::CallVideoEffect {
+            background,
+            blur: None,
+            filter,
+            mirror,
+        };
+        assert!(call_video_within_limits(&only(None, None, Some(true))));
+        assert!(call_video_within_limits(&only(
+            None,
+            Some(persephone_contracts::CallColourFilter::Warm),
+            None
+        )));
+        assert!(call_video_within_limits(&only(
+            Some(persephone_contracts::CallBackground::Sea),
+            None,
+            None
+        )));
+        assert!(!call_video_within_limits(&only(None, None, None)));
     }
 
     /// GIVEN video replies of many sizes on camera tiles and the screen tile

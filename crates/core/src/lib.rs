@@ -190,11 +190,15 @@ struct Notifications {
     modules_changed: bool,
     /// The diagnostic log was turned on or off since the last notification.
     diagnostics_changed: bool,
-    /// The latest desktop notification waiting to be sent (ADR-0022): room
-    /// and sender names. A newer one replaces it.
-    toast: Option<(String, String)>,
-    /// The waiting desktop notification is for an incoming call (ADR-0052).
-    toast_call: bool,
+    /// The latest message notification waiting to be sent (ADR-0022,
+    /// ADR-0073): room and sender names, and whether to show it and flash
+    /// the taskbar. A newer one replaces it.
+    toast: Option<(String, String, notifications::Alert)>,
+    /// The latest incoming call notification waiting to be sent (ADR-0052,
+    /// ADR-0073). It has its own slot, so a message never replaces a call's
+    /// alert, and it goes after the message one, so the call's stronger
+    /// attention request is the last one that the host makes.
+    call_toast: Option<(String, String, notifications::Alert)>,
     /// The incoming call rings changed since the last notification.
     rings_changed: bool,
     /// The UI sent a valid request on this connection, so its page runs.
@@ -261,7 +265,7 @@ impl Hub {
         notifications.keyed.clear();
         notifications.room_list_changed = false;
         notifications.toast = None;
-        notifications.toast_call = false;
+        notifications.call_toast = None;
         notifications.rings_changed = false;
         notifications.session_changed = true;
         self.changed.notify_all();
@@ -442,17 +446,15 @@ impl SessionListener for Hub {
         }
     }
 
-    fn notify(&self, room: &str, sender: &str) {
+    fn notify(&self, room: &str, sender: &str, alert: notifications::Alert) {
         let mut notifications = lock(&self.notifications);
-        notifications.toast = Some((room.to_owned(), sender.to_owned()));
-        notifications.toast_call = false;
+        notifications.toast = Some((room.to_owned(), sender.to_owned(), alert));
         self.changed.notify_all();
     }
 
-    fn notify_call(&self, room: &str, sender: &str) {
+    fn notify_call(&self, room: &str, sender: &str, alert: notifications::Alert) {
         let mut notifications = lock(&self.notifications);
-        notifications.toast = Some((room.to_owned(), sender.to_owned()));
-        notifications.toast_call = true;
+        notifications.call_toast = Some((room.to_owned(), sender.to_owned(), alert));
         self.changed.notify_all();
     }
 
@@ -1623,17 +1625,30 @@ impl Core {
                 }
                 self.call_volume(*percent)
             }
-            Call::CallMicrophone { auto_level, gain } => {
+            Call::CallMicrophone {
+                auto_level,
+                gain,
+                strong_noise,
+            } => {
                 if !call_video_within_limits(call) {
                     return Outcome::Error(ErrorCode::InvalidArgument);
                 }
-                self.call_microphone(*auto_level, *gain)
+                self.call_microphone(calls::controller::MicSettings {
+                    auto_level: *auto_level,
+                    gain: *gain,
+                    strong_noise: *strong_noise,
+                })
             }
-            Call::CallVideoEffect { effect, mirror } => {
+            Call::CallVideoEffect {
+                background,
+                blur,
+                filter,
+                mirror,
+            } => {
                 if !call_video_within_limits(call) {
                     return Outcome::Error(ErrorCode::InvalidArgument);
                 }
-                self.call_video_effect(*effect, *mirror)
+                self.call_video_effect(*background, *blur, *filter, *mirror)
             }
             Call::CallVideoQuality { quality } => self.call_video_quality(*quality),
             Call::CallStats { on } => self.call_stats(*on),
@@ -2841,50 +2856,59 @@ impl Core {
         ok(&calls::status::status(&self.calls.state()))
     }
 
-    /// Sets the automatic microphone level and the manual microphone gain
-    /// (ADR-0062): at once for a running call, and saved in the profile's
-    /// call device record for later calls, like the volume (`call_volume`).
+    /// Sets the automatic microphone level, the manual microphone gain
+    /// (ADR-0062) and strong noise suppression (ADR-0074): saved in the
+    /// profile's call device record for later calls, like the volume
+    /// (`call_volume`), then at once for a running or joining call, also
+    /// when the save failed. The save comes first, so a join that read the
+    /// record before it gets them from the controller (`video_asked`).
     /// The other choices in the record are kept. A record that cannot be read
     /// is not replaced; the reply is then `unavailable`.
-    fn call_microphone(&self, auto_level: bool, gain: u16) -> Outcome {
+    fn call_microphone(&self, settings: calls::controller::MicSettings) -> Outcome {
         if let Err(code) = self.calls_open() {
             return Outcome::Error(code);
         }
-        // A running call changes now, even if the save below fails.
-        let _ = self.calls.set_microphone(auto_level, gain);
-        if self.session.is_configured() {
-            let lease = match self.session.admit() {
-                Ok(lease) => lease,
-                Err(session::AdmissionError::Locked) => return Outcome::Error(ErrorCode::Locked),
-                Err(session::AdmissionError::Saturated) => {
-                    return Outcome::Error(ErrorCode::LimitExceeded);
+        // The save comes first, so a join that read the record before it
+        // gets the settings from the controller (`CallController::video_asked`).
+        let saved = if self.session.is_configured() {
+            match self.session.admit() {
+                Ok(lease) => {
+                    let stores = lease.stores();
+                    stores.block_on(async {
+                        let Ok(mut selection) = calls::devices::load(stores).await else {
+                            return Err(ErrorCode::Unavailable);
+                        };
+                        selection.auto_level = Some(settings.auto_level);
+                        selection.mic_gain = Some(settings.gain);
+                        selection.strong_noise = Some(settings.strong_noise);
+                        if calls::devices::save(stores, &selection).await {
+                            Ok(())
+                        } else {
+                            Err(ErrorCode::Internal)
+                        }
+                    })
                 }
-            };
-            let stores = lease.stores();
-            let saved = stores.block_on(async {
-                let Ok(mut selection) = calls::devices::load(stores).await else {
-                    return Err(ErrorCode::Unavailable);
-                };
-                selection.auto_level = Some(auto_level);
-                selection.mic_gain = Some(gain);
-                if calls::devices::save(stores, &selection).await {
-                    Ok(())
-                } else {
-                    Err(ErrorCode::Internal)
-                }
-            });
-            if let Err(code) = saved {
-                return Outcome::Error(code);
+                Err(session::AdmissionError::Locked) => Err(ErrorCode::Locked),
+                Err(session::AdmissionError::Saturated) => Err(ErrorCode::LimitExceeded),
             }
+        } else {
+            Ok(())
+        };
+        // A running or joining call changes even when the save failed.
+        let _ = self.calls.set_microphone(settings);
+        match saved {
+            Ok(()) => ok(&calls::status::status(&self.calls.state())),
+            Err(code) => Outcome::Error(code),
         }
-        ok(&calls::status::status(&self.calls.state()))
     }
 
-    /// Sets the own camera's video effect and whether the own preview is
-    /// mirrored (ADR-0068): both saved in the profile's call device record
-    /// for later calls, then the effect for a camera test and both for a
-    /// running or joining call. The save comes first, so a join that read the
-    /// record before it gets the effect from the controller
+    /// Sets the own camera's background, blur strength and colour filter, and
+    /// whether the own preview is mirrored (ADR-0068). Each field is sent
+    /// alone, and a field that is not sent keeps its saved value. The merged
+    /// record is saved in the profile's call device record for later calls,
+    /// then the effect applies to a camera test, and the effect and the
+    /// mirror to a running or joining call. The save comes first, so a join
+    /// that read the record before it gets the effect from the controller
     /// (`CallController::video_asked`). The worker refuses an effect that it
     /// cannot run and keeps the old one; the call status and the device test
     /// status then say so, later than this reply. A record that cannot be
@@ -2892,19 +2916,23 @@ impl Core {
     /// changes.
     fn call_video_effect(
         &self,
-        effect: Option<persephone_contracts::CallVideoEffect>,
+        background: Option<persephone_contracts::CallBackground>,
+        blur: Option<u8>,
+        filter: Option<persephone_contracts::CallColourFilter>,
         mirror: Option<bool>,
     ) -> Outcome {
         if let Err(code) = self.calls_open() {
             return Outcome::Error(code);
         }
-        // The dispatch checked the blur, so a sent effect has a worker form.
-        if effect.is_some_and(|effect| calls::devices::worker_effect(effect).is_none()) {
+        // The dispatch checked the blur. Check it here too: the merged
+        // effect must have a worker form.
+        if blur.is_some_and(|blur| !persephone_contracts::call_blur_valid(blur)) {
             return Outcome::Error(ErrorCode::InvalidArgument);
         }
+        let changes_effect = background.is_some() || blur.is_some() || filter.is_some();
         // A field that was not sent keeps its saved value, so a window with
         // an old copy of it does not undo a change made in the other window.
-        // Both then apply, from the record as saved.
+        // The effect and the mirror then apply, from the record as saved.
         let (worker_effect, mirror) = if self.session.is_configured() {
             let lease = match self.session.admit() {
                 Ok(lease) => lease,
@@ -2918,8 +2946,13 @@ impl Core {
                 let Ok(mut selection) = calls::devices::load(stores).await else {
                     return Err(ErrorCode::Unavailable);
                 };
-                if effect.is_some() {
-                    selection.effect = effect;
+                if changes_effect {
+                    selection.effect = Some(calls::devices::merged_effect(
+                        selection.effect(),
+                        background,
+                        blur,
+                        filter,
+                    ));
                 }
                 if mirror.is_some() {
                     selection.mirror = mirror;
@@ -2941,10 +2974,14 @@ impl Core {
                 .calls
                 .asked_video()
                 .unwrap_or((persephone_call_protocol::VideoEffect::NONE, true));
+            let merged = calls::devices::merged_effect(
+                calls::devices::call_effect(last_effect),
+                background,
+                blur,
+                filter,
+            );
             (
-                effect
-                    .and_then(calls::devices::worker_effect)
-                    .unwrap_or(last_effect),
+                calls::devices::worker_effect(merged).unwrap_or(last_effect),
                 mirror.unwrap_or(last_mirror),
             )
         };
@@ -3143,6 +3180,7 @@ impl Core {
             };
         let volume = selection.volume();
         let (auto_level, mic_gain) = (selection.auto_level(), selection.mic_gain());
+        let strong_noise = selection.strong_noise();
         let (effect, mirror) = (selection.effect(), selection.mirror());
         let video_quality = selection.video_quality();
         let devices = persephone_contracts::CallDevices {
@@ -3156,6 +3194,7 @@ impl Core {
             volume,
             auto_level,
             mic_gain,
+            strong_noise,
             effect,
             mirror,
             video_quality,
@@ -3205,6 +3244,7 @@ impl Core {
             volume: None,
             auto_level: None,
             mic_gain: None,
+            strong_noise: None,
             effect: None,
             mirror: None,
             video_quality: None,
@@ -3231,6 +3271,7 @@ impl Core {
                 selection.volume = saved.volume;
                 selection.auto_level = saved.auto_level;
                 selection.mic_gain = saved.mic_gain;
+                selection.strong_noise = saved.strong_noise;
                 selection.effect = saved.effect;
                 selection.mirror = saved.mirror;
                 selection.video_quality = saved.video_quality;
@@ -4149,8 +4190,19 @@ impl Core {
     }
 
     /// The desktop notification waiting to be sent: room and sender names
-    /// (for tests).
+    /// (for tests). A waiting taskbar flash with no desktop notification is
+    /// not one (ADR-0073).
     pub fn pending_toast(&self) -> Option<(String, String)> {
+        lock(&self.hub.notifications)
+            .toast
+            .as_ref()
+            .filter(|(_, _, alert)| alert.toast)
+            .map(|(room, sender, _)| (room.clone(), sender.clone()))
+    }
+
+    /// The notification waiting to be sent, with what the UI does for it
+    /// (for tests; ADR-0022, ADR-0073).
+    pub fn pending_alert(&self) -> Option<(String, String, notifications::Alert)> {
         lock(&self.hub.notifications).toast.clone()
     }
 
@@ -4190,6 +4242,7 @@ impl Core {
                 && !notifications.device_test_changed
                 && notifications.call_stats.is_none()
                 && notifications.toast.is_none()
+                && notifications.call_toast.is_none()
                 && !video_due
                 && !sound_due
                 && !notifications.closed;
@@ -4276,15 +4329,19 @@ impl Core {
                 on: diagnostics::global().is_on(),
             }
         });
-        let for_call = std::mem::take(&mut notifications.toast_call);
-        let toast = notifications
-            .toast
-            .take()
-            .map(|(room, sender)| Event::Notification {
-                room,
-                sender,
-                call: for_call,
-            });
+        let notification = |call: bool| {
+            move |(room, sender, alert): (String, String, notifications::Alert)| {
+                Event::Notification {
+                    room,
+                    sender,
+                    call,
+                    toast: alert.toast,
+                    flash: alert.flash,
+                }
+            }
+        };
+        let toast = notifications.toast.take().map(notification(false));
+        let call_toast = notifications.call_toast.take().map(notification(true));
         let rooms = std::mem::take(&mut notifications.pending);
         Some(
             session
@@ -4302,6 +4359,7 @@ impl Core {
                 .chain(modules)
                 .chain(diagnostics)
                 .chain(toast)
+                .chain(call_toast)
                 .chain(
                     rooms
                         .into_iter()
@@ -4602,6 +4660,7 @@ mod tests {
             volume: 100,
             auto_level: true,
             mic_gain: 100,
+            strong_noise: true,
             effect: persephone_contracts::CallVideoEffect::default(),
             mirror: false,
             video_quality: persephone_contracts::CallVideoQuality::Auto,
@@ -4773,29 +4832,51 @@ mod tests {
     }
 
     /// GIVEN a ring notification and a message notification WHEN taken THEN
-    /// the first is marked as a call and the other is not; the latest wins.
+    /// the first is marked as a call and the other is not; WHEN both wait
+    /// THEN a message never replaces the call: the message goes first and
+    /// the call last, so its stronger attention request is the last one;
+    /// within each kind the latest wins (ADR-0073).
     #[test]
     fn given_a_call_notification_then_the_event_is_marked_as_a_call() {
         let core = Core::default();
-        SessionListener::notify_call(&*core.hub, "", "");
+        let shown = notifications::Alert::of(true, true, false).unwrap();
+        let flash = notifications::Alert::of(false, true, true).unwrap();
+        SessionListener::notify_call(&*core.hub, "", "", flash);
         assert_eq!(
             core.take_events(),
             Some(vec![Event::Notification {
                 room: String::new(),
                 sender: String::new(),
                 call: true,
+                toast: false,
+                flash: true,
             }])
         );
-        SessionListener::notify_call(&*core.hub, "Plans", "Bob");
-        SessionListener::notify(&*core.hub, "Plans", "Bob");
+        SessionListener::notify_call(&*core.hub, "Earlier", "Ann", shown);
+        SessionListener::notify_call(&*core.hub, "", "", flash);
+        SessionListener::notify(&*core.hub, "Old", "Cy", shown);
+        SessionListener::notify(&*core.hub, "Plans", "Bob", shown);
         assert_eq!(
             core.take_events(),
-            Some(vec![Event::Notification {
-                room: "Plans".into(),
-                sender: "Bob".into(),
-                call: false,
-            }])
+            Some(vec![
+                Event::Notification {
+                    room: "Plans".into(),
+                    sender: "Bob".into(),
+                    call: false,
+                    toast: true,
+                    flash: false,
+                },
+                Event::Notification {
+                    room: String::new(),
+                    sender: String::new(),
+                    call: true,
+                    toast: false,
+                    flash: true,
+                },
+            ])
         );
+        let notifications = lock(&core.hub.notifications);
+        assert!(notifications.toast.is_none() && notifications.call_toast.is_none());
     }
 
     /// GIVEN rings WHEN the UI asks for them THEN each has its room, caller,

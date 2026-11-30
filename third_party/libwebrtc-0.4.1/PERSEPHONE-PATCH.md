@@ -42,3 +42,15 @@ Each change is marked `PERSEPHONE PATCH (ADR-0055)`.
   microphone gain and for its diagnostic notes.
 
 Each change is marked `PERSEPHONE PATCH (ADR-0062)`.
+
+## Strong noise suppression (ADR-0074)
+
+- `src/native/capture_processing.rs`: `set_strong_noise_suppression(bool)`
+  and `noise_suppression() -> NoiseSuppression` call `webrtc-sys`'s
+  `denoise::set_strong` and `denoise::state`. The call worker uses them for
+  the "Noise suppression: Standard / Strong" setting and for its diagnostic
+  notes. The denoiser type and its constants are re-exported, hidden from the
+  documentation, for the lifecycle workload in
+  `crates/call-worker/src/native_volume_tests.rs`.
+
+Each change is marked `PERSEPHONE PATCH (ADR-0074)`.

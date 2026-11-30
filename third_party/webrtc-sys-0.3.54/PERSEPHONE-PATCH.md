@@ -118,5 +118,39 @@ Each change is marked `PERSEPHONE PATCH (ADR-0043)`.
 
 Each change is marked `PERSEPHONE PATCH (ADR-0062)`.
 
+## Strong noise suppression with RNNoise (ADR-0074)
+
+- `Cargo.toml`: `nnnoiseless` `=0.5.2` (BSD-3-Clause, a pure Rust port of
+  RNNoise with its model built in), with no default features: they add a
+  command-line tool and its file and training dependencies.
+- `src/denoise.rs` (new): `CaptureDenoiser`, one RNNoise state for each
+  channel, and the process-wide switch `set_strong(bool)` (on at the start)
+  with `state()`, which reads atomics only: the switch, the live denoisers,
+  the newest format, and the channel frames denoised and passed through.
+  It denoises only 48 kHz frames of 480 samples, for one or two channels,
+  while the switch is on; any other format passes through unchanged and is
+  counted. When the switch comes on again, each channel starts from a fresh
+  state. No function there may panic, because C++ calls them; each slice is
+  checked first. After the first frame on a thread, which sets up the FFT
+  plans, a frame allocates nothing.
+- `src/peer_connection_factory.rs`: an `extern "Rust"` block declares
+  `CaptureDenoiser` and its functions, so `build.rs` needs no new bridge.
+- `src/peer_connection_factory.cpp`: `RnnoiseCapturePostProcessor`, a
+  `webrtc::CustomProcessing` that owns one `rust::Box<CaptureDenoiser>` and
+  passes each channel of each frame to it. The factory gives it to
+  `BuiltinAudioProcessingBuilder::SetCapturePostProcessing`, so the module
+  runs it after echo cancellation, noise suppression and automatic gain
+  control, under its capture lock. If the module cannot be built, the
+  fallback builder has no RNNoise, and `state()` shows no live denoiser.
+- Ownership: the module owns the post-processor, which owns the denoiser.
+  The denoiser holds no reference, so no strong cycle is added. No thread,
+  callback or observer is added.
+- Lifecycle checks, in `crates/call-worker/src/native_volume_tests.rs`:
+  repeated factories each add one live denoiser and release it when dropped,
+  and a direct denoiser lowers the level of steady noise, passes other
+  formats through and follows the switch.
+
+Each change is marked `PERSEPHONE PATCH (ADR-0074)`.
+
 `build.rs` is unchanged. Build with `LK_CUSTOM_WEBRTC` set to the verified
 libwebrtc, so the build never downloads one.

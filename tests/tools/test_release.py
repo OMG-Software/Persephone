@@ -448,6 +448,9 @@ class AppendNoticeTests(TempTree):
         self.library.mkdir(parents=True)
         self.source = self.library / "LICENSE.md"
         self.source.write_text("# webrtc\nBSD licence text\n", encoding="utf-8")
+        self.model_licence = self.root / release.MODEL_LICENCE
+        self.model_licence.parent.mkdir(parents=True)
+        self.model_licence.write_text("Apache licence of the model\n", encoding="utf-8")
         self.ensure = mock.patch.object(release.webrtc, "ensure", return_value=self.library)
         self.ensured = self.ensure.start()
         self.addCleanup(self.ensure.stop)
@@ -518,14 +521,49 @@ class AppendNoticeTests(TempTree):
     def test_windows_content_is_exactly_the_historic_layout(self):
         # GIVEN shared notices and one verified archive WHEN the Windows notice is appended
         self.assertEqual(self.append(self.TITLE)[0], 0)
-        # THEN the file is byte-for-byte the shared text plus one section, as before the platform option
+        # THEN the file is byte-for-byte the shared text, the model section and the libwebrtc section
         bar = "=" * 78
         self.assertEqual(
             self.windows.read_bytes().decode("utf-8"),
-            f"first notices\n\n{bar}\n{self.TITLE}\n{bar}\n\n"
+            f"first notices\n\n{bar}\n{release.MODEL_TITLE}\n{bar}\n\n"
+            "Embedded in persephone-call-worker.exe as the person mask for the background effects. "
+            "The model is Google's MediaPipe Selfie Segmenter (landscape) in ONNX form, "
+            "from onnx-community/mediapipe_selfie_segmentation_landscape on Hugging Face. "
+            "Its source, revision and SHA-256 are in third_party/mediapipe-selfie-segmenter/README.md. "
+            "Licence (Apache-2.0):\n\n"
+            "Apache licence of the model\n"
+            f"\n{bar}\n{self.TITLE}\n{bar}\n\n"
             "Linked statically into persephone-call-worker.exe. Licence texts as shipped in the pinned archive:\n\n"
             "# webrtc\nBSD licence text\n",
         )
+
+    def test_every_platform_notice_holds_the_model_licence(self):
+        for platform, keys in (("windows", []), ("linux", ["linux-x64"]), ("macos", [])):
+            with self.subTest(platform=platform):
+                # GIVEN a verified archive and the model licence WHEN the notice is appended
+                self.ensured.return_value = self.library_for(f"{platform}-test", "archive licence\n") if keys else self.library
+                if platform == "macos":
+                    self.ensured.side_effect = lambda _root, key, **_: self.library_for(key, "archive licence\n")
+                code, _, _ = self.append(self.TITLE, platform, keys)
+                # THEN the Apache text of the model is in it, before the libwebrtc text
+                self.assertEqual(code, 0)
+                text = (self.root / release.notices_path(platform)).read_text(encoding="utf-8")
+                self.assertIn(f"\n{release.MODEL_TITLE}\n", text)
+                self.assertLess(text.index("Apache licence of the model"), text.index(self.TITLE))
+
+    def test_a_missing_or_empty_model_licence_is_refused_and_writes_nothing(self):
+        for name, content in (("missing", None), ("empty", b""), ("blank", b" \n")):
+            with self.subTest(model=name):
+                # GIVEN no model licence, or an empty one WHEN the notice is appended
+                if content is None:
+                    self.model_licence.unlink()
+                else:
+                    self.model_licence.write_bytes(content)
+                code, _, stderr = self.append(self.TITLE)
+                # THEN it is refused: a bundle never ships the model without its licence
+                self.assertEqual(code, 2)
+                self.assertIn("licence file", stderr)
+                self.assertFalse(self.windows.exists())
 
     def test_each_linux_arch_gets_its_own_archive_licence(self):
         for key in ("linux-x64", "linux-arm64"):

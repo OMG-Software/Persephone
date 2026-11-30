@@ -165,7 +165,10 @@ test('GIVEN the room, account, settings and profile calls WHEN made THEN each ma
           timelineEvents: { ...ALL_SHOWN, leaves: false },
           theme: 'red',
           sharePresence: false,
-          presence: 'unavailable'
+          presence: 'unavailable',
+          flashTaskbar: false,
+          ringSound: true,
+          callTones: false
         }),
       'set_account_settings',
       {
@@ -183,7 +186,10 @@ test('GIVEN the room, account, settings and profile calls WHEN made THEN each ma
           timelineEvents: { ...ALL_SHOWN, leaves: false },
           theme: 'red',
           sharePresence: false,
-          presence: 'unavailable'
+          presence: 'unavailable',
+          flashTaskbar: false,
+          ringSound: true,
+          callTones: false
         }
       }
     ],
@@ -242,18 +248,21 @@ test('GIVEN the room, account, settings and profile calls WHEN made THEN each ma
     [() => bridge.callDeafen(true), 'call_deafen', { deafened: true }],
     [() => bridge.callDeafen(false), 'call_deafen', { deafened: false }],
     [() => bridge.callVolume(35), 'call_volume', { percent: 35 }],
-    [() => bridge.callMicrophone(false, 250), 'call_microphone', { autoLevel: false, gain: 250 }],
+    [() => bridge.callMicrophone(false, 250, false), 'call_microphone', { autoLevel: false, gain: 250, strongNoise: false }],
+    [() => bridge.callMicrophone(true, 100, true), 'call_microphone', { autoLevel: true, gain: 100, strongNoise: true }],
     [
-      () => bridge.callVideoEffect({ effect: { background: 'sea', blur: 30, filter: 'cool', url: 'https://x' } }),
+      () => bridge.callVideoEffect({ background: 'sea', url: 'https://x' }),
       'call_video_effect',
-      { effect: { background: 'sea', blur: 30, filter: 'cool' } },
+      { background: 'sea' },
       { partial: true }
     ],
+    [() => bridge.callVideoEffect({ blur: 30 }), 'call_video_effect', { blur: 30 }, { partial: true }],
+    [() => bridge.callVideoEffect({ filter: 'cool' }), 'call_video_effect', { filter: 'cool' }, { partial: true }],
     [() => bridge.callVideoEffect({ mirror: false }), 'call_video_effect', { mirror: false }, { partial: true }],
     [
-      () => bridge.callVideoEffect({ effect: { background: 'none', blur: 50, filter: 'warm' }, mirror: true }),
+      () => bridge.callVideoEffect({ background: 'none', blur: 50, filter: 'warm', mirror: true }),
       'call_video_effect',
-      { effect: { background: 'none', blur: 50, filter: 'warm' }, mirror: true }
+      { background: 'none', blur: 50, filter: 'warm', mirror: true }
     ],
     [() => bridge.callVideoQuality('auto'), 'call_video_quality', { quality: 'auto' }],
     [() => bridge.callVideoQuality('1440p'), 'call_video_quality', { quality: '1440p' }],
@@ -297,8 +306,8 @@ test('GIVEN the room, account, settings and profile calls WHEN made THEN each ma
   }
   assert.deepEqual(
     [...optionalArguments.get('call_video_effect')].sort(),
-    ['effect', 'mirror'],
-    'the effect command takes either part alone'
+    ['background', 'blur', 'filter', 'mirror'],
+    'the effect command takes each field alone'
   );
 });
 
@@ -319,6 +328,9 @@ test('GIVEN account settings WHEN saved THEN only the known settings cross, neve
       theme: 'blue',
       sharePresence: true,
       presence: 'offline',
+      flashTaskbar: true,
+      ringSound: false,
+      callTones: true,
       accent: 'green'
     })
   );
@@ -337,7 +349,10 @@ test('GIVEN account settings WHEN saved THEN only the known settings cross, neve
       timelineEvents: { ...ALL_SHOWN, polls: false },
       theme: 'blue',
       sharePresence: true,
-      presence: 'offline'
+      presence: 'offline',
+      flashTaskbar: true,
+      ringSound: false,
+      callTones: true
     }
   });
 });

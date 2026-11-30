@@ -303,7 +303,13 @@ autoLevel: boolean,
  * (ADR-0062): the saved choice at the join, then each change. 100 when
  * idle, and in a status from before the call window set the gain.
  */
-micGain: number, };
+micGain: number, 
+/**
+ * Strong noise suppression in the call (ADR-0074): the saved choice at
+ * the join, then each change. True when idle, and in a status from
+ * before the choice existed.
+ */
+strongNoise: boolean, };
 
 export type CallIntent = "audio" | "video";
 
@@ -326,7 +332,7 @@ export type CallVideoEffect = { background: CallBackground, blur: number, filter
 
 export type CallVideoQuality = "auto" | "480p" | "720p" | "1080p" | "1440p";
 
-export type CallDevices = { supported: boolean, recording: Array<CallDevice>, playout: Array<CallDevice>, cameras: Array<CallDevice>, selectedRecording: string | null, selectedPlayout: string | null, selectedCamera: string | null, volume: number, autoLevel: boolean, micGain: number, 
+export type CallDevices = { supported: boolean, recording: Array<CallDevice>, playout: Array<CallDevice>, cameras: Array<CallDevice>, selectedRecording: string | null, selectedPlayout: string | null, selectedCamera: string | null, volume: number, autoLevel: boolean, micGain: number, strongNoise: boolean, 
 /**
  * The saved video effect of the own camera (ADR-0068). No effect when
  * nothing is saved.
@@ -777,7 +783,26 @@ sharePresence: boolean,
  * The presence this account shares while `share_presence` is on.
  * Online by default.
  */
-presence: PresenceStatus, };
+presence: PresenceStatus, 
+/**
+ * Ask for attention while the main window does not have the focus: the
+ * taskbar button flashes on Windows, the Dock icon bounces on macOS,
+ * and the window is marked urgent on Linux. Once for a message that
+ * notifies under the push rules, and until the window gets the focus
+ * for an incoming call. Nothing leaves the computer. On by default
+ * (ADR-0073).
+ */
+flashTaskbar: boolean, 
+/**
+ * Play a ringtone in the main window while an incoming call rings. On
+ * by default (ADR-0073).
+ */
+ringSound: boolean, 
+/**
+ * Play a short tone when another device joins or leaves the call. On
+ * by default (ADR-0073).
+ */
+callTones: boolean, };
 
 export type RoomActivity = { typing: Array<string>, readBy: Array<string>, truncated: boolean, };
 
@@ -798,7 +823,7 @@ presence: PresenceStatus | null, };
 
 export type RoomReaders = { readers: Array<RoomReader>, truncated: boolean, };
 
-export type NotificationLevel = "all" | "mentions" | "none" | "custom";
+export type NotificationLevel = "all" | "one_to_one" | "mentions" | "none" | "custom";
 
 export type NotificationSettings = { level: NotificationLevel, };
 

@@ -360,17 +360,33 @@ async fn timeline_page(
     relay(core.inner(), Call::TimelinePage { room_id, cursor }).await
 }
 
-/// Shows one desktop notification: the room's name, then the sender's, and
-/// whether it announces an incoming call (ADR-0052).
-pub type Toaster = Box<dyn Fn(&str, &str, bool) + Send + Sync>;
+/// One notification from the core (ADR-0022, ADR-0052, ADR-0073): the
+/// room's and the sender's names (both empty when the account leaves names
+/// out, or with no desktop notification), whether it announces an incoming
+/// call, whether to show a desktop notification, and whether to flash the
+/// taskbar.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Notice {
+    pub room: String,
+    pub sender: String,
+    pub call: bool,
+    pub toast: bool,
+    pub flash: bool,
+}
 
-/// What shows desktop notifications once `setup` installs it, and the latest
-/// notification that arrived before then (the core can send one as soon as
-/// the UI starts).
+/// Shows one notification: a desktop notification, a taskbar flash, or
+/// both, as the notice says.
+pub type Toaster = Box<dyn Fn(&Notice) + Send + Sync>;
+
+/// What shows notifications once `setup` installs it, and the latest
+/// message and the latest call notification that arrived before then (the
+/// core can send one as soon as the UI starts). A call has its own slot, so
+/// a message never replaces it (ADR-0073).
 #[derive(Default)]
 struct Toasts {
     show: Option<Toaster>,
-    waiting: Option<(String, String, bool)>,
+    waiting: Option<Notice>,
+    waiting_call: Option<Notice>,
 }
 
 /// A page's statistics channel with its backlog. Tauri queues a channel
@@ -556,12 +572,17 @@ impl Subscriptions {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
-    /// Sets what shows desktop notifications, and shows the latest one that
-    /// arrived before it; until then only that one is kept.
+    /// Sets what shows desktop notifications, and shows the latest message
+    /// and the latest call notification that arrived before it; until then
+    /// only those two are kept. The call goes last, as the core sends it, so
+    /// its stronger attention request is the last one.
     pub fn set_toaster(&self, toaster: Toaster) {
         let mut toasts = self.toasts();
-        if let Some((room, sender, call)) = toasts.waiting.take() {
-            toaster(&room, &sender, call);
+        for notice in [toasts.waiting.take(), toasts.waiting_call.take()]
+            .into_iter()
+            .flatten()
+        {
+            toaster(&notice);
         }
         toasts.show = Some(toaster);
     }
@@ -630,16 +651,38 @@ impl Subscriptions {
                 self.tell_sessions("diagnostics");
             }
             // Names only; the core bounds them, and so does this check.
-            Event::Notification { room, sender, call } => {
+            Event::Notification {
+                room,
+                sender,
+                call,
+                toast,
+                flash,
+            } => {
                 if room.len() > MAX_NOTIFICATION_NAME_BYTES
                     || sender.len() > MAX_NOTIFICATION_NAME_BYTES
+                    || !(toast || flash)
                 {
                     return;
                 }
+                // Names go only with a desktop notification; the core sends
+                // none otherwise, and this check makes sure.
+                let (room, sender) = if toast {
+                    (room, sender)
+                } else {
+                    (String::new(), String::new())
+                };
+                let notice = Notice {
+                    room,
+                    sender,
+                    call,
+                    toast,
+                    flash,
+                };
                 let mut toasts = self.toasts();
                 match &toasts.show {
-                    Some(toaster) => toaster(&room, &sender, call),
-                    None => toasts.waiting = Some((room, sender, call)),
+                    Some(toaster) => toaster(&notice),
+                    None if notice.call => toasts.waiting_call = Some(notice),
+                    None => toasts.waiting = Some(notice),
                 }
             }
         }
@@ -928,34 +971,48 @@ async fn call_volume(core: State<'_, CoreLink>, percent: u8) -> Result<CallStatu
 }
 
 /// Sets the automatic microphone level and the manual microphone gain, 0 to
-/// 400 percent in steps of 5, for the running call and later ones (ADR-0062).
-/// The core checks the range again.
+/// 400 percent in steps of 5 (ADR-0062), and strong noise suppression
+/// (ADR-0074), for the running call and later ones. The core checks the
+/// range again.
 #[tauri::command]
 async fn call_microphone(
     core: State<'_, CoreLink>,
     auto_level: bool,
     gain: u16,
+    strong_noise: bool,
 ) -> Result<CallStatus, String> {
-    let call = Call::CallMicrophone { auto_level, gain };
+    let call = Call::CallMicrophone {
+        auto_level,
+        gain,
+        strong_noise,
+    };
     if !call_video_within_limits(&call) {
         return Err(INVALID_ARGUMENT.to_string());
     }
     relay(core.inner(), call).await
 }
 
-/// Sets the own camera's video effect, whether the own preview is
-/// mirrored, or both (ADR-0068), for a camera test, the running call and
-/// later ones. A field that is not sent keeps its saved value; at least one
-/// is needed. The effect is one of a closed set; the blur strength is 10 to
-/// 100 percent in steps of 10. The core checks it again, and the worker
-/// refuses an effect that it cannot run.
+/// Sets the own camera's background, blur strength, colour filter, whether
+/// the own preview is mirrored, or any of them (ADR-0068), for a camera
+/// test, the running call and later ones. Each field is sent alone, and a
+/// field that is not sent keeps its saved value; at least one is needed.
+/// The background and the filter are of a closed set, which the types
+/// enforce; the blur strength is 10 to 100 percent in steps of 10. The core
+/// checks it again, and the worker refuses an effect that it cannot run.
 #[tauri::command]
 async fn call_video_effect(
     core: State<'_, CoreLink>,
-    effect: Option<persephone_contracts::CallVideoEffect>,
+    background: Option<persephone_contracts::CallBackground>,
+    blur: Option<u8>,
+    filter: Option<persephone_contracts::CallColourFilter>,
     mirror: Option<bool>,
 ) -> Result<CallStatus, String> {
-    let call = Call::CallVideoEffect { effect, mirror };
+    let call = Call::CallVideoEffect {
+        background,
+        blur,
+        filter,
+        mirror,
+    };
     if !call_video_within_limits(&call) {
         return Err(INVALID_ARGUMENT.to_string());
     }
@@ -2699,9 +2756,7 @@ pub fn configure<R: Runtime>(
             let _ = window;
             let handle = app.handle().clone();
             app.state::<Arc<Subscriptions>>()
-                .set_toaster(Box::new(move |room, sender, call| {
-                    toast(&handle, room, sender, call)
-                }));
+                .set_toaster(Box::new(move |notice| toast(&handle, notice)));
             Ok(())
         })
 }
@@ -2734,25 +2789,47 @@ fn hide_from_capture<R: Runtime>(
     }
 }
 
-/// Shows one desktop notification (ADR-0022): the room as the title and the
-/// sender in the body, never message text, or only that a message arrived
-/// when the core sent no names. Skipped while the main window has the focus,
-/// since the page shows the message then.
-fn toast<R: Runtime>(app: &tauri::AppHandle<R>, room: &str, sender: &str, call: bool) {
+/// Shows one notification. A desktop notification (ADR-0022) has the room
+/// as the title and the sender in the body, never message text, or only
+/// that a message arrived when the core sent no names. A flash (ADR-0073)
+/// asks the system for attention to the main window. Both are skipped while
+/// the main window has the focus, since the page shows the message then.
+fn toast<R: Runtime>(app: &tauri::AppHandle<R>, notice: &Notice) {
     use tauri_plugin_notification::NotificationExt;
-    let focused = app
-        .get_webview_window(MAIN_WINDOW)
+    let main = app.get_webview_window(MAIN_WINDOW);
+    let focused = main
+        .as_ref()
         .and_then(|window| window.is_focused().ok())
         .unwrap_or(false);
     if focused {
         return;
     }
-    let (title, body) = if call {
-        call_toast_text(sender)
+    if notice.toast {
+        let (title, body) = if notice.call {
+            call_toast_text(&notice.sender)
+        } else {
+            toast_text(&notice.room, &notice.sender)
+        };
+        let _ = app.notification().builder().title(title).body(body).show();
+    }
+    if notice.flash
+        && let Some(window) = main
+    {
+        let _ = window.request_user_attention(Some(attention(notice.call)));
+    }
+}
+
+/// How strongly a flash asks for attention (ADR-0073). A call asks until
+/// the window gets the focus: the taskbar button flashes on Windows and the
+/// Dock icon bounces on macOS until then. A message asks briefly: on Windows
+/// the button flashes four times (tao 0.37.1), and on macOS the icon bounces
+/// once. On Linux both mark the window urgent, where the desktop shows that.
+pub fn attention(call: bool) -> tauri::UserAttentionType {
+    if call {
+        tauri::UserAttentionType::Critical
     } else {
-        toast_text(room, sender)
-    };
-    let _ = app.notification().builder().title(title).body(body).show();
+        tauri::UserAttentionType::Informational
+    }
 }
 
 /// The text of an incoming call notification (ADR-0052): "Incoming call",

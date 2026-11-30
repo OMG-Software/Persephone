@@ -118,6 +118,7 @@ pub async fn run(first: ToWorker, input: &mut Receiver<Input>, output: &Output) 
         volume,
         auto_level,
         mic_gain,
+        strong_noise,
         video_effect,
         video_quality,
     } = first
@@ -125,7 +126,7 @@ pub async fn run(first: ToWorker, input: &mut Receiver<Input>, output: &Output) 
         return fail(output, FailureCode::Protocol).await;
     };
     // Checked again here, where the value is used (ADR-0062).
-    let microphone = match Microphone::new(auto_level, mic_gain) {
+    let microphone = match Microphone::new(auto_level, mic_gain, strong_noise) {
         Ok(microphone) => microphone,
         Err(code) => return fail(output, code).await,
     };
@@ -184,9 +185,14 @@ pub async fn run(first: ToWorker, input: &mut Receiver<Input>, output: &Output) 
         Ok(audio) => audio,
         Err(code) => return fail(output, code).await,
     };
+    // The person mask model loads here, off the event loop, so a camera-on
+    // only reads it (ADR-0068). A model that does not load refuses blur and
+    // the pictures.
+    segmenter::prepare().await;
     // The manual gain goes to the audio processing module before the first
-    // sound is captured (ADR-0062).
+    // sound is captured (ADR-0062), and so does the noise switch (ADR-0074).
     let gain_set = capture_processing::set_capture_gain_percent(microphone.gain_percent);
+    capture_processing::set_strong_noise_suppression(microphone.strong_noise);
     // Read once, before the event loop: a change during the call reuses it.
     let media_defaults = MediaDefaults::read();
     let sound_devices = match select_devices(
@@ -255,7 +261,7 @@ pub async fn run(first: ToWorker, input: &mut Receiver<Input>, output: &Output) 
         }
     }
 
-    let (camera_failed_tx, mut camera_failed) = mpsc::channel::<u64>(1);
+    let (camera_failed_tx, mut camera_failed) = mpsc::channel::<(u64, CameraState)>(1);
     // At most one camera open is in flight, so one slot is enough.
     let (open_tx, mut open_done) = mpsc::channel::<Opened<OpenedCamera, CameraState>>(1);
     // The same for the screen share (ADR-0053).
@@ -405,17 +411,15 @@ pub async fn list_devices(output: &Output) -> u8 {
         _ => (recording, playout),
     };
     // Listing cameras opens none. It runs off the runtime threads: the
-    // platform calls block.
-    let cameras = tokio::task::spawn_blocking(camera::list)
-        .await
-        .unwrap_or_default();
+    // platform calls block. The person mask model loads beside it, so the
+    // list says whether blur and the pictures can run (ADR-0068).
+    let (cameras, masks) = tokio::join!(
+        tokio::task::spawn_blocking(camera::list),
+        segmenter::prepare()
+    );
+    let cameras = cameras.unwrap_or_default();
     if output
-        .send(FromWorker::devices(
-            recording,
-            playout,
-            cameras,
-            segmenter::available(),
-        ))
+        .send(FromWorker::devices(recording, playout, cameras, masks))
         .await
         .is_err()
     {
@@ -1387,12 +1391,16 @@ async fn test_camera(
     // changes it later. An effect that cannot run here is refused and the
     // answer says so: the test then shows the camera without an effect.
     // Unlike a call, the test publishes no track: its pictures go only to
-    // the local preview, and it is there to check the camera.
+    // the local preview, and it is there to check the camera. The person
+    // mask model loads first, off the event loop.
+    segmenter::prepare().await;
     let (mut effect, started) = TestEffect::starting(video_effect);
     if output.send(started).await.is_err() {
         return fail(output, FailureCode::Internal).await;
     }
-    let mut feed_effects = CameraEffects::new(effect.shared.clone(), segmenter::open());
+    // The segmenter opens on the capture thread at the first picture whose
+    // effect needs a mask, so a test with no background effect makes none.
+    let mut feed_effects = CameraEffects::new(effect.shared.clone(), None, segmenter::open);
     let (ended_tx, mut ended) = mpsc::channel::<()>(1);
     let (open_tx, mut opened) = mpsc::channel::<Opened<camera::Capture, CameraState>>(1);
     // On the portal path (Linux) the core sends one remote before
@@ -1573,8 +1581,10 @@ struct Call<'a> {
     /// Decides what an open request and its completion do. It also holds the
     /// key index every own track encrypts with.
     gate: CameraGate,
-    /// The capture thread reports its generation here when it ends by itself.
-    camera_failed: mpsc::Sender<u64>,
+    /// The capture thread reports its generation here when it ends by itself
+    /// (`Unavailable`), and the camera feed when its effect gave up
+    /// (`EffectUnavailable`, ADR-0068).
+    camera_failed: mpsc::Sender<(u64, CameraState)>,
     /// The open thread reports its result here.
     open_tx: mpsc::Sender<Opened<OpenedCamera, CameraState>>,
     /// The own screen share while it is on (ADR-0053).
@@ -2305,6 +2315,11 @@ struct CameraFeed {
     tier: Arc<SharedTier>,
     /// The size of the first picture, for the session's cap on the tier.
     first: Arc<FirstSize>,
+    /// Where to report, once, that the effect gave up after
+    /// `MASK_MISS_LIMIT` pictures without a mask in a row, and this feed's
+    /// generation: the event loop then stops the camera with
+    /// `EffectUnavailable` (ADR-0068).
+    give_up: Option<(mpsc::Sender<(u64, CameraState)>, u64)>,
 }
 
 impl CameraFeed {
@@ -2328,6 +2343,13 @@ impl CameraFeed {
         // The effect applies before the preview and the SFU get the
         // picture; a picture that it refuses goes to neither (ADR-0068).
         if !apply_effects(&mut self.effects, &mut picture) {
+            if self.effects.gave_up()
+                && let Some((failed, generation)) = self.give_up.take()
+            {
+                // A full slot already holds a capture failure, which stops
+                // the camera too.
+                let _ = failed.try_send((generation, CameraState::EffectUnavailable));
+            }
             return;
         }
         if let Some((width, height, rgba)) = preview_rgba(&mut picture) {
@@ -2625,7 +2647,14 @@ impl Call<'_> {
     /// closes its portal remote.
     fn begin_camera(&mut self, grant: camera::Grant) -> Option<CameraState> {
         // An effect that cannot run keeps the camera off: the camera never
-        // sends the background that the user chose to hide (ADR-0068).
+        // sends the background that the user chose to hide (ADR-0068). An
+        // effect that needs a mask needs this feed's own segmenter, not only
+        // a loaded model: the open thread makes it before the camera starts
+        // (`CameraEffects::prepare`), not the event loop, and the open fails
+        // with `EffectUnavailable` without it. Other effects make none: the
+        // feed opens one on its capture thread if a later effect needs a
+        // mask. `available()` only reads the model that the mode loaded
+        // before its event loop.
         if !effects::can_apply(self.video_effect, segmenter::available()) {
             return Some(CameraState::EffectUnavailable);
         }
@@ -2667,9 +2696,10 @@ impl Call<'_> {
             live: live.clone(),
             pictures: self.output.pictures(),
             limiter: RateLimiter::default(),
-            effects: CameraEffects::new(self.shared_effect.clone(), segmenter::open()),
+            effects: CameraEffects::new(self.shared_effect.clone(), None, segmenter::open),
             tier: self.send_tier.clone(),
             first: first.clone(),
+            give_up: Some((self.camera_failed.clone(), generation)),
         };
         let failed = self.camera_failed.clone();
         let choice = self.camera_device.clone();
@@ -2680,13 +2710,19 @@ impl Call<'_> {
             generation,
             CameraState::Unavailable,
             move || {
+                // The segmenter for an effect that needs a mask opens here,
+                // off the event loop and before the camera starts: without
+                // one the camera stays off (ADR-0068).
+                if !feed.effects.prepare() {
+                    return Err(CameraState::EffectUnavailable);
+                }
                 let capture = camera::open(
                     choice.as_deref(),
                     grant,
                     top,
                     move |frame| feed.frame(frame),
                     move || {
-                        let _ = failed.try_send(generation);
+                        let _ = failed.try_send((generation, CameraState::Unavailable));
                     },
                 )?;
                 // The mode that the camera opened decides how large the
@@ -2975,8 +3011,9 @@ impl Call<'_> {
         }
     }
 
-    /// The capture thread ended by itself.
-    async fn camera_ended(&mut self, generation: u64) -> Result<(), Closed> {
+    /// The capture thread ended by itself, or the camera's effect gave up:
+    /// the camera stops, and `state` is reported.
+    async fn camera_ended(&mut self, generation: u64, state: CameraState) -> Result<(), Closed> {
         if self
             .camera
             .as_ref()
@@ -2991,11 +3028,7 @@ impl Call<'_> {
         self.output
             .send(FromWorker::VideoStopped { tile: OWN_TILE })
             .await?;
-        self.output
-            .send(FromWorker::Camera {
-                state: CameraState::Unavailable,
-            })
-            .await
+        self.output.send(FromWorker::Camera { state }).await
     }
 
     /// Starts turning the screen share on. The open runs on its own thread;
@@ -3652,12 +3685,13 @@ impl Call<'_> {
     }
 
     /// Applies the microphone settings to the audio processing module and
-    /// the published track: the gain, then the automatic level (ADR-0062).
-    /// Both are set again after anything that may have reconfigured the
-    /// module (a device change). A refusal is noted, never fatal: the call
-    /// goes on with the settings it had.
+    /// the published track: the gain, the noise switch (ADR-0074), then the
+    /// automatic level (ADR-0062). They are set again after anything that
+    /// may have reconfigured the module (a device change). A refusal is
+    /// noted, never fatal: the call goes on with the settings it had.
     fn apply_microphone(&self) {
         let gain_set = capture_processing::set_capture_gain_percent(self.microphone.gain_percent);
+        capture_processing::set_strong_noise_suppression(self.microphone.strong_noise);
         let level_set = apply_auto_level(self.publication, self.microphone);
         note_microphone(self.microphone, gain_set, level_set);
     }
@@ -3909,8 +3943,9 @@ impl Call<'_> {
             ToWorker::SetMicrophone {
                 auto_level,
                 mic_gain,
+                strong_noise,
             } => {
-                self.microphone = Microphone::new(auto_level, mic_gain)?;
+                self.microphone = Microphone::new(auto_level, mic_gain, strong_noise)?;
                 self.apply_microphone();
                 Ok(Vec::new())
             }
@@ -4210,7 +4245,7 @@ async fn event_loop(
     input: &mut Receiver<Input>,
     output: &Output,
     call: &mut Call<'_>,
-    camera_failed: &mut Receiver<u64>,
+    camera_failed: &mut Receiver<(u64, CameraState)>,
     open_done: &mut Receiver<Opened<OpenedCamera, CameraState>>,
     screens: &mut ScreenInbox,
     others: &mut OtherInbox,
@@ -4293,8 +4328,8 @@ async fn event_loop(
                 }
                 Some(Input::Bad) => return End::Failed(FailureCode::Protocol),
             },
-            Some(generation) = camera_failed.recv() => {
-                if call.camera_ended(generation).await.is_err() {
+            Some((generation, state)) = camera_failed.recv() => {
+                if call.camera_ended(generation, state).await.is_err() {
                     return End::Failed(FailureCode::Internal);
                 }
             }
@@ -4711,7 +4746,9 @@ fn note_devices(
 /// Notes the microphone settings and what the audio processing module
 /// reports for them (ADR-0062): the gain it applies, and for echo
 /// cancellation, noise suppression and automatic gain control what was
-/// requested and what runs. The report waits for libwebrtc's worker thread,
+/// requested and what runs; and what the RNNoise denoisers do (ADR-0074):
+/// the switch, the live denoisers, the format and the frame counts. The
+/// report waits for libwebrtc's worker thread,
 /// so the note is written off the runtime ([`NoteQueue`]).
 fn note_microphone(microphone: Microphone, gain_set: bool, level_set: bool) {
     if crate::diagnostics::global().is_on() {
@@ -4788,6 +4825,20 @@ fn write_microphone_note(note: MicrophoneNote) {
             },
             if microphone.auto_level { "on" } else { "off" },
             if level_set { "set" } else { "refused" },
+        ),
+    );
+    let rnnoise = capture_processing::noise_suppression();
+    note_audio(
+        crate::diagnostics::INFO,
+        format_args!(
+            "strong noise suppression: {} asked, switch {}; {} denoisers; format {} Hz, {}              channels; {} frames denoised, {} passed through",
+            if microphone.strong_noise { "on" } else { "off" },
+            if rnnoise.strong { "on" } else { "off" },
+            rnnoise.denoisers,
+            rnnoise.sample_rate_hz,
+            rnnoise.channels,
+            rnnoise.frames_denoised,
+            rnnoise.frames_passed,
         ),
     );
 }
@@ -5119,8 +5170,8 @@ mod tests {
 
     /// GIVEN the effect that a camera test starts with WHEN it can run here
     /// THEN the capture thread has it before the camera opens; WHEN it needs
-    /// the person mask, which this build lacks, THEN it is refused and the
-    /// test starts without one (ADR-0068).
+    /// the person mask, which this build has, THEN it is set too (ADR-0068).
+    /// The refusal for a build without a mask is tested in `effects.rs`.
     #[test]
     fn given_a_camera_test_effect_then_it_is_set_before_the_camera_opens_or_refused() {
         let warm = VideoEffect {
@@ -5137,7 +5188,7 @@ mod tests {
             }
         );
 
-        assert!(!segmenter::available(), "this build has no person mask");
+        assert!(segmenter::available(), "this build has a person mask");
         let blur = VideoEffect {
             background: persephone_call_protocol::Background::Blur(
                 persephone_call_protocol::BlurStrength::new(50).unwrap(),
@@ -5145,12 +5196,12 @@ mod tests {
             ..warm
         };
         let (effect, answer) = TestEffect::starting(blur);
-        assert_eq!(effect.shared.load(), Some(VideoEffect::NONE));
+        assert_eq!(effect.shared.load(), Some(blur));
         assert_eq!(
             answer,
             FromWorker::VideoEffect {
-                effect: VideoEffect::NONE,
-                refused: true
+                effect: blur,
+                refused: false
             }
         );
     }
@@ -6013,7 +6064,7 @@ mod tests {
     #[test]
     fn given_a_picture_of_one_row_then_only_an_effect_drops_it() {
         let shared = SharedEffect::new(VideoEffect::NONE);
-        let mut effects = CameraEffects::new(shared.clone(), None);
+        let mut effects = CameraEffects::new(shared.clone(), None, || None);
         let mut thin = solid_i420(640, 1, 100, 128, 128);
         assert!(apply_effects(&mut effects, &mut thin), "no effect: it goes");
         assert!(thin.data().0.iter().all(|&value| value == 100));

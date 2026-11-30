@@ -60,6 +60,10 @@ pub struct Selection {
     /// (ADR-0062). `None` is 100 percent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mic_gain: Option<u16>,
+    /// Strong noise suppression: RNNoise after WebRTC's own noise
+    /// suppression (ADR-0074). `None` is on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub strong_noise: Option<bool>,
     /// The own camera's video effect (ADR-0068). `None` is no effect.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub effect: Option<CallVideoEffect>,
@@ -131,6 +135,53 @@ pub fn worker_effect(effect: CallVideoEffect) -> Option<VideoEffect> {
     Some(VideoEffect { background, filter })
 }
 
+/// The page's form of a worker effect: the inverse of [`worker_effect`]. A
+/// worker effect without a blur has none to give, so the default strength
+/// stands in. This is for a core that has no profile to save a record in.
+pub fn call_effect(effect: VideoEffect) -> CallVideoEffect {
+    let (background, blur) = match effect.background {
+        Background::None => (CallBackground::None, CallVideoEffect::DEFAULT_BLUR),
+        Background::Blur(strength) => (CallBackground::Blur, strength.percent()),
+        Background::Picture(picture) => (
+            match picture {
+                BackgroundPicture::Dusk => CallBackground::Dusk,
+                BackgroundPicture::Sea => CallBackground::Sea,
+                BackgroundPicture::Forest => CallBackground::Forest,
+                BackgroundPicture::Studio => CallBackground::Studio,
+            },
+            CallVideoEffect::DEFAULT_BLUR,
+        ),
+    };
+    let filter = match effect.filter {
+        ColourFilter::None => CallColourFilter::None,
+        ColourFilter::Greyscale => CallColourFilter::Greyscale,
+        ColourFilter::Warm => CallColourFilter::Warm,
+        ColourFilter::Cool => CallColourFilter::Cool,
+        ColourFilter::Brighten => CallColourFilter::Brighten,
+    };
+    CallVideoEffect {
+        background,
+        blur,
+        filter,
+    }
+}
+
+/// `current` with each field that is `Some` replaced (ADR-0068). A field
+/// that is `None` keeps its value, so a window that changes one field
+/// never sends, and so never undoes, a field that another window changed.
+pub fn merged_effect(
+    current: CallVideoEffect,
+    background: Option<CallBackground>,
+    blur: Option<u8>,
+    filter: Option<CallColourFilter>,
+) -> CallVideoEffect {
+    CallVideoEffect {
+        background: background.unwrap_or(current.background),
+        blur: blur.unwrap_or(current.blur),
+        filter: filter.unwrap_or(current.filter),
+    }
+}
+
 /// Whether `id` can be a device ID: not empty, bounded, no control character.
 pub fn valid_id(id: &str) -> bool {
     !id.is_empty() && id.len() <= MAX_DEVICE_ID_BYTES && !id.chars().any(char::is_control)
@@ -182,6 +233,12 @@ impl Selection {
     /// The automatic microphone level to use: the saved one, else on.
     pub fn auto_level(&self) -> bool {
         self.auto_level.unwrap_or(true)
+    }
+
+    /// Strong noise suppression to use: the saved choice, else on
+    /// (ADR-0074).
+    pub fn strong_noise(&self) -> bool {
+        self.strong_noise.unwrap_or(true)
     }
 
     /// The manual microphone gain to use: the saved one, else 100 percent.
@@ -595,6 +652,73 @@ mod tests {
         }
     }
 
+    /// GIVEN every valid saved effect WHEN it goes to the worker form and
+    /// back (the path of a core without a profile) THEN it is the same,
+    /// except that a background other than blur carries no strength and
+    /// comes back with the default one; WHEN fields are merged THEN only the
+    /// sent ones change (ADR-0068).
+    #[test]
+    fn given_a_worker_effect_when_turned_back_or_merged_then_only_sent_fields_change() {
+        let backgrounds = [
+            CallBackground::None,
+            CallBackground::Blur,
+            CallBackground::Dusk,
+            CallBackground::Sea,
+            CallBackground::Forest,
+            CallBackground::Studio,
+        ];
+        let filters = [
+            CallColourFilter::None,
+            CallColourFilter::Greyscale,
+            CallColourFilter::Warm,
+            CallColourFilter::Cool,
+            CallColourFilter::Brighten,
+        ];
+        for background in backgrounds {
+            for filter in filters {
+                for blur in (10..=100).step_by(10) {
+                    let saved = CallVideoEffect {
+                        background,
+                        blur,
+                        filter,
+                    };
+                    let worker = worker_effect(saved).expect("a valid effect");
+                    let expected = if background == CallBackground::Blur {
+                        saved
+                    } else {
+                        CallVideoEffect {
+                            blur: CallVideoEffect::DEFAULT_BLUR,
+                            ..saved
+                        }
+                    };
+                    assert_eq!(call_effect(worker), expected, "{saved:?}");
+                }
+            }
+        }
+
+        let current = CallVideoEffect {
+            background: CallBackground::Sea,
+            blur: 30,
+            filter: CallColourFilter::Warm,
+        };
+        assert_eq!(merged_effect(current, None, None, None), current);
+        assert_eq!(
+            merged_effect(current, Some(CallBackground::Blur), None, None),
+            CallVideoEffect {
+                background: CallBackground::Blur,
+                ..current
+            }
+        );
+        assert_eq!(
+            merged_effect(current, None, Some(70), Some(CallColourFilter::Cool)),
+            CallVideoEffect {
+                background: CallBackground::Sea,
+                blur: 70,
+                filter: CallColourFilter::Cool,
+            }
+        );
+    }
+
     /// GIVEN records with and without a send resolution WHEN read THEN a
     /// missing one is Auto, a saved one is kept with its protocol form, an
     /// unknown name is unreadable, and no choice is not written (ADR-0070).
@@ -644,6 +768,7 @@ mod tests {
                 volume: Some(MAX_VOLUME_PERCENT),
                 auto_level: Some(false),
                 mic_gain: Some(MAX_MIC_GAIN_PERCENT),
+                strong_noise: Some(false),
                 effect: Some(CallVideoEffect {
                     background: CallBackground::Forest,
                     blur: 100,
@@ -749,6 +874,41 @@ mod tests {
         // Nothing set is not written, so an older build still reads it.
         let none = String::from_utf8(serde_json::to_vec(&Selection::default()).unwrap()).unwrap();
         assert!(!none.contains("auto_level") && !none.contains("mic_gain"));
+    }
+
+    /// GIVEN records with and without the noise suppression choice WHEN
+    /// read THEN a missing choice is strong, a saved one is kept, a value of
+    /// the wrong type is refused, and no choice is not written.
+    #[test]
+    fn given_saved_noise_suppression_then_it_is_read_or_strong() {
+        let old = parse(br#"{"recording":"a","playout":null,"auto_level":false}"#).unwrap();
+        assert_eq!((old.strong_noise, old.strong_noise()), (None, true));
+        let standard = parse(br#"{"recording":null,"playout":null,"strong_noise":false}"#).unwrap();
+        assert!(!standard.strong_noise());
+        for strong_noise in [false, true] {
+            let selection = Selection {
+                strong_noise: Some(strong_noise),
+                ..Selection::default()
+            };
+            assert_eq!(
+                parse(&serde_json::to_vec(&selection).unwrap()),
+                Ok(selection)
+            );
+        }
+        for bad in [
+            &br#"{"recording":null,"playout":null,"strong_noise":1}"#[..],
+            br#"{"recording":null,"playout":null,"strong_noise":"strong"}"#,
+            br#"{"recording":null,"playout":null,"strong_noise":null,"x":1}"#,
+        ] {
+            assert_eq!(
+                parse(bad),
+                Err(Unreadable),
+                "{:?}",
+                String::from_utf8_lossy(bad)
+            );
+        }
+        let none = String::from_utf8(serde_json::to_vec(&Selection::default()).unwrap()).unwrap();
+        assert!(!none.contains("strong_noise"));
     }
 
     /// GIVEN device IDs WHEN checked THEN empty, long and control IDs fail.

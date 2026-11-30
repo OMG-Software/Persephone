@@ -79,6 +79,8 @@
 * [0070 - Choose the camera send resolution](0070-choose-the-camera-send-resolution.md)
 * [0071 - Tell call members when you are deafened](0071-tell-call-members-when-you-are-deafened.md)
 * [0072 - Offer a desktop entry for the Linux AppImage](0072-offer-a-desktop-entry-for-the-linux-appimage.md)
+* [0073 - Flash the taskbar, ring for calls, play call tones, and notify of all one-to-one messages](0073-flash-the-taskbar-ring-for-calls-and-play-call-tones.md)
+* [0074 - Add strong noise suppression with RNNoise](0074-add-strong-noise-suppression-with-rnnoise.md)
 
 ## Superseded Records
 

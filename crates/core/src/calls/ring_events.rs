@@ -31,16 +31,16 @@ use std::sync::{Arc, Weak};
 /// handlers as long as the client.
 pub trait Env: Send + Sync {
     fn listener(&self) -> Option<Arc<dyn SessionListener>>;
-    /// `Some(names)` while desktop notifications are on: whether they may
-    /// name the room and the caller (ADR-0022).
-    fn toast(&self) -> Option<bool>;
+    /// What the UI does for a notification, while desktop notifications or
+    /// the taskbar flash are on (ADR-0022, ADR-0073); `None` otherwise.
+    fn alert(&self) -> Option<crate::notifications::Alert>;
     /// The generation of the open session, or `None` while it is not open.
     /// A lock advances it, so a ring handled across a lock is dropped.
     fn open_generation(&self) -> Option<u64>;
     /// Runs `action` only while `generation` is still the open session's,
     /// under the lock that a lock takes to advance the generation. A lock
     /// then clears whatever `action` queued. `action` must not take the
-    /// session's lock; it may read [`Env::toast`], which takes none.
+    /// session's lock; it may read [`Env::alert`], which takes none.
     fn while_open(&self, generation: u64, action: &mut dyn FnMut());
 }
 
@@ -163,10 +163,10 @@ async fn ring_arrived(env: &dyn Env, room: &Room, event: Envelope) {
         return;
     }
     listener.rings_changed();
-    if let Some(allowed) = env.toast() {
+    if let Some(alert) = env.alert() {
         // Without names, none leaves the core. The lookup runs only when the
         // names are allowed.
-        let (room_name, caller) = if allowed {
+        let (room_name, caller) = if alert.names {
             crate::notifications::names(&client, room, &sender).await
         } else {
             (String::new(), String::new())
@@ -177,18 +177,18 @@ async fn ring_arrived(env: &dyn Env, room: &Room, event: Envelope) {
         // ring may have been answered, declined, replaced or expired, and
         // the notifications or their names may have been turned off.
         env.while_open(generation, &mut || {
-            let Some(allowed_now) = env.toast() else {
+            let Some(now) = env.alert() else {
                 return;
             };
             if !rings.is_live(&event_id, now_ms()) {
                 return;
             }
             let (room_name, caller) = super::rings::toast_names(
-                allowed && allowed_now,
+                alert.names && now.names,
                 room_name.clone(),
                 caller.clone(),
             );
-            listener.notify_call(&room_name, &caller);
+            listener.notify_call(&room_name, &caller, now);
         });
     }
 }
@@ -324,6 +324,7 @@ mod tests {
         rings_changed: AtomicUsize,
         room_calls: Mutex<Vec<String>>,
         toasts: Mutex<Vec<(String, String)>>,
+        alerts: Mutex<Vec<crate::notifications::Alert>>,
     }
 
     impl SessionListener for Recorder {
@@ -341,11 +342,12 @@ mod tests {
         fn room_call_changed(&self, room: &str) {
             self.room_calls.lock().unwrap().push(room.to_owned());
         }
-        fn notify_call(&self, room: &str, sender: &str) {
+        fn notify_call(&self, room: &str, sender: &str, alert: crate::notifications::Alert) {
             self.toasts
                 .lock()
                 .unwrap()
                 .push((room.to_owned(), sender.to_owned()));
+            self.alerts.lock().unwrap().push(alert);
         }
     }
 
@@ -355,8 +357,12 @@ mod tests {
     struct TestEnv {
         listener: Arc<Recorder>,
         /// The settings the session reports, one for each ask; the last one
-        /// repeats.
+        /// repeats. `Some(names)` is a desktop notification that may or may
+        /// not name the room and the caller, with no flash.
         toasts: Mutex<Vec<Option<bool>>>,
+        /// Reports a taskbar flash with no desktop notification instead
+        /// (ADR-0073).
+        flash_only: bool,
         /// Runs once, under the session's lock, before the notification.
         before_notify: Mutex<Option<Hook>>,
         /// The generations the session reports, one for each ask; the last
@@ -377,8 +383,17 @@ mod tests {
             Self {
                 listener,
                 toasts: Mutex::new(vec![toast]),
+                flash_only: false,
                 generations: Mutex::new(generations),
                 before_notify: Mutex::new(None),
+            }
+        }
+
+        /// Desktop notifications are off and the taskbar flash is on.
+        fn flash_only(listener: Arc<Recorder>, _toast: Option<bool>) -> Self {
+            Self {
+                flash_only: true,
+                ..Self::new(listener, None)
             }
         }
 
@@ -401,13 +416,17 @@ mod tests {
         fn listener(&self) -> Option<Arc<dyn SessionListener>> {
             Some(self.listener.clone())
         }
-        fn toast(&self) -> Option<bool> {
+        fn alert(&self) -> Option<crate::notifications::Alert> {
+            if self.flash_only {
+                return crate::notifications::Alert::of(false, true, true);
+            }
             let mut toasts = self.toasts.lock().unwrap();
-            if toasts.len() > 1 {
+            let names = if toasts.len() > 1 {
                 toasts.remove(0)
             } else {
                 toasts[0]
-            }
+            };
+            names.and_then(|names| crate::notifications::Alert::of(true, names, false))
         }
         fn open_generation(&self) -> Option<u64> {
             let mut generations = self.generations.lock().unwrap();
@@ -642,6 +661,32 @@ mod tests {
             assert!(recorder.rings_changed.load(Ordering::SeqCst) >= 1);
             assert_eq!(*recorder.toasts.lock().unwrap(), expected, "{toast:?}");
         }
+    }
+
+    /// GIVEN desktop notifications off and the taskbar flash on WHEN a ring
+    /// from a member in the call syncs THEN the core asks for a flash with
+    /// no desktop notification and no names (ADR-0073).
+    #[tokio::test]
+    async fn given_only_the_flash_then_a_ring_flashes_without_names() {
+        let reply = sync_reply(
+            vec![in_call(CALLER, "BOB")],
+            vec![ring_event("$ring", CALLER)],
+            &[],
+        );
+        let recorder = run_with(reply, None, |_| {}, TestEnv::flash_only).await;
+        assert_eq!(recorder.rings.live(now_ms()).len(), 1);
+        assert_eq!(
+            *recorder.toasts.lock().unwrap(),
+            vec![(String::new(), String::new())]
+        );
+        assert_eq!(
+            *recorder.alerts.lock().unwrap(),
+            vec![crate::notifications::Alert {
+                toast: false,
+                names: false,
+                flash: true
+            }]
+        );
     }
 
     /// GIVEN rings that fail a check WHEN they sync THEN none rings and no

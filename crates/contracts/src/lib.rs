@@ -1594,6 +1594,19 @@ pub struct AccountSettings {
     /// The presence this account shares while `share_presence` is on.
     /// Online by default.
     pub presence: PresenceStatus,
+    /// Ask for attention while the main window does not have the focus: the
+    /// taskbar button flashes on Windows, the Dock icon bounces on macOS,
+    /// and the window is marked urgent on Linux. Once for a message that
+    /// notifies under the push rules, and until the window gets the focus
+    /// for an incoming call. Nothing leaves the computer. On by default
+    /// (ADR-0073).
+    pub flash_taskbar: bool,
+    /// Play a ringtone in the main window while an incoming call rings. On
+    /// by default (ADR-0073).
+    pub ring_sound: bool,
+    /// Play a short tone when another device joins or leaves the call. On
+    /// by default (ADR-0073).
+    pub call_tones: bool,
 }
 
 /// A Matrix presence state (`m.presence`). Read only from one of the three
@@ -1781,6 +1794,9 @@ impl Default for AccountSettings {
             theme: Theme::Orange,
             share_presence: true,
             presence: PresenceStatus::Online,
+            flash_taskbar: true,
+            ring_sound: true,
+            call_tones: true,
         }
     }
 }
@@ -1852,6 +1868,9 @@ pub struct RoomActivity {
 pub enum NotificationLevel {
     /// Every message.
     All,
+    /// Every message in a one-to-one room (two members), and mentions and
+    /// keywords only in other rooms (ADR-0073).
+    OneToOne,
     /// Mentions and keywords only.
     Mentions,
     /// Nothing: the push rules' master switch is on.
@@ -2853,7 +2872,9 @@ pub struct CallDevice {
 /// (ADR-0055). `auto_level` is the saved automatic microphone level (on when
 /// nothing is saved) and `mic_gain` the saved manual microphone gain in
 /// percent, 0 to [`CALL_MIC_GAIN_MAX`] in steps of [`CALL_MIC_GAIN_STEP`]
-/// (100 when nothing is saved; ADR-0062).
+/// (100 when nothing is saved; ADR-0062). `strong_noise` is the saved noise
+/// suppression choice: strong (RNNoise after WebRTC's own) when true or
+/// nothing is saved, standard (WebRTC's own only) when false (ADR-0074).
 #[derive(Clone, Debug, Deserialize, Serialize, TS, PartialEq, Eq)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct CallDevices {
@@ -2870,6 +2891,7 @@ pub struct CallDevices {
     pub auto_level: bool,
     #[serde(deserialize_with = "call_mic_gain")]
     pub mic_gain: u16,
+    pub strong_noise: bool,
     /// The saved video effect of the own camera (ADR-0068). No effect when
     /// nothing is saved.
     pub effect: CallVideoEffect,
@@ -3088,11 +3110,16 @@ pub struct CallStatus {
     /// idle, and in a status from before the call window set the gain.
     #[serde(default = "mic_gain_default", deserialize_with = "call_mic_gain")]
     pub mic_gain: u16,
+    /// Strong noise suppression in the call (ADR-0074): the saved choice at
+    /// the join, then each change. True when idle, and in a status from
+    /// before the choice existed.
+    #[serde(default = "mirrored")]
+    pub strong_noise: bool,
 }
 
 /// The own preview is mirrored unless the user turned it off (ADR-0068). The
-/// automatic microphone level is on unless the user turned it off
-/// (ADR-0062).
+/// automatic microphone level (ADR-0062) and strong noise suppression
+/// (ADR-0074) are on unless the user turned them off.
 const fn mirrored() -> bool {
     true
 }
@@ -3173,6 +3200,7 @@ impl CallStatus {
             mirror: true,
             auto_level: true,
             mic_gain: mic_gain_default(),
+            strong_noise: true,
         }
     }
 }
@@ -3620,7 +3648,7 @@ mod personal_contract_tests {
     fn call_contracts_refuse_unknown_fields_and_codes() {
         assert_eq!(
             serde_json::to_string(&CallStatus::idle()).unwrap(),
-            r#"{"phase":"idle","roomId":null,"muted":false,"deafened":false,"volume":100,"participants":[],"ended":null,"joinError":null,"camera":"off","screen":"off","video":[],"ringDeclined":false,"deviceChange":null,"effectRefused":false,"mirror":true,"autoLevel":true,"micGain":100}"#
+            r#"{"phase":"idle","roomId":null,"muted":false,"deafened":false,"volume":100,"participants":[],"ended":null,"joinError":null,"camera":"off","screen":"off","video":[],"ringDeclined":false,"deviceChange":null,"effectRefused":false,"mirror":true,"autoLevel":true,"micGain":100,"strongNoise":true}"#
         );
         // A status without the newer fields still reads (ADR-0059).
         let older: CallStatus = serde_json::from_str(
@@ -3630,9 +3658,26 @@ mod personal_contract_tests {
         assert!(!older.participants[0].muted);
         assert!(!older.participants[0].deafened);
         assert_eq!(older.device_change, None);
-        // ... and has the default microphone settings (ADR-0062).
+        // ... and has the default microphone settings (ADR-0062, ADR-0074).
         assert!(older.auto_level);
         assert_eq!(older.mic_gain, 100);
+        assert!(older.strong_noise);
+        for (wire, strong) in [("true", true), ("false", false)] {
+            let status: CallStatus = serde_json::from_str(&format!(
+                r#"{{"phase":"idle","roomId":null,"muted":false,"deafened":false,"volume":100,"participants":[],"ended":null,"joinError":null,"camera":"off","screen":"off","video":[],"strongNoise":{wire}}}"#
+            ))
+            .unwrap();
+            assert_eq!(status.strong_noise, strong);
+        }
+        for refused in ["null", "1", "\"strong\""] {
+            assert!(
+                serde_json::from_str::<CallStatus>(&format!(
+                    r#"{{"phase":"idle","roomId":null,"muted":false,"deafened":false,"volume":100,"participants":[],"ended":null,"joinError":null,"camera":"off","screen":"off","video":[],"strongNoise":{refused}}}"#
+                ))
+                .is_err(),
+                "{refused}"
+            );
+        }
         let status_gain = |gain: &str| {
             format!(
                 r#"{{"phase":"idle","roomId":null,"muted":false,"deafened":false,"volume":100,"participants":[],"ended":null,"joinError":null,"camera":"off","screen":"off","video":[],"ringDeclined":false,"autoLevel":false,"micGain":{gain}}}"#
@@ -3679,13 +3724,13 @@ mod personal_contract_tests {
         }
         let devices = |volume: &str| {
             format!(
-                r#"{{"supported":true,"recording":[],"playout":[],"cameras":[],"selectedRecording":null,"selectedPlayout":null,"selectedCamera":null,"volume":{volume},"autoLevel":true,"micGain":100,"effect":{{"background":"none","blur":50,"filter":"none"}},"mirror":false,"backgroundEffects":false,"unreadable":false}}"#
+                r#"{{"supported":true,"recording":[],"playout":[],"cameras":[],"selectedRecording":null,"selectedPlayout":null,"selectedCamera":null,"volume":{volume},"autoLevel":true,"micGain":100,"strongNoise":true,"effect":{{"background":"none","blur":50,"filter":"none"}},"mirror":false,"backgroundEffects":false,"unreadable":false}}"#
             )
         };
         // The microphone gain is 0 to 400 in steps of 5; the flag is required.
         let gain = |gain: &str, level: &str| {
             format!(
-                r#"{{"supported":true,"recording":[],"playout":[],"cameras":[],"selectedRecording":null,"selectedPlayout":null,"selectedCamera":null,"volume":100,"autoLevel":{level},"micGain":{gain},"effect":{{"background":"none","blur":50,"filter":"none"}},"mirror":false,"backgroundEffects":false,"unreadable":false}}"#
+                r#"{{"supported":true,"recording":[],"playout":[],"cameras":[],"selectedRecording":null,"selectedPlayout":null,"selectedCamera":null,"volume":100,"autoLevel":{level},"micGain":{gain},"strongNoise":false,"effect":{{"background":"none","blur":50,"filter":"none"}},"mirror":false,"backgroundEffects":false,"unreadable":false}}"#
             )
         };
         for accepted in ["0", "5", "250", "395", "400"] {

@@ -647,23 +647,30 @@ impl Playout {
 
 /// The microphone settings of a call (ADR-0062): the automatic level
 /// (automatic gain control) and the manual gain, a linear factor on the
-/// captured sound before any processing.
+/// captured sound before any processing; and strong noise suppression,
+/// RNNoise after WebRTC's own processing (ADR-0074).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Microphone {
     pub auto_level: bool,
     /// 0 to 400 percent in steps of 5, checked by [`Microphone::new`].
     pub gain_percent: u16,
+    pub strong_noise: bool,
 }
 
 impl Microphone {
     /// The settings, or `Protocol` for a gain over 400 percent or off the
     /// 5 percent step. The protocol reader refuses such a value too; this is
     /// the second check, where the value is used.
-    pub fn new(auto_level: bool, gain_percent: u16) -> Result<Self, FailureCode> {
+    pub fn new(
+        auto_level: bool,
+        gain_percent: u16,
+        strong_noise: bool,
+    ) -> Result<Self, FailureCode> {
         if valid_mic_gain(gain_percent) {
             Ok(Self {
                 auto_level,
                 gain_percent,
+                strong_noise,
             })
         } else {
             Err(FailureCode::Protocol)
@@ -965,6 +972,7 @@ mod tests {
             volume: 100,
             auto_level: true,
             mic_gain: 100,
+            strong_noise: true,
             video_effect: persephone_call_protocol::VideoEffect::NONE,
             video_quality: persephone_call_protocol::VideoQuality::Auto,
         };
@@ -1913,21 +1921,27 @@ mod tests {
     /// GIVEN microphone gains inside and outside 0 to 400 percent and off the
     /// 5 percent step
     /// WHEN the settings are made
-    /// THEN a valid gain is kept with the automatic level flag, and any other
-    /// gain is refused as a protocol fault.
+    /// THEN a valid gain is kept with the automatic level and noise flags,
+    /// and any other gain is refused as a protocol fault.
     #[test]
     fn given_microphone_gain_when_made_then_only_valid_steps_pass() {
         for gain in [0, 5, 100, 395, 400] {
-            assert_eq!(
-                Microphone::new(true, gain),
-                Ok(Microphone {
-                    auto_level: true,
-                    gain_percent: gain
-                })
-            );
+            for strong_noise in [false, true] {
+                assert_eq!(
+                    Microphone::new(true, gain, strong_noise),
+                    Ok(Microphone {
+                        auto_level: true,
+                        gain_percent: gain,
+                        strong_noise,
+                    })
+                );
+            }
         }
         for gain in [1, 99, 401, 405, 1000, u16::MAX] {
-            assert_eq!(Microphone::new(false, gain), Err(FailureCode::Protocol));
+            assert_eq!(
+                Microphone::new(false, gain, true),
+                Err(FailureCode::Protocol)
+            );
         }
     }
 

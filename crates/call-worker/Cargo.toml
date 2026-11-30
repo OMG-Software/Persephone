@@ -18,6 +18,11 @@ log = { version = "=0.4.34", default-features = false }
 tokio = { version = "=1.53.3", features = ["macros", "net", "rt-multi-thread", "sync", "time"] }
 tokio-stream = { version = "=0.1.19", default-features = false }
 zeroize = "=1.9.1"
+# The person mask for the video effects (ADR-0068): reads the embedded ONNX
+# model. No default feature: `transformers` (language-model operators) is not
+# needed. tract starts a thread pool only with `tract-linalg/multithread-mm`,
+# which stays off.
+tract-onnx = { version = "=0.23.10", default-features = false }
 
 [target.'cfg(windows)'.dependencies]
 # Camera capture through Media Foundation (ADR-0048), the frame pipe of the
@@ -109,6 +114,11 @@ objc2-core-video = { version = "=0.3.2", default-features = false, features = [
   "CVPixelBuffer",
   "CVReturn",
 ] }
+
+[dev-dependencies]
+# The SHA-256 test of the embedded segmenter model (ADR-0068). The same
+# version as `persephone-core` uses, so the lock gains no crate.
+sha2 = { version = "=0.11.1", default-features = false }
 
 [features]
 # Development only: run without the contained launcher and report the

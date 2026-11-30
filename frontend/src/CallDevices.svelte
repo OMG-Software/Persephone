@@ -40,6 +40,10 @@
     MIC_GAIN_MAX,
     MIC_GAIN_STEP,
     MIC_SAVE_TEXT,
+    NOISE_HELP,
+    NOISE_LABEL,
+    NOISE_OPTIONS,
+    strongNoiseValue,
     EFFECT_REFUSED_TEXT,
     EFFECT_SAVE_TEXT,
     NO_VIDEO_EFFECT,
@@ -123,9 +127,11 @@
   let camera = $state('');
   let volume = $state(VOLUME_MAX);
   let volumeSaving = $state(false);
-  // The automatic microphone level and the manual gain (ADR-0062).
+  // The automatic microphone level and the manual gain (ADR-0062), and
+  // strong noise suppression (ADR-0074).
   let autoLevel = $state(true);
   let micGain = $state(MIC_GAIN_DEFAULT);
+  let strongNoise = $state(true);
   let micSaving = $state(false);
   // The own camera's video effect and the preview's mirror (ADR-0068).
   let videoEffect = $state<CallVideoEffect>(NO_VIDEO_EFFECT);
@@ -162,6 +168,7 @@
       volume = next.volume;
       autoLevel = next.autoLevel;
       micGain = next.micGain;
+      strongNoise = next.strongNoise;
       videoEffect = next.effect;
       mirror = next.mirror;
       videoQuality = next.videoQuality;
@@ -207,8 +214,9 @@
     }
   }
 
-  // Saves the microphone level and gain, the gain when the slider is let go
-  // and the level when the box changes. Both apply at once to a call that
+  // Saves the microphone level, gain and noise suppression: the gain when
+  // the slider is let go, the level when the box changes and the noise
+  // suppression when the menu changes. All apply at once to a call that
   // runs. On failure they go back to the saved values.
   async function saveMicrophone() {
     if (busy || !devices) return;
@@ -216,25 +224,28 @@
     failure = null;
     const wantedLevel = autoLevel;
     const wantedGain = micGain;
+    const wantedNoise = strongNoise;
     try {
-      await callMicrophone(wantedLevel, wantedGain);
-      if (devices) devices = { ...devices, autoLevel: wantedLevel, micGain: wantedGain };
+      await callMicrophone(wantedLevel, wantedGain, wantedNoise);
+      if (devices) devices = { ...devices, autoLevel: wantedLevel, micGain: wantedGain, strongNoise: wantedNoise };
     } catch (reason) {
       failure = failures[String(reason)] ?? MIC_SAVE_TEXT;
       if (devices) {
         autoLevel = devices.autoLevel;
         micGain = devices.micGain;
+        strongNoise = devices.strongNoise;
       }
     } finally {
       micSaving = false;
     }
   }
 
-  // Saves the part of the video effect controls that changed, the effect or
-  // the mirror, and never this window's copy of the other part: the call
-  // window may have changed it since (ADR-0068). The effect then applies to
-  // a camera test and to a call that runs; their worker may refuse it later.
-  // On failure nothing changed, so both go back to the saved values.
+  // Saves the one field of the video effect controls that changed (the
+  // background, the blur strength, the filter or the mirror), and never this
+  // window's copy of the others: the call window may have changed them since
+  // (ADR-0068). The effect then applies to a camera test and to a call that
+  // runs; their worker may refuse it later. On failure nothing changed, so
+  // all go back to the saved values.
   async function saveEffect(part: VideoEffectPart) {
     if (busy || !devices) return;
     effectSaving = true;
@@ -361,6 +372,25 @@
       onchange={saveMicrophone}
     />
     <p class="note">{MIC_GAIN_HELP}</p>
+    <div class="call-field">
+      <label for="call-noise">{NOISE_LABEL}</label>
+      <select
+        id="call-noise"
+        class="field"
+        disabled={!devices || devices.unreadable || busy}
+        aria-describedby="call-noise-help"
+        value={strongNoise ? 'strong' : 'standard'}
+        onchange={(event) => {
+          strongNoise = strongNoiseValue(event.currentTarget.value);
+          void saveMicrophone();
+        }}
+      >
+        {#each NOISE_OPTIONS as option (option.value)}
+          <option value={option.value}>{option.label}</option>
+        {/each}
+      </select>
+    </div>
+    <p id="call-noise-help" class="note">{NOISE_HELP}</p>
     <CallVideoEffects
       bind:effect={videoEffect}
       bind:mirror

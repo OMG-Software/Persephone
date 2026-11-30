@@ -357,7 +357,7 @@ test('GIVEN a call with a screen share WHEN the call window renders THEN the gai
   const person = (userId, deviceId, sharing) => ({ userId, deviceId, speaking: false, reachable: true, keyed: true, sharing, muted: false });
   const initialStatus = {
     phase: 'active', roomId: '!r:s', muted: false, deafened: false, volume: 60, ended: null, joinError: null,
-    camera: 'off', screen: 'off', ringDeclined: false, deviceChange: null, mirror: true, autoLevel: false, micGain: 250,
+    camera: 'off', screen: 'off', ringDeclined: false, deviceChange: null, mirror: true, autoLevel: false, micGain: 250, strongNoise: false,
     participants: [person('@a:s', 'A', true)],
     video: [
       { tile: 1, participant: { userId: '@a:s', deviceId: 'A' }, own: false, stream: 2 },

@@ -722,7 +722,9 @@ fn given_a_profile_when_the_video_quality_is_set_then_it_is_saved_with_the_devic
         answer::<CallStatus>(
             &core,
             Call::CallVideoEffect {
-                effect: None,
+                background: None,
+                blur: None,
+                filter: None,
                 mirror: Some(false),
             },
         ),
@@ -752,9 +754,10 @@ fn given_a_profile_when_the_video_quality_is_set_then_it_is_saved_with_the_devic
 }
 
 /// GIVEN an open profile WHEN the page sets the video effect and the mirror
-/// THEN both are saved in the call device record, kept when the devices are
-/// saved again, and the effect keeps the devices; WHEN it sends only one of
-/// them THEN the other keeps its saved value; no call is not an error, and
+/// THEN all are saved in the call device record, kept when the devices are
+/// saved again, and the effect keeps the devices; WHEN it sends only one
+/// field (background, blur, filter or mirror) THEN the others keep their
+/// saved values; no call is not an error, and
 /// a blur off the 10 percent steps or a command with neither is refused
 /// before anything is saved (ADR-0068).
 #[test]
@@ -777,13 +780,22 @@ fn given_a_profile_when_the_video_effect_is_set_then_it_is_saved_with_the_device
         blur: 30,
         filter: CallColourFilter::Cool,
     };
+    // One command, with every field set.
+    let effect = |background, blur, filter, mirror| Call::CallVideoEffect {
+        background,
+        blur,
+        filter,
+        mirror,
+    };
     assert_eq!(
         answer::<CallStatus>(
             &core,
-            Call::CallVideoEffect {
-                effect: Some(sea),
-                mirror: Some(true),
-            },
+            effect(
+                Some(CallBackground::Sea),
+                Some(30),
+                Some(CallColourFilter::Cool),
+                Some(true)
+            ),
         ),
         Ok(CallStatus::idle())
     );
@@ -812,10 +824,12 @@ fn given_a_profile_when_the_video_effect_is_set_then_it_is_saved_with_the_device
     assert_eq!(
         answer::<CallStatus>(
             &core,
-            Call::CallVideoEffect {
-                effect: Some(plain),
-                mirror: Some(false),
-            },
+            effect(
+                Some(CallBackground::None),
+                Some(plain.blur),
+                Some(CallColourFilter::None),
+                Some(false)
+            ),
         ),
         Ok(CallStatus::idle())
     );
@@ -826,46 +840,63 @@ fn given_a_profile_when_the_video_effect_is_set_then_it_is_saved_with_the_device
         Some("mic"),
         "the effect keeps the devices"
     );
-    // One window changes the effect, the other then only the mirror: the
-    // mirror change does not bring back that window's old effect.
+    // Each field alone changes only itself. A window with an old copy of the
+    // other fields never brings them back (ADR-0068).
+    let alone = |core: &Core, call: Call| {
+        assert_eq!(answer::<CallStatus>(core, call), Ok(CallStatus::idle()));
+        let record = saved(core);
+        (record.effect(), record.mirror())
+    };
     assert_eq!(
-        answer::<CallStatus>(
-            &core,
-            Call::CallVideoEffect {
-                effect: Some(sea),
-                mirror: None,
+        alone(&core, effect(Some(CallBackground::Sea), None, None, None)),
+        (
+            CallVideoEffect {
+                background: CallBackground::Sea,
+                ..plain
             },
+            false
         ),
-        Ok(CallStatus::idle())
+        "a background alone keeps the blur, the filter and the mirror"
     );
     assert_eq!(
-        (saved(&core).effect, saved(&core).mirror),
-        (Some(sea), Some(false)),
-        "an effect alone keeps the mirror"
-    );
-    assert_eq!(
-        answer::<CallStatus>(
+        alone(
             &core,
-            Call::CallVideoEffect {
-                effect: None,
-                mirror: Some(true),
-            },
+            effect(None, None, Some(CallColourFilter::Cool), None)
         ),
-        Ok(CallStatus::idle())
+        (
+            CallVideoEffect {
+                background: CallBackground::Sea,
+                filter: CallColourFilter::Cool,
+                ..plain
+            },
+            false
+        ),
+        "a filter alone keeps the background"
     );
     assert_eq!(
-        (saved(&core).effect, saved(&core).mirror),
-        (Some(sea), Some(true)),
-        "a mirror alone keeps the effect"
+        alone(&core, effect(None, Some(30), None, None)),
+        (sea, false),
+        "a blur alone keeps the background and the filter"
     );
     assert_eq!(
-        answer::<CallStatus>(
-            &core,
-            Call::CallVideoEffect {
-                effect: None,
-                mirror: None,
+        alone(&core, effect(None, None, None, Some(true))),
+        (sea, true),
+        "a mirror alone keeps the whole effect"
+    );
+    assert_eq!(
+        alone(&core, effect(Some(CallBackground::Blur), None, None, None)),
+        (
+            CallVideoEffect {
+                background: CallBackground::Blur,
+                ..sea
             },
+            true
         ),
+        "a background alone keeps the saved blur strength"
+    );
+    let before = saved(&core);
+    assert_eq!(
+        answer::<CallStatus>(&core, effect(None, None, None, None)),
         Err(ErrorCode::InvalidArgument),
         "a command that changes nothing is refused"
     );
@@ -873,22 +904,16 @@ fn given_a_profile_when_the_video_effect_is_set_then_it_is_saved_with_the_device
         assert_eq!(
             answer::<CallStatus>(
                 &core,
-                Call::CallVideoEffect {
-                    effect: Some(CallVideoEffect {
-                        background: CallBackground::Blur,
-                        blur,
-                        filter: CallColourFilter::None,
-                    }),
-                    mirror: Some(false),
-                },
+                effect(Some(CallBackground::Blur), Some(blur), None, Some(false)),
             ),
             Err(ErrorCode::InvalidArgument),
             "{blur}"
         );
     }
+    let after = saved(&core);
     assert_eq!(
-        (saved(&core).effect, saved(&core).mirror),
-        (Some(sea), Some(true)),
+        (after.effect, after.mirror),
+        (before.effect, before.mirror),
         "a refused effect saves nothing"
     );
 }
@@ -995,7 +1020,9 @@ fn given_a_profile_then_call_commands_follow_the_session() {
         Call::CallDeafen { deafened: true },
         Call::CallVolume { percent: 50 },
         Call::CallVideoEffect {
-            effect: Some(persephone_contracts::CallVideoEffect::default()),
+            background: Some(persephone_contracts::CallBackground::None),
+            blur: None,
+            filter: None,
             mirror: Some(false),
         },
         Call::CallVideoQuality {

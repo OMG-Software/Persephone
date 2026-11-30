@@ -3,8 +3,8 @@
 
 use persephone_core_protocol::{Call, ErrorCode, Event, MAX_CALL_SOUND_LEVEL, MAX_ROOM_ID_BYTES};
 use persephone_desktop::{
-    BAND_PREFIX_BYTES, CALL_WINDOW, MAIN_WINDOW, Subscriptions, VIDEO_PREFIX_BYTES, configure,
-    context,
+    BAND_PREFIX_BYTES, CALL_WINDOW, MAIN_WINDOW, Notice, Subscriptions, VIDEO_PREFIX_BYTES,
+    attention, configure, context,
     core_link::{Band, CoreError, CoreLink, CoreTransport, Video},
     create_call_window, create_main_window, reset_subscriptions,
 };
@@ -221,8 +221,8 @@ impl CoreTransport for FakeCore {
             Call::CallMicrophone { .. } => Ok(
                 serde_json::json!({"phase": "active", "roomId": "!r:example.invalid", "muted": false, "deafened": false, "volume": 100, "participants": [], "ended": null, "joinError": null, "camera": "off", "screen": "off", "video": []}),
             ),
-            Call::CallVideoEffect { effect, .. } => Ok(
-                serde_json::json!({"phase": "active", "roomId": "!r:example.invalid", "muted": false, "deafened": false, "volume": 100, "participants": [], "ended": null, "joinError": null, "camera": "off", "screen": "off", "video": [], "effectRefused": effect.is_some_and(|effect| effect.background == persephone_contracts::CallBackground::Blur)}),
+            Call::CallVideoEffect { background, .. } => Ok(
+                serde_json::json!({"phase": "active", "roomId": "!r:example.invalid", "muted": false, "deafened": false, "volume": 100, "participants": [], "ended": null, "joinError": null, "camera": "off", "screen": "off", "video": [], "effectRefused": background == Some(persephone_contracts::CallBackground::Blur)}),
             ),
             Call::CallVideoQuality { .. } => Ok(
                 serde_json::json!({"phase": "active", "roomId": "!r:example.invalid", "muted": false, "deafened": false, "volume": 100, "participants": [], "ended": null, "joinError": null, "camera": "off", "screen": "off", "video": []}),
@@ -531,7 +531,7 @@ impl CoreTransport for FakeCore {
                 "idleLockMinutes": 0, "notificationNames": true, "loadRoomPictures": false,
                 "captureProtection": self.capture_protection.load(Ordering::SeqCst),
                 "timelineEvents": all_timeline_events(),
-                "theme": "red", "sharePresence": true, "presence": "online"
+                "theme": "red", "sharePresence": true, "presence": "online", "flashTaskbar": true, "ringSound": true, "callTones": true
             })),
             Call::SetAccountSettings { settings } => match settings.enter_sends {
                 true => Ok(serde_json::Value::Null),
@@ -575,6 +575,7 @@ impl CoreTransport for FakeCore {
                 "volume": 100,
                 "autoLevel": true,
                 "micGain": 100,
+                "strongNoise": true,
                 "effect": {"background": "none", "blur": 50, "filter": "none"},
                 "mirror": false,
                 "backgroundEffects": false
@@ -1246,13 +1247,16 @@ fn given_the_call_window_then_it_sets_the_microphone_gain() {
     let window = create_call_window(&app).unwrap();
     let invoke = |args| invoke_on(&window, "call_microphone", app_origin(), args);
     let before = core.calls.load(Ordering::SeqCst);
-    assert!(invoke(serde_json::json!({"autoLevel": false, "gain": 250})).is_ok());
+    assert!(
+        invoke(serde_json::json!({"autoLevel": false, "gain": 250, "strongNoise": false})).is_ok()
+    );
     assert_eq!(core.calls.load(Ordering::SeqCst), before + 1, "relayed");
     for args in [
-        serde_json::json!({"autoLevel": false, "gain": 401}),
-        serde_json::json!({"autoLevel": false, "gain": 7}),
-        serde_json::json!({"autoLevel": false, "gain": -5}),
-        serde_json::json!({"gain": 100}),
+        serde_json::json!({"autoLevel": false, "gain": 401, "strongNoise": true}),
+        serde_json::json!({"autoLevel": false, "gain": 7, "strongNoise": true}),
+        serde_json::json!({"autoLevel": false, "gain": -5, "strongNoise": true}),
+        serde_json::json!({"autoLevel": false, "gain": 100}),
+        serde_json::json!({"gain": 100, "strongNoise": true}),
     ] {
         assert!(invoke(args.clone()).is_err(), "{args} refused");
     }
@@ -1358,7 +1362,7 @@ fn given_the_call_window_then_it_lists_and_changes_call_devices() {
     assert_eq!(
         invoke(
             "call_video_effect",
-            serde_json::json!({"effect": {"background": "none", "blur": 50, "filter": "warm"}, "mirror": true})
+            serde_json::json!({"filter": "warm", "mirror": true})
         )
         .unwrap()["phase"],
         "active"
@@ -2374,15 +2378,16 @@ fn given_call_commands_then_bounded_arguments_cross_and_replies_are_checked() {
         invoke("call_volume", serde_json::json!({"percent": 101})).unwrap_err(),
         "invalid_argument"
     );
-    // The microphone settings: a flag and a gain of 0 to 400 percent in
-    // steps of 5. A wrong type never reaches the core; a gain of the right
-    // type but off the range or the step is refused by the host (ADR-0062).
+    // The microphone settings: a flag, a gain of 0 to 400 percent in steps
+    // of 5 (ADR-0062) and the noise flag (ADR-0074). A wrong type never
+    // reaches the core; a gain of the right type but off the range or the
+    // step is refused by the host.
     let before_microphone = core.calls.load(Ordering::SeqCst);
     for gain in [0, 5, 100, 395, 400] {
         assert_eq!(
             invoke(
                 "call_microphone",
-                serde_json::json!({"autoLevel": false, "gain": gain})
+                serde_json::json!({"autoLevel": false, "gain": gain, "strongNoise": gain % 2 == 0})
             )
             .unwrap()["phase"],
             "active",
@@ -2395,14 +2400,17 @@ fn given_call_commands_then_bounded_arguments_cross_and_replies_are_checked() {
         "each valid change reached the core"
     );
     for args in [
-        serde_json::json!({"autoLevel": "yes", "gain": 100}),
-        serde_json::json!({"autoLevel": 1, "gain": 100}),
-        serde_json::json!({"autoLevel": true, "gain": "100"}),
-        serde_json::json!({"autoLevel": true, "gain": -5}),
-        serde_json::json!({"autoLevel": true, "gain": 65536}),
-        serde_json::json!({"autoLevel": true, "gain": 100.5}),
-        serde_json::json!({"autoLevel": true}),
-        serde_json::json!({"gain": 100}),
+        serde_json::json!({"autoLevel": "yes", "gain": 100, "strongNoise": true}),
+        serde_json::json!({"autoLevel": 1, "gain": 100, "strongNoise": true}),
+        serde_json::json!({"autoLevel": true, "gain": "100", "strongNoise": true}),
+        serde_json::json!({"autoLevel": true, "gain": -5, "strongNoise": true}),
+        serde_json::json!({"autoLevel": true, "gain": 65536, "strongNoise": true}),
+        serde_json::json!({"autoLevel": true, "gain": 100.5, "strongNoise": true}),
+        serde_json::json!({"autoLevel": true, "gain": 100, "strongNoise": "strong"}),
+        serde_json::json!({"autoLevel": true, "gain": 100, "strongNoise": 1}),
+        serde_json::json!({"autoLevel": true, "gain": 100}),
+        serde_json::json!({"autoLevel": true, "strongNoise": true}),
+        serde_json::json!({"gain": 100, "strongNoise": true}),
         serde_json::json!({}),
     ] {
         assert!(invoke("call_microphone", args.clone()).is_err(), "{args}");
@@ -2411,7 +2419,7 @@ fn given_call_commands_then_bounded_arguments_cross_and_replies_are_checked() {
         assert_eq!(
             invoke(
                 "call_microphone",
-                serde_json::json!({"autoLevel": true, "gain": gain})
+                serde_json::json!({"autoLevel": true, "gain": gain, "strongNoise": true})
             )
             .unwrap_err(),
             "invalid_argument",
@@ -2428,7 +2436,6 @@ fn given_call_commands_then_bounded_arguments_cross_and_replies_are_checked() {
     // reaches the core; a blur off the range or the step is refused by the
     // host before the core.
     let before_effect = core.calls.load(Ordering::SeqCst);
-    let effect = |background: &str, blur: serde_json::Value, filter: &str| serde_json::json!({"background": background, "blur": blur, "filter": filter});
     for (background, filter) in [
         ("none", "none"),
         ("dusk", "greyscale"),
@@ -2439,7 +2446,7 @@ fn given_call_commands_then_bounded_arguments_cross_and_replies_are_checked() {
         assert_eq!(
             invoke(
                 "call_video_effect",
-                serde_json::json!({"effect": effect(background, 50.into(), filter), "mirror": true})
+                serde_json::json!({"background": background, "blur": 50, "filter": filter, "mirror": true})
             )
             .unwrap()["phase"],
             "active",
@@ -2448,59 +2455,57 @@ fn given_call_commands_then_bounded_arguments_cross_and_replies_are_checked() {
     }
     let refused = invoke(
         "call_video_effect",
-        serde_json::json!({"effect": effect("blur", 10.into(), "none"), "mirror": false}),
+        serde_json::json!({"background": "blur", "blur": 10, "filter": "none", "mirror": false}),
     )
     .unwrap();
     assert_eq!(
         refused["effectRefused"], true,
         "the worker's refusal reaches the page"
     );
-    // A window that changes one of them sends only that one; the core keeps
-    // the other.
+    // A window that changes one field sends only that one; the core keeps
+    // the others.
     for args in [
-        serde_json::json!({"effect": effect("none", 50.into(), "none")}),
+        serde_json::json!({"background": "none"}),
+        serde_json::json!({"blur": 30}),
+        serde_json::json!({"filter": "cool"}),
         serde_json::json!({"mirror": true}),
     ] {
         assert!(invoke("call_video_effect", args.clone()).is_ok(), "{args}");
     }
     assert_eq!(
         core.calls.load(Ordering::SeqCst),
-        before_effect + 8,
+        before_effect + 10,
         "each valid effect reached the core"
     );
     for args in [
-        serde_json::json!({"effect": effect("moon", 50.into(), "none"), "mirror": false}),
-        serde_json::json!({"effect": effect("none", 50.into(), "sepia"), "mirror": false}),
-        serde_json::json!({"effect": effect("Blur", 50.into(), "none"), "mirror": false}),
-        serde_json::json!({"effect": effect("blur", "50".into(), "none"), "mirror": false}),
-        serde_json::json!({"effect": effect("blur", (-10).into(), "none"), "mirror": false}),
-        serde_json::json!({"effect": effect("blur", 256.into(), "none"), "mirror": false}),
-        serde_json::json!({"effect": {"background": "none", "blur": 50}, "mirror": false}),
-        serde_json::json!({"effect": {"background": "none", "blur": 50, "filter": "none", "url": "x"}, "mirror": false}),
-        serde_json::json!({"effect": effect("none", 50.into(), "none"), "mirror": "yes"}),
+        serde_json::json!({"background": "moon", "mirror": false}),
+        serde_json::json!({"filter": "sepia", "mirror": false}),
+        serde_json::json!({"background": "Blur"}),
+        serde_json::json!({"blur": "50"}),
+        serde_json::json!({"blur": -10}),
+        serde_json::json!({"blur": 256}),
+        serde_json::json!({"blur": 50.5}),
+        serde_json::json!({"background": ["none"]}),
+        serde_json::json!({"mirror": "yes"}),
         serde_json::json!({}),
-        serde_json::json!({"effect": null, "mirror": null}),
+        serde_json::json!({"background": null, "blur": null, "filter": null, "mirror": null}),
     ] {
         assert!(invoke("call_video_effect", args.clone()).is_err(), "{args}");
     }
     for blur in [0, 5, 55, 101, 110, 255] {
         assert!(
-            invoke(
-                "call_video_effect",
-                serde_json::json!({"effect": effect("blur", blur.into(), "none"), "mirror": false})
-            )
-            .is_err(),
+            invoke("call_video_effect", serde_json::json!({"blur": blur})).is_err(),
             "{blur}"
         );
     }
     assert_eq!(
         core.calls.load(Ordering::SeqCst),
-        before_effect + 8,
+        before_effect + 10,
         "a refused effect never reached the core"
     );
-    // The five valid microphone changes and the eight valid effects above
+    // The five valid microphone changes and the ten valid effects above
     // are the only calls since the start of this check.
-    assert_eq!(core.calls.load(Ordering::SeqCst), before + 13);
+    assert_eq!(core.calls.load(Ordering::SeqCst), before + 15);
     // The send resolution (ADR-0070): a closed set of five names. Any other
     // value, type or extra field never reaches the core.
     let before_quality = core.calls.load(Ordering::SeqCst);
@@ -3099,7 +3104,7 @@ fn given_room_account_and_profile_commands_then_bounded_arguments_cross() {
             "interfaceTextPercent": 100, "desktopNotifications": false,
             "sendTyping": false, "sendReadReceipts": false, "idleLockMinutes": 0,
             "notificationNames": true, "loadRoomPictures": false, "captureProtection": true, "timelineEvents": all_timeline_events(),
-            "theme": theme, "sharePresence": true, "presence": "online"}})
+            "theme": theme, "sharePresence": true, "presence": "online", "flashTaskbar": true, "ringSound": true, "callTones": true}})
     };
     let settings = |enter_sends: bool| settings_with(enter_sends, "orange");
     assert_eq!(
@@ -3513,8 +3518,9 @@ fn given_account_change_commands_then_only_non_secret_arguments_cross() {
 }
 
 /// GIVEN a desktop-notification event from the core WHEN it is dispatched
-/// THEN only the toaster sees its names, the latest one waits for the toaster
-/// to be installed, no page channel gets anything, and oversized names are
+/// THEN only the toaster sees its names, the latest message and the latest
+/// call wait for the toaster to be installed (a later message never replaces
+/// the call), no page channel gets anything, and oversized names are
 /// dropped.
 #[test]
 fn given_a_notification_event_then_only_the_toaster_sees_it() {
@@ -3551,46 +3557,78 @@ fn given_a_notification_event_then_only_the_toaster_sees_it() {
         ),
     )
     .unwrap();
-    // Before a toaster is set, only the latest notification is kept, and
-    // shown once it is.
+    // Before a toaster is set, only the latest message and the latest call
+    // are kept, and shown once it is: the message first, then the call, so
+    // the call's stronger attention request is the last one (ADR-0073).
+    let message = |room: &str, sender: &str| Event::Notification {
+        room: room.into(),
+        sender: sender.into(),
+        call: false,
+        toast: true,
+        flash: false,
+    };
+    subscriptions.dispatch(Event::Notification {
+        room: String::new(),
+        sender: "Dee".into(),
+        call: true,
+        toast: true,
+        flash: true,
+    });
     for room in ["Earlier", "Plans"] {
-        subscriptions.dispatch(Event::Notification {
-            room: room.into(),
-            sender: "Bob".into(),
-            call: false,
-        });
+        subscriptions.dispatch(message(room, "Bob"));
     }
-    let toasts: Arc<Mutex<Vec<(String, String, bool)>>> = Arc::default();
-    let shown = toasts.clone();
-    subscriptions.set_toaster(Box::new(move |room, sender, call| {
-        shown
-            .lock()
-            .unwrap()
-            .push((room.into(), sender.into(), call));
+    let notices: Arc<Mutex<Vec<Notice>>> = Arc::default();
+    let shown = notices.clone();
+    subscriptions.set_toaster(Box::new(move |notice| {
+        shown.lock().unwrap().push(notice.clone());
     }));
-    subscriptions.dispatch(Event::Notification {
-        room: "Later".into(),
-        sender: "Ann".into(),
-        call: false,
-    });
-    subscriptions.dispatch(Event::Notification {
-        room: "x".repeat(513),
-        sender: "Bob".into(),
-        call: false,
-    });
+    subscriptions.dispatch(message("Later", "Ann"));
+    // A name over the limit drops the whole notification.
+    subscriptions.dispatch(message(&"x".repeat(513), "Bob"));
     subscriptions.dispatch(Event::Notification {
         room: String::new(),
         sender: "Cy".into(),
         call: true,
+        toast: true,
+        flash: true,
     });
+    // GIVEN a flash with no desktop notification WHEN it carries names
+    // THEN the names are dropped (ADR-0073); WHEN it asks for neither THEN
+    // nothing is shown.
+    subscriptions.dispatch(Event::Notification {
+        room: "Plans".into(),
+        sender: "Bob".into(),
+        call: false,
+        toast: false,
+        flash: true,
+    });
+    subscriptions.dispatch(Event::Notification {
+        room: "Plans".into(),
+        sender: "Bob".into(),
+        call: false,
+        toast: false,
+        flash: false,
+    });
+    let notice = |room: &str, sender: &str, call: bool, toast: bool, flash: bool| Notice {
+        room: room.into(),
+        sender: sender.into(),
+        call,
+        toast,
+        flash,
+    };
     assert_eq!(
-        *toasts.lock().unwrap(),
+        *notices.lock().unwrap(),
         vec![
-            ("Plans".to_owned(), "Bob".to_owned(), false),
-            ("Later".to_owned(), "Ann".to_owned(), false),
-            (String::new(), "Cy".to_owned(), true)
+            notice("Plans", "Bob", false, true, false),
+            notice("", "Dee", true, true, true),
+            notice("Later", "Ann", false, true, false),
+            notice("", "Cy", true, true, true),
+            notice("", "", false, false, true),
         ]
     );
+    // A call asks for attention until the focus, a message briefly.
+    assert_eq!(attention(true), tauri::UserAttentionType::Critical);
+    assert_eq!(attention(false), tauri::UserAttentionType::Informational);
     assert!(
         delivered.lock().unwrap().is_empty(),
         "no page channel was told"
@@ -4651,7 +4689,7 @@ fn given_account_settings_then_capture_protection_follows_only_successful_calls(
             "notificationNames": true, "loadRoomPictures": false,
             "captureProtection": capture_protection,
             "timelineEvents": all_timeline_events(),
-            "theme": "orange", "sharePresence": true, "presence": "online"}})
+            "theme": "orange", "sharePresence": true, "presence": "online", "flashTaskbar": true, "ringSound": true, "callTones": true}})
     };
     assert!(invoke("set_account_settings", saved(true, false)).is_ok());
     assert!(!capture.wanted());
