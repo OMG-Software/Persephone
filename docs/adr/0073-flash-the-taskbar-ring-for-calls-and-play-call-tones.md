@@ -130,6 +130,10 @@ rules".
   lock) and when the call is deafened: the notes of the ring that plays are
   stopped too, also those not yet started. A join or leave tone that already
   plays is not stopped; it ends within 0.3 seconds.
+* A repeat schedules no ring while the last ring has not ended on the audio
+  clock. A suspended audio context does not advance that clock, so it never
+  collects rings that would all play at once when it resumes, and a stop
+  reaches every ring note that can still sound.
 * The ringtone starts only after the account's saved settings have been read
   (or failed to load, which keeps the defaults), so an account that turned it
   off never hears it while they load.

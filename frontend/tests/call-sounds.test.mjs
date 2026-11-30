@@ -6,6 +6,7 @@ import {
   LEAVE_NOTES,
   RING_NOTES,
   RING_PERIOD_MS,
+  RING_SECONDS,
   RING_VOLUME,
   TONE_GAP_MS,
   TONE_VOLUME,
@@ -181,24 +182,50 @@ test('GIVEN a ring WHEN started twice and stopped THEN one ring repeats until th
   assert.equal(notes.length, RING_NOTES.length);
   const [{ run, period }] = timers.timers.values();
   assert.equal(period, RING_PERIOD_MS);
+  context.currentTime = 13;
   run();
   assert.equal(notes.length, 2 * RING_NOTES.length);
   assert.equal(notes.gains[0].ramps[1][1], RING_VOLUME);
   // A stop 0.1 seconds into the newest ring stops all its notes then, also
   // those not yet started; the earlier ring keeps its own end.
-  context.currentTime = 10.1;
+  context.currentTime = 13.1;
   sounds.stopRing();
   sounds.stopRing();
   assert.equal(sounds.ringing, false);
   assert.equal(timers.timers.size, 0);
   RING_NOTES.forEach((note, index) => {
     assert.equal(notes[index].stop, 10 + note.start + note.length);
-    assert.equal(notes[RING_NOTES.length + index].stop, 10.1);
+    assert.equal(notes[RING_NOTES.length + index].stop, 13.1);
   });
-  // A new ring plays fresh notes after the stop.
+  // A new ring plays fresh notes at once after the stop.
   sounds.startRing();
   assert.equal(notes.length, 3 * RING_NOTES.length);
-  assert.equal(notes.at(-1).stop, 10.1 + RING_NOTES.at(-1).start + RING_NOTES.at(-1).length);
+  assert.equal(notes.at(-1).stop, 13.1 + RING_NOTES.at(-1).start + RING_NOTES.at(-1).length);
+});
+
+test('GIVEN a suspended context WHEN the ring repeats and then stops THEN no ring piles up and every scheduled note is stopped', () => {
+  const { context, notes } = fakeAudio('suspended');
+  const timers = fakeTimers();
+  const sounds = new CallSounds(() => context, timers.every, timers.cancel);
+  sounds.startRing();
+  const [{ run }] = timers.timers.values();
+  // The audio clock does not move while suspended: the first ring has not
+  // ended, so the repeats schedule nothing over it.
+  run();
+  run();
+  assert.equal(notes.length, RING_NOTES.length);
+  sounds.stopRing();
+  assert.ok(notes.every((note) => note.stop === 10), 'every scheduled note stops now');
+  // A new ring rings at once; its repeat waits until the clock passes the
+  // end of that ring.
+  sounds.startRing();
+  assert.equal(notes.length, 2 * RING_NOTES.length);
+  const [{ run: repeat }] = timers.timers.values();
+  repeat();
+  assert.equal(notes.length, 2 * RING_NOTES.length, 'the new ring has not ended');
+  context.currentTime = 10 + RING_SECONDS;
+  repeat();
+  assert.equal(notes.length, 3 * RING_NOTES.length);
 });
 
 test('GIVEN a ring WHEN the settings are not read yet, the ringtone is off or the call is deafened THEN no ringtone plays', () => {

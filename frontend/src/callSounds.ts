@@ -18,6 +18,8 @@ export const RING_NOTES: readonly Note[] = [
   { hz: 783.99, start: 1.18, length: 0.45 }
 ];
 export const RING_PERIOD_MS = 3000;
+/** How long one ring sounds, in seconds: the end of its last note. */
+export const RING_SECONDS = Math.max(...RING_NOTES.map((note) => note.start + note.length));
 /** Another device joined the call: two rising notes. */
 export const JOIN_NOTES: readonly Note[] = [
   { hz: 587.33, start: 0, length: 0.12 },
@@ -127,9 +129,13 @@ export class CallSounds {
   #make: () => ToneContext | null;
   #context: ToneContext | null | undefined = undefined;
   #ring: ReturnType<typeof setInterval> | null = null;
-  // The notes of the newest ring. A stop cuts them; the notes of an earlier
-  // ring have ended, since a ring is shorter than its period.
+  // The notes of the newest ring, and when it ends on the audio clock. A
+  // stop cuts them. No new ring is scheduled before that end, so these are
+  // all the ring notes that can still sound: a suspended context does not
+  // advance its clock, and without this a resume would play every ring that
+  // was scheduled meanwhile, at once.
   #ringNotes: ToneOscillator[] = [];
+  #ringEnds = Number.NEGATIVE_INFINITY;
   #lastTone = Number.NEGATIVE_INFINITY;
   #every: typeof setInterval;
   #cancel: typeof clearInterval;
@@ -190,10 +196,17 @@ export class CallSounds {
   /** Rings now and every `RING_PERIOD_MS` until `stopRing`. A second call does nothing. */
   startRing(): void {
     if (this.#ring !== null) return;
+    this.#ringOnce();
+    this.#ring = this.#every(() => this.#ringOnce(), RING_PERIOD_MS);
+  }
+
+  /** Plays one ring, unless the last one has not ended on the audio clock. */
+  #ringOnce(): void {
+    const context = this.#audio();
+    if (context === null || context.currentTime < this.#ringEnds) return;
+    const at = context.currentTime;
     this.#ringNotes = this.#play(RING_NOTES, RING_VOLUME);
-    this.#ring = this.#every(() => {
-      this.#ringNotes = this.#play(RING_NOTES, RING_VOLUME);
-    }, RING_PERIOD_MS);
+    if (this.#ringNotes.length > 0) this.#ringEnds = at + RING_SECONDS;
   }
 
   /**
@@ -207,6 +220,7 @@ export class CallSounds {
     this.#ring = null;
     const notes = this.#ringNotes;
     this.#ringNotes = [];
+    this.#ringEnds = Number.NEGATIVE_INFINITY;
     const context = this.#context;
     if (context === null || context === undefined) return;
     for (const note of notes) {
