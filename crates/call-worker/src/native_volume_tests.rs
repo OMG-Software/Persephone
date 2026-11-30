@@ -222,14 +222,16 @@ fn platform_audio_offers_no_builtin_aec() {
     }
 }
 
-/// The microphone gain is one value for the whole process. Every test that
-/// sets it holds this lock for its whole run, so no other test changes the
-/// gain between a set and the read that checks it.
+/// The microphone gain and the strong noise suppression switch (ADR-0074)
+/// are each one value for the whole process. Every test that sets either
+/// holds this lock for its whole run, so no other test changes them between
+/// a set and the read that checks it. The worker's own setters (`run` and
+/// `apply_microphone` in `session.rs`) are not reached by unit tests.
 static GAIN_TESTS: Mutex<()> = Mutex::new(());
 
 fn gain_tests() -> MutexGuard<'static, ()> {
     // A test that failed while it held the lock leaves nothing to repair:
-    // the next one sets the gain it checks.
+    // the next one sets the gain and the switch that it checks.
     GAIN_TESTS.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
