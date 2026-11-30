@@ -751,20 +751,35 @@ fn to_yuv([r, g, b]: Rgb) -> [u8; 3] {
     [y, u, v].map(|value| value.round().clamp(0.0, 255.0) as u8)
 }
 
+/// Opens a segmenter for one feed: `segmenter::open` in the worker.
+pub type OpenSegmenter = fn() -> Option<Box<dyn Segmenter>>;
+
 /// The effects of one camera feed: the shared effect in use, this feed's
 /// segmenter, if any, and the scratch planes. The camera's frame callback
 /// (and the camera test's) owns one.
 pub struct CameraEffects {
     effect: Arc<SharedEffect>,
     segmenter: Option<Box<dyn Segmenter>>,
+    /// Opens the segmenter of a feed that started without one, at its first
+    /// picture whose effect needs a mask, on the capture thread. Taken at
+    /// that try, so a failed open is not repeated: the feed then drops each
+    /// picture that needs a mask.
+    open_later: Option<OpenSegmenter>,
     mask: Mask,
     effects: Effects,
 }
 
 impl CameraEffects {
-    pub fn new(effect: Arc<SharedEffect>, segmenter: Option<Box<dyn Segmenter>>) -> Self {
+    /// A feed with `segmenter`, or with none until an effect needs a mask:
+    /// `open` then makes it.
+    pub fn new(
+        effect: Arc<SharedEffect>,
+        segmenter: Option<Box<dyn Segmenter>>,
+        open: OpenSegmenter,
+    ) -> Self {
         Self {
             effect,
+            open_later: segmenter.is_none().then_some(open),
             segmenter,
             mask: Mask::default(),
             effects: Effects::new(),
@@ -786,6 +801,11 @@ impl CameraEffects {
             return false;
         };
         let mask = if effect.needs_mask() {
+            if self.segmenter.is_none()
+                && let Some(open) = self.open_later.take()
+            {
+                self.segmenter = open();
+            }
             let made = self
                 .segmenter
                 .as_mut()
@@ -1281,9 +1301,11 @@ mod tests {
     #[test]
     fn given_camera_effects_when_processing_then_pictures_without_their_mask_are_dropped() {
         let shared = SharedEffect::new(VideoEffect::NONE);
-        let mut none = CameraEffects::new(shared.clone(), None);
-        let mut failing = CameraEffects::new(shared.clone(), Some(Box::new(Fixed(None))));
-        let mut working = CameraEffects::new(shared.clone(), Some(Box::new(Fixed(Some(0)))));
+        let mut none = CameraEffects::new(shared.clone(), None, || None);
+        let failing: Box<dyn Segmenter> = Box::new(Fixed(None));
+        let mut failing = CameraEffects::new(shared.clone(), Some(failing), || None);
+        let working: Box<dyn Segmenter> = Box::new(Fixed(Some(0)));
+        let mut working = CameraEffects::new(shared.clone(), Some(working), || None);
         let run = |feed: &mut CameraEffects| {
             let mut picture = Picture::new(16, 8, checkerboard, 128, 128);
             let sent = feed.process(&mut picture.planes());
@@ -1297,6 +1319,47 @@ mod tests {
         assert!(!run(&mut failing).0);
         assert!(run(&mut working).0);
         assert_eq!(shared.load(), Some(blur(30)));
+    }
+
+    /// GIVEN two feeds that started without a segmenter, as a camera with
+    /// no background effect does, one whose open works and one whose open
+    /// fails
+    /// WHEN pictures pass with no effect, with a filter and then with blur
+    /// THEN neither opens a segmenter before blur; at blur each opens one
+    /// once, and the feed whose open failed drops every blurred picture.
+    #[test]
+    fn given_a_feed_without_a_segmenter_when_blur_starts_then_it_opens_one_once() {
+        static OPENED: AtomicU32 = AtomicU32::new(0);
+        static REFUSED: AtomicU32 = AtomicU32::new(0);
+        fn opens() -> Option<Box<dyn Segmenter>> {
+            OPENED.fetch_add(1, Ordering::Relaxed);
+            Some(Box::new(Fixed(Some(0))))
+        }
+        fn refuses() -> Option<Box<dyn Segmenter>> {
+            REFUSED.fetch_add(1, Ordering::Relaxed);
+            None
+        }
+        let opens_count = || OPENED.load(Ordering::Relaxed);
+        let refuses_count = || REFUSED.load(Ordering::Relaxed);
+        let shared = SharedEffect::new(VideoEffect::NONE);
+        let mut opening = CameraEffects::new(shared.clone(), None, opens);
+        let mut refused = CameraEffects::new(shared.clone(), None, refuses);
+        let run = |feed: &mut CameraEffects| {
+            let mut picture = Picture::new(16, 8, checkerboard, 128, 128);
+            feed.process(&mut picture.planes())
+        };
+
+        assert!(run(&mut opening) && run(&mut refused));
+        shared.store(filter(ColourFilter::Cool));
+        assert!(run(&mut opening) && run(&mut refused));
+        assert_eq!((opens_count(), refuses_count()), (0, 0), "no mask yet");
+
+        shared.store(blur(30));
+        for _ in 0..3 {
+            assert!(run(&mut opening));
+            assert!(!run(&mut refused), "never sent without its mask");
+        }
+        assert_eq!((opens_count(), refuses_count()), (1, 1), "one try each");
     }
 
     /// GIVEN every effect and each segmenter state

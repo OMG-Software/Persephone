@@ -301,9 +301,13 @@ accessors for its size and planes; its write access is still private.
   that does not load refuses blur and the pictures, `Devices` reports no
   background effects, and a camera that needs one stays off
   (`EffectUnavailable`). The load also makes one feed state and input tensor
-  and counts as failed without them. `begin_camera` on the event loop then
-  only makes the feed's state and tensor (not timed), before its effect
-  check, so a camera that needs a mask and gets no segmenter stays off.
+  and counts as failed without them. When the camera's effect needs a mask,
+  `begin_camera` on the event loop then only makes the feed's state and
+  tensor (not timed), before its effect check, so a camera that needs a mask
+  and gets no segmenter stays off. A camera with another effect makes no
+  segmenter at its start. Its feed opens one on the capture thread at the
+  first picture whose effect needs a mask (a later `SetVideoEffect`), and
+  tries once: after a failed open it drops each picture that needs a mask.
 
 **Threads, files and the network.** The worker's code path was read in the
 sources of `tract-core`, `tract-data`, `tract-linalg`, `tract-hir`,

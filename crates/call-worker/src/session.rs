@@ -1396,7 +1396,9 @@ async fn test_camera(
     if output.send(started).await.is_err() {
         return fail(output, FailureCode::Internal).await;
     }
-    let mut feed_effects = CameraEffects::new(effect.shared.clone(), segmenter::open());
+    // The segmenter opens on the capture thread at the first picture whose
+    // effect needs a mask, so a test with no background effect makes none.
+    let mut feed_effects = CameraEffects::new(effect.shared.clone(), None, segmenter::open);
     let (ended_tx, mut ended) = mpsc::channel::<()>(1);
     let (open_tx, mut opened) = mpsc::channel::<Opened<camera::Capture, CameraState>>(1);
     // On the portal path (Linux) the core sends one remote before
@@ -2629,10 +2631,16 @@ impl Call<'_> {
     /// closes its portal remote.
     fn begin_camera(&mut self, grant: camera::Grant) -> Option<CameraState> {
         // An effect that cannot run keeps the camera off: the camera never
-        // sends the background that the user chose to hide (ADR-0068). The
-        // feed's segmenter is made first, so an effect that needs a mask
-        // also needs this feed's own segmenter, not only a loaded model.
-        let feed_segmenter = segmenter::open();
+        // sends the background that the user chose to hide (ADR-0068). An
+        // effect that needs a mask needs this feed's own segmenter, not only
+        // a loaded model, so it is made first. Other effects make none here:
+        // the feed opens one on its capture thread if a later effect needs
+        // a mask.
+        let feed_segmenter = self
+            .video_effect
+            .needs_mask()
+            .then(segmenter::open)
+            .flatten();
         if !effects::can_apply(self.video_effect, feed_segmenter.is_some()) {
             return Some(CameraState::EffectUnavailable);
         }
@@ -2674,7 +2682,11 @@ impl Call<'_> {
             live: live.clone(),
             pictures: self.output.pictures(),
             limiter: RateLimiter::default(),
-            effects: CameraEffects::new(self.shared_effect.clone(), feed_segmenter),
+            effects: CameraEffects::new(
+                self.shared_effect.clone(),
+                feed_segmenter,
+                segmenter::open,
+            ),
             tier: self.send_tier.clone(),
             first: first.clone(),
         };
@@ -6020,7 +6032,7 @@ mod tests {
     #[test]
     fn given_a_picture_of_one_row_then_only_an_effect_drops_it() {
         let shared = SharedEffect::new(VideoEffect::NONE);
-        let mut effects = CameraEffects::new(shared.clone(), None);
+        let mut effects = CameraEffects::new(shared.clone(), None, || None);
         let mut thin = solid_i420(640, 1, 100, 128, 128);
         assert!(apply_effects(&mut effects, &mut thin), "no effect: it goes");
         assert!(thin.data().0.iter().all(|&value| value == 100));
