@@ -174,10 +174,11 @@ pub trait SessionListener: Send + Sync {
     /// list names different contacts. Account data touches no room, so a
     /// sync round that brings only this reports no rooms.
     fn direct_rooms_changed(&self) {}
-    /// A message to show as a desktop notification arrived (ADR-0022): the
-    /// room's and sender's projected names, never its text. Called only while
-    /// desktop notifications are on.
-    fn notify(&self, _room: &str, _sender: &str) {}
+    /// A message to alert of arrived (ADR-0022, ADR-0073): the room's and
+    /// sender's projected names, never its text. Called only while desktop
+    /// notifications or the taskbar flash are on; both names are empty
+    /// unless `alert.names`.
+    fn notify(&self, _room: &str, _sender: &str, _alert: crate::notifications::Alert) {}
     /// The rings and call flags the call handlers keep (ADR-0052).
     fn rings(&self) -> Option<&crate::calls::rings::Rings> {
         None
@@ -189,10 +190,11 @@ pub trait SessionListener: Send + Sync {
     fn rings_changed(&self) {}
     /// A room's call flag changed.
     fn room_call_changed(&self, _room: &str) {}
-    /// An incoming call ring arrived and desktop notifications are on. Both
-    /// names are empty when the account's settings leave names out. It makes
-    /// the "Incoming call" desktop notification (ADR-0052).
-    fn notify_call(&self, _room: &str, _sender: &str) {}
+    /// An incoming call ring arrived and desktop notifications or the
+    /// taskbar flash are on. Both names are empty unless `alert.names`. It
+    /// makes the "Incoming call" desktop notification (ADR-0052) and the
+    /// flash (ADR-0073).
+    fn notify_call(&self, _room: &str, _sender: &str, _alert: crate::notifications::Alert) {}
     /// The signed-in account ended or changed: a sign-out, a failed sign-in
     /// or another user. Not called when a sync error or its recovery keeps
     /// the same account. The call handlers' rings and flags end.
@@ -361,6 +363,8 @@ struct Shared {
     toasts: AtomicBool,
     /// Whether those notifications name the sender and room.
     toast_names: AtomicBool,
+    /// The account's taskbar flash setting (ADR-0073), kept here likewise.
+    flash: AtomicBool,
     /// The account's settings for typing notices and public read receipts,
     /// kept here so sending them need not read the store (ADR-0023).
     send_typing: AtomicBool,
@@ -384,10 +388,8 @@ impl crate::calls::ring_events::Env for Shared {
         Shared::listener(self)
     }
 
-    fn toast(&self) -> Option<bool> {
-        self.toasts
-            .load(Ordering::SeqCst)
-            .then(|| self.toast_names.load(Ordering::SeqCst))
+    fn alert(&self) -> Option<notifications::Alert> {
+        self.alert()
     }
 
     fn open_generation(&self) -> Option<u64> {
@@ -463,6 +465,16 @@ impl Shared {
 
     fn listener(&self) -> Option<Arc<dyn SessionListener>> {
         guard(&self.listener).clone()
+    }
+
+    /// What the UI does for a notification now, from the account's settings
+    /// (ADR-0022, ADR-0073), or `None` for nothing.
+    fn alert(&self) -> Option<notifications::Alert> {
+        notifications::Alert::of(
+            self.toasts.load(Ordering::SeqCst),
+            self.toast_names.load(Ordering::SeqCst),
+            self.flash.load(Ordering::SeqCst),
+        )
     }
 
     /// The homeserver refused this account's presence choice, or a new
@@ -753,6 +765,7 @@ fn install(shared: &Arc<Shared>, lease: Lease, client: Client, user_id: String) 
     shared
         .toast_names
         .store(loaded.notification_names, Ordering::SeqCst);
+    shared.flash.store(loaded.flash_taskbar, Ordering::SeqCst);
     shared
         .send_typing
         .store(loaded.send_typing, Ordering::SeqCst);
@@ -958,18 +971,21 @@ fn run_sync(
                             let Some(shared) = notified.upgrade() else {
                                 return;
                             };
-                            if !shared.toasts.load(Ordering::SeqCst) {
+                            if shared.alert().is_none() {
                                 return;
                             }
                             if let Some((room, sender)) =
                                 notifications::shown(&notification, &room, &client).await
                                 && let Some(listener) = shared.listener()
+                                // Read again: the lookup awaited, and the
+                                // settings may have changed meanwhile.
+                                && let Some(alert) = shared.alert()
                             {
                                 // Without names, none leaves the core.
-                                if shared.toast_names.load(Ordering::SeqCst) {
-                                    listener.notify(&room, &sender);
+                                if alert.names {
+                                    listener.notify(&room, &sender, alert);
                                 } else {
-                                    listener.notify("", "");
+                                    listener.notify("", "", alert);
                                 }
                             }
                         }
@@ -1924,6 +1940,7 @@ impl Session {
                 ended: AtomicBool::new(false),
                 toasts: AtomicBool::new(false),
                 toast_names: AtomicBool::new(true),
+                flash: AtomicBool::new(false),
                 send_typing: AtomicBool::new(false),
                 send_receipts: AtomicBool::new(false),
                 idle_lock_minutes: AtomicU16::new(0),
@@ -2817,6 +2834,7 @@ impl Session {
                     shared
                         .toast_names
                         .store(value.notification_names, Ordering::SeqCst);
+                    shared.flash.store(value.flash_taskbar, Ordering::SeqCst);
                     shared
                         .send_typing
                         .store(value.send_typing, Ordering::SeqCst);

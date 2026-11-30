@@ -165,7 +165,10 @@ test('GIVEN the room, account, settings and profile calls WHEN made THEN each ma
           timelineEvents: { ...ALL_SHOWN, leaves: false },
           theme: 'red',
           sharePresence: false,
-          presence: 'unavailable'
+          presence: 'unavailable',
+          flashTaskbar: false,
+          ringSound: true,
+          callTones: false
         }),
       'set_account_settings',
       {
@@ -183,7 +186,10 @@ test('GIVEN the room, account, settings and profile calls WHEN made THEN each ma
           timelineEvents: { ...ALL_SHOWN, leaves: false },
           theme: 'red',
           sharePresence: false,
-          presence: 'unavailable'
+          presence: 'unavailable',
+          flashTaskbar: false,
+          ringSound: true,
+          callTones: false
         }
       }
     ],
@@ -322,6 +328,9 @@ test('GIVEN account settings WHEN saved THEN only the known settings cross, neve
       theme: 'blue',
       sharePresence: true,
       presence: 'offline',
+      flashTaskbar: true,
+      ringSound: false,
+      callTones: true,
       accent: 'green'
     })
   );
@@ -340,7 +349,10 @@ test('GIVEN account settings WHEN saved THEN only the known settings cross, neve
       timelineEvents: { ...ALL_SHOWN, polls: false },
       theme: 'blue',
       sharePresence: true,
-      presence: 'offline'
+      presence: 'offline',
+      flashTaskbar: true,
+      ringSound: false,
+      callTones: true
     }
   });
 });

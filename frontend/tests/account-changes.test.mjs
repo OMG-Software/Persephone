@@ -45,6 +45,13 @@ test('GIVEN a phone number WHEN read THEN separators drop, and a bad country or 
 });
 
 test('GIVEN the notification levels WHEN described THEN custom says another app set it', () => {
-  assert.deepEqual(Object.keys(account.notificationLevelText).sort(), ['all', 'custom', 'mentions', 'none']);
+  assert.deepEqual(Object.keys(account.notificationLevelText).sort(), [
+    'all',
+    'custom',
+    'mentions',
+    'none',
+    'one_to_one'
+  ]);
+  assert.match(account.notificationLevelText.one_to_one, /one-to-one/);
   assert.match(account.notificationLevelText.custom, /another app/);
 });

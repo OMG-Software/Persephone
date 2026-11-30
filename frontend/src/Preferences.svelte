@@ -80,7 +80,7 @@
     }
   }
 
-  const choices: Exclude<NotificationLevel, 'custom'>[] = ['all', 'mentions', 'none'];
+  const choices: Exclude<NotificationLevel, 'custom'>[] = ['all', 'one_to_one', 'mentions', 'none'];
 </script>
 
 <section class="settings-page" aria-labelledby="preferences-heading">
@@ -220,7 +220,10 @@
     {:else if level === null && !levelFailure}
       <p class="note" role="status">Reading the notification level…</p>
     {/if}
-    <p class="note">Rooms with their own setting keep it. Mentions of you still count as mentions.</p>
+    <p class="note">
+      Rooms with their own setting keep it. Mentions of you still count as mentions. A one-to-one
+      chat is a room with two members.
+    </p>
     {#if levelFailure}
       <p role="alert" class="error">{levelFailure}</p>
     {/if}
@@ -249,6 +252,44 @@
         ? 'A notification shows who wrote and in which room, never the message itself.'
         : 'A notification says only that a message arrived: no names, no message.'} It shows only
       while Persephone's window is not in front. Your system may keep a history of notifications.
+    </p>
+    <label class="switch-row">
+      <input
+        type="checkbox"
+        role="switch"
+        checked={settings.flashTaskbar}
+        onchange={(event) => onchange({ flashTaskbar: event.currentTarget.checked })}
+      />
+      <span>Flash the taskbar</span>
+    </label>
+    <p class="note">
+      While Persephone's window is not in front, its taskbar button flashes for a new message, and
+      until you open the window for an incoming call. On macOS the Dock icon bounces instead.
+    </p>
+  </div>
+  <div class="panel">
+    <h3>Call sounds</h3>
+    <label class="switch-row">
+      <input
+        type="checkbox"
+        role="switch"
+        checked={settings.ringSound}
+        onchange={(event) => onchange({ ringSound: event.currentTarget.checked })}
+      />
+      <span>Ring for incoming calls</span>
+    </label>
+    <label class="switch-row">
+      <input
+        type="checkbox"
+        role="switch"
+        checked={settings.callTones}
+        onchange={(event) => onchange({ callTones: event.currentTarget.checked })}
+      />
+      <span>Play a tone when someone joins or leaves the call</span>
+    </label>
+    <p class="note">
+      These sounds play on your system's default speaker, not on the speaker chosen for calls. They
+      stay silent while you are deafened.
     </p>
   </div>
   <div class="panel">

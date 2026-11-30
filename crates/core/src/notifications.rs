@@ -3,11 +3,13 @@
 //!
 //! * **The level** is the account's standard push rules on the homeserver,
 //!   so every client and push gateway follows it. "Nothing" turns on the
-//!   master rule (`.m.rule.master`). "All" and "mentions" turn it off and set
-//!   the four default room rules (one-to-one or group, encrypted or not) to
-//!   notify for every message, or not at all, leaving the mention and
-//!   keyword rules as they are. Rules for single rooms are left alone. A
-//!   mix of default rules another client set reads as `custom`.
+//!   master rule (`.m.rule.master`). "All", "one-to-one" and "mentions" turn
+//!   it off and set the four default room rules (one-to-one or group,
+//!   encrypted or not) to notify for every message, or not at all, leaving
+//!   the mention and keyword rules as they are. "One-to-one" (ADR-0073)
+//!   notifies for every message in the two one-to-one rules and not at all
+//!   in the two group rules. Rules for single rooms are left alone. Any
+//!   other mix of default rules another client set reads as `custom`.
 //! * **A desktop notification** is offered for an event the SDK's push-rule
 //!   evaluation says notifies, during sync. Only the room's name and the
 //!   sender's name leave this module, projected like any name; never the
@@ -33,6 +35,30 @@ use std::time::Duration;
 /// Events older than this are not shown as desktop notifications.
 pub const RECENT: Duration = Duration::from_secs(120);
 
+/// What the UI does for one notification, from the account's settings
+/// (ADR-0022, ADR-0073).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Alert {
+    /// Show a desktop notification.
+    pub toast: bool,
+    /// The room's and sender's names may leave the core. Only with `toast`.
+    pub names: bool,
+    /// Ask for attention: flash the taskbar.
+    pub flash: bool,
+}
+
+impl Alert {
+    /// The alert that the three settings give, or `None` when they give
+    /// none, so a notification is not even looked at.
+    pub fn of(toast: bool, names: bool, flash: bool) -> Option<Self> {
+        (toast || flash).then_some(Self {
+            toast,
+            names: toast && names,
+            flash,
+        })
+    }
+}
+
 /// The four kinds of room the default rules cover.
 const KINDS: [(IsEncrypted, IsOneToOne); 4] = [
     (IsEncrypted::Yes, IsOneToOne::Yes),
@@ -41,23 +67,39 @@ const KINDS: [(IsEncrypted, IsOneToOne); 4] = [
     (IsEncrypted::No, IsOneToOne::No),
 ];
 
-/// The level the master switch and the four default modes give.
-pub fn level_of(master: bool, modes: &[RoomNotificationMode]) -> NotificationLevel {
-    if master {
-        NotificationLevel::None
-    } else if modes
-        .iter()
-        .all(|mode| *mode == RoomNotificationMode::AllMessages)
-    {
-        NotificationLevel::All
-    } else if modes
-        .iter()
-        .all(|mode| *mode == RoomNotificationMode::MentionsAndKeywordsOnly)
-    {
-        NotificationLevel::Mentions
-    } else {
-        NotificationLevel::Custom
+/// The default rule's mode for one kind of room at `level`, or `None` for
+/// the two levels that set no default rule (`none` and `custom`).
+fn mode_of(level: NotificationLevel, one_to_one: IsOneToOne) -> Option<RoomNotificationMode> {
+    match (level, one_to_one) {
+        (NotificationLevel::All, _) | (NotificationLevel::OneToOne, IsOneToOne::Yes) => {
+            Some(RoomNotificationMode::AllMessages)
+        }
+        (NotificationLevel::Mentions, _) | (NotificationLevel::OneToOne, IsOneToOne::No) => {
+            Some(RoomNotificationMode::MentionsAndKeywordsOnly)
+        }
+        (NotificationLevel::None | NotificationLevel::Custom, _) => None,
     }
+}
+
+/// The level the master switch and the four default modes give, in the
+/// order of [`KINDS`].
+pub fn level_of(master: bool, modes: &[RoomNotificationMode; 4]) -> NotificationLevel {
+    if master {
+        return NotificationLevel::None;
+    }
+    [
+        NotificationLevel::All,
+        NotificationLevel::OneToOne,
+        NotificationLevel::Mentions,
+    ]
+    .into_iter()
+    .find(|level| {
+        KINDS
+            .iter()
+            .zip(modes)
+            .all(|((_, one_to_one), mode)| mode_of(*level, *one_to_one) == Some(*mode))
+    })
+    .unwrap_or(NotificationLevel::Custom)
 }
 
 /// This account's level, from the push rules the client last synced.
@@ -68,13 +110,11 @@ pub async fn level(client: &Client) -> Result<NotificationLevel, ErrorCode> {
         .await
         // A rule set without the master rule cannot be switched off by it.
         .unwrap_or(false);
-    let mut modes = Vec::with_capacity(KINDS.len());
-    for (encrypted, one_to_one) in KINDS {
-        modes.push(
-            settings
-                .get_default_room_notification_mode(encrypted, one_to_one)
-                .await,
-        );
+    let mut modes = [RoomNotificationMode::Mute; 4];
+    for ((encrypted, one_to_one), mode) in KINDS.into_iter().zip(&mut modes) {
+        *mode = settings
+            .get_default_room_notification_mode(encrypted, one_to_one)
+            .await;
     }
     Ok(level_of(master, &modes))
 }
@@ -82,12 +122,9 @@ pub async fn level(client: &Client) -> Result<NotificationLevel, ErrorCode> {
 /// Sets this account's level; `custom` is `invalid_argument`. The SDK does
 /// not say whether the homeserver refused or did not answer: `unavailable`.
 pub async fn set_level(client: &Client, level: NotificationLevel) -> Result<(), ErrorCode> {
-    let mode = match level {
-        NotificationLevel::All => RoomNotificationMode::AllMessages,
-        NotificationLevel::Mentions => RoomNotificationMode::MentionsAndKeywordsOnly,
-        NotificationLevel::None => RoomNotificationMode::Mute,
-        NotificationLevel::Custom => return Err(ErrorCode::InvalidArgument),
-    };
+    if level == NotificationLevel::Custom {
+        return Err(ErrorCode::InvalidArgument);
+    }
     let settings = client.notification_settings().await;
     let master = level == NotificationLevel::None;
     settings
@@ -100,6 +137,10 @@ pub async fn set_level(client: &Client, level: NotificationLevel) -> Result<(), 
         return Ok(());
     }
     for (encrypted, one_to_one) in KINDS {
+        // Every level but `none` and `custom` has a mode for each kind.
+        let Some(mode) = mode_of(level, one_to_one) else {
+            return Err(ErrorCode::InvalidArgument);
+        };
         settings
             .set_default_room_notification_mode(encrypted, one_to_one, mode)
             .await
@@ -204,21 +245,81 @@ mod tests {
             level_of(false, &[MentionsAndKeywordsOnly; 4]),
             NotificationLevel::Mentions
         );
-        // Another client's usual default: all in one-to-one rooms, mentions
-        // in groups.
-        assert_eq!(
-            level_of(
-                false,
-                &[
-                    AllMessages,
-                    MentionsAndKeywordsOnly,
-                    AllMessages,
-                    MentionsAndKeywordsOnly
-                ]
-            ),
-            NotificationLevel::Custom
-        );
-        assert_eq!(level_of(false, &[Mute; 4]), NotificationLevel::Custom);
+        // All in one-to-one rooms, mentions in groups (ADR-0073), in the
+        // order of `KINDS`: encrypted one-to-one, encrypted group, then the
+        // same unencrypted.
+        let one_to_one = [
+            AllMessages,
+            MentionsAndKeywordsOnly,
+            AllMessages,
+            MentionsAndKeywordsOnly,
+        ];
+        assert_eq!(level_of(false, &one_to_one), NotificationLevel::OneToOne);
+        assert_eq!(level_of(true, &one_to_one), NotificationLevel::None);
+        // The reverse, a single kind changed, and muted rooms are custom.
+        for mix in [
+            [
+                MentionsAndKeywordsOnly,
+                AllMessages,
+                MentionsAndKeywordsOnly,
+                AllMessages,
+            ],
+            [
+                AllMessages,
+                MentionsAndKeywordsOnly,
+                MentionsAndKeywordsOnly,
+                MentionsAndKeywordsOnly,
+            ],
+            [Mute; 4],
+        ] {
+            assert_eq!(level_of(false, &mix), NotificationLevel::Custom);
+        }
+    }
+
+    /// GIVEN each level that can be set WHEN its modes are read back THEN
+    /// they give the same level, so a set level never reads as `custom`.
+    #[test]
+    fn given_a_set_level_then_its_modes_read_back_as_that_level() {
+        for level in [
+            NotificationLevel::All,
+            NotificationLevel::OneToOne,
+            NotificationLevel::Mentions,
+        ] {
+            let modes = KINDS.map(|(_, one_to_one)| mode_of(level, one_to_one).expect("a mode"));
+            assert_eq!(level_of(false, &modes), level);
+        }
+        for level in [NotificationLevel::None, NotificationLevel::Custom] {
+            assert_eq!(mode_of(level, IsOneToOne::Yes), None);
+            assert_eq!(mode_of(level, IsOneToOne::No), None);
+        }
+    }
+
+    /// GIVEN the desktop notification, names and flash settings WHEN
+    /// combined THEN there is no alert with both off, and names never leave
+    /// the core without a desktop notification (ADR-0073).
+    #[test]
+    fn given_the_alert_settings_then_names_go_only_with_a_toast() {
+        for names in [false, true] {
+            assert_eq!(Alert::of(false, names, false), None);
+            assert_eq!(
+                Alert::of(false, names, true),
+                Some(Alert {
+                    toast: false,
+                    names: false,
+                    flash: true
+                })
+            );
+            for flash in [false, true] {
+                assert_eq!(
+                    Alert::of(true, names, flash),
+                    Some(Alert {
+                        toast: true,
+                        names,
+                        flash
+                    })
+                );
+            }
+        }
     }
 
     /// GIVEN event times WHEN checked THEN only events at most two minutes

@@ -1236,7 +1236,10 @@ test('GIVEN the preferences WHEN they show THEN the sizes, the level and desktop
     timelineEvents: Object.fromEntries(ALL_KEYS.map((key) => [key, key !== 'leaves'])),
     theme: 'orange',
     sharePresence: true,
-    presence: 'online'
+    presence: 'online',
+    flashTaskbar: true,
+    ringSound: true,
+    callTones: false
   };
   const html = render(Preferences, {
     props: { settings, failure: null, mac: false, profilePassphrase: true, onchange: () => {} }
@@ -1299,9 +1302,28 @@ test('GIVEN the preferences WHEN they show THEN the sizes, the level and desktop
   assert.match(html, /<label for="interface-text-size">Interface</);
   assert.match(html, /<option value="200">200%/);
   assert.doesNotMatch(html, /<option value="175">175%<\/option>[^]*id="interface-text-size"[^]*<option value="175">/);
-  for (const level of ['All messages', 'Mentions and keywords only', 'Nothing']) {
+  for (const level of [
+    'All messages',
+    'All messages in one-to-one chats, and mentions and keywords elsewhere',
+    'Mentions and keywords only',
+    'Nothing'
+  ]) {
     assert.match(html, new RegExp(`<span>${level}</span>`));
   }
+  // The flash, the ringtone and the call tones follow their settings
+  // (ADR-0073), and the page says where the sounds play.
+  const switchFor = (label) =>
+    new RegExp(String.raw`<input type="checkbox" role="switch"( checked(?:="")?)?\s*/?>\s*<span>${label}</span>`);
+  const checked = (label) => {
+    const found = html.match(switchFor(label));
+    assert.ok(found, label);
+    return found[1] !== undefined;
+  };
+  assert.equal(checked('Flash the taskbar'), true);
+  assert.equal(checked('Ring for incoming calls'), true);
+  assert.equal(checked('Play a tone when someone joins or leaves the call'), false);
+  assert.match(html, /system's default speaker, not on the speaker chosen for calls/);
+  assert.match(html, /room with two members/);
   assert.match(html, /never the message itself/);
   assert.match(html, /Show desktop notifications/);
   // Room pictures load only on request until the user turns this on (ADR-0041).

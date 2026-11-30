@@ -190,11 +190,15 @@ struct Notifications {
     modules_changed: bool,
     /// The diagnostic log was turned on or off since the last notification.
     diagnostics_changed: bool,
-    /// The latest desktop notification waiting to be sent (ADR-0022): room
-    /// and sender names. A newer one replaces it.
-    toast: Option<(String, String)>,
-    /// The waiting desktop notification is for an incoming call (ADR-0052).
-    toast_call: bool,
+    /// The latest message notification waiting to be sent (ADR-0022,
+    /// ADR-0073): room and sender names, and whether to show it and flash
+    /// the taskbar. A newer one replaces it.
+    toast: Option<(String, String, notifications::Alert)>,
+    /// The latest incoming call notification waiting to be sent (ADR-0052,
+    /// ADR-0073). It has its own slot, so a message never replaces a call's
+    /// alert, and it goes after the message one, so the call's stronger
+    /// attention request is the last one that the host makes.
+    call_toast: Option<(String, String, notifications::Alert)>,
     /// The incoming call rings changed since the last notification.
     rings_changed: bool,
     /// The UI sent a valid request on this connection, so its page runs.
@@ -261,7 +265,7 @@ impl Hub {
         notifications.keyed.clear();
         notifications.room_list_changed = false;
         notifications.toast = None;
-        notifications.toast_call = false;
+        notifications.call_toast = None;
         notifications.rings_changed = false;
         notifications.session_changed = true;
         self.changed.notify_all();
@@ -442,17 +446,15 @@ impl SessionListener for Hub {
         }
     }
 
-    fn notify(&self, room: &str, sender: &str) {
+    fn notify(&self, room: &str, sender: &str, alert: notifications::Alert) {
         let mut notifications = lock(&self.notifications);
-        notifications.toast = Some((room.to_owned(), sender.to_owned()));
-        notifications.toast_call = false;
+        notifications.toast = Some((room.to_owned(), sender.to_owned(), alert));
         self.changed.notify_all();
     }
 
-    fn notify_call(&self, room: &str, sender: &str) {
+    fn notify_call(&self, room: &str, sender: &str, alert: notifications::Alert) {
         let mut notifications = lock(&self.notifications);
-        notifications.toast = Some((room.to_owned(), sender.to_owned()));
-        notifications.toast_call = true;
+        notifications.call_toast = Some((room.to_owned(), sender.to_owned(), alert));
         self.changed.notify_all();
     }
 
@@ -4188,8 +4190,19 @@ impl Core {
     }
 
     /// The desktop notification waiting to be sent: room and sender names
-    /// (for tests).
+    /// (for tests). A waiting taskbar flash with no desktop notification is
+    /// not one (ADR-0073).
     pub fn pending_toast(&self) -> Option<(String, String)> {
+        lock(&self.hub.notifications)
+            .toast
+            .as_ref()
+            .filter(|(_, _, alert)| alert.toast)
+            .map(|(room, sender, _)| (room.clone(), sender.clone()))
+    }
+
+    /// The notification waiting to be sent, with what the UI does for it
+    /// (for tests; ADR-0022, ADR-0073).
+    pub fn pending_alert(&self) -> Option<(String, String, notifications::Alert)> {
         lock(&self.hub.notifications).toast.clone()
     }
 
@@ -4229,6 +4242,7 @@ impl Core {
                 && !notifications.device_test_changed
                 && notifications.call_stats.is_none()
                 && notifications.toast.is_none()
+                && notifications.call_toast.is_none()
                 && !video_due
                 && !sound_due
                 && !notifications.closed;
@@ -4315,15 +4329,19 @@ impl Core {
                 on: diagnostics::global().is_on(),
             }
         });
-        let for_call = std::mem::take(&mut notifications.toast_call);
-        let toast = notifications
-            .toast
-            .take()
-            .map(|(room, sender)| Event::Notification {
-                room,
-                sender,
-                call: for_call,
-            });
+        let notification = |call: bool| {
+            move |(room, sender, alert): (String, String, notifications::Alert)| {
+                Event::Notification {
+                    room,
+                    sender,
+                    call,
+                    toast: alert.toast,
+                    flash: alert.flash,
+                }
+            }
+        };
+        let toast = notifications.toast.take().map(notification(false));
+        let call_toast = notifications.call_toast.take().map(notification(true));
         let rooms = std::mem::take(&mut notifications.pending);
         Some(
             session
@@ -4341,6 +4359,7 @@ impl Core {
                 .chain(modules)
                 .chain(diagnostics)
                 .chain(toast)
+                .chain(call_toast)
                 .chain(
                     rooms
                         .into_iter()
@@ -4813,29 +4832,51 @@ mod tests {
     }
 
     /// GIVEN a ring notification and a message notification WHEN taken THEN
-    /// the first is marked as a call and the other is not; the latest wins.
+    /// the first is marked as a call and the other is not; WHEN both wait
+    /// THEN a message never replaces the call: the message goes first and
+    /// the call last, so its stronger attention request is the last one;
+    /// within each kind the latest wins (ADR-0073).
     #[test]
     fn given_a_call_notification_then_the_event_is_marked_as_a_call() {
         let core = Core::default();
-        SessionListener::notify_call(&*core.hub, "", "");
+        let shown = notifications::Alert::of(true, true, false).unwrap();
+        let flash = notifications::Alert::of(false, true, true).unwrap();
+        SessionListener::notify_call(&*core.hub, "", "", flash);
         assert_eq!(
             core.take_events(),
             Some(vec![Event::Notification {
                 room: String::new(),
                 sender: String::new(),
                 call: true,
+                toast: false,
+                flash: true,
             }])
         );
-        SessionListener::notify_call(&*core.hub, "Plans", "Bob");
-        SessionListener::notify(&*core.hub, "Plans", "Bob");
+        SessionListener::notify_call(&*core.hub, "Earlier", "Ann", shown);
+        SessionListener::notify_call(&*core.hub, "", "", flash);
+        SessionListener::notify(&*core.hub, "Old", "Cy", shown);
+        SessionListener::notify(&*core.hub, "Plans", "Bob", shown);
         assert_eq!(
             core.take_events(),
-            Some(vec![Event::Notification {
-                room: "Plans".into(),
-                sender: "Bob".into(),
-                call: false,
-            }])
+            Some(vec![
+                Event::Notification {
+                    room: "Plans".into(),
+                    sender: "Bob".into(),
+                    call: false,
+                    toast: true,
+                    flash: false,
+                },
+                Event::Notification {
+                    room: String::new(),
+                    sender: String::new(),
+                    call: true,
+                    toast: false,
+                    flash: true,
+                },
+            ])
         );
+        let notifications = lock(&core.hub.notifications);
+        assert!(notifications.toast.is_none() && notifications.call_toast.is_none());
     }
 
     /// GIVEN rings WHEN the UI asks for them THEN each has its room, caller,

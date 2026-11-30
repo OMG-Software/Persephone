@@ -56,7 +56,12 @@ export const DEFAULT_SETTINGS: AccountSettings = {
   theme: DEFAULT_THEME,
   // Presence is shared, as online, until the account changes it (ADR-0057).
   sharePresence: true,
-  presence: 'online'
+  presence: 'online',
+  // The taskbar flash, the ringtone and the call tones are on until the
+  // account turns them off (ADR-0073).
+  flashTaskbar: true,
+  ringSound: true,
+  callTones: true
 };
 
 /** The idle-lock choices offered, in minutes; 0 never locks (ADR-0025). */

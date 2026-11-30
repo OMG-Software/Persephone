@@ -1594,6 +1594,19 @@ pub struct AccountSettings {
     /// The presence this account shares while `share_presence` is on.
     /// Online by default.
     pub presence: PresenceStatus,
+    /// Ask for attention while the main window does not have the focus: the
+    /// taskbar button flashes on Windows, the Dock icon bounces on macOS,
+    /// and the window is marked urgent on Linux. Once for a message that
+    /// notifies under the push rules, and until the window gets the focus
+    /// for an incoming call. Nothing leaves the computer. On by default
+    /// (ADR-0073).
+    pub flash_taskbar: bool,
+    /// Play a ringtone in the main window while an incoming call rings. On
+    /// by default (ADR-0073).
+    pub ring_sound: bool,
+    /// Play a short tone when another device joins or leaves the call. On
+    /// by default (ADR-0073).
+    pub call_tones: bool,
 }
 
 /// A Matrix presence state (`m.presence`). Read only from one of the three
@@ -1781,6 +1794,9 @@ impl Default for AccountSettings {
             theme: Theme::Orange,
             share_presence: true,
             presence: PresenceStatus::Online,
+            flash_taskbar: true,
+            ring_sound: true,
+            call_tones: true,
         }
     }
 }
@@ -1852,6 +1868,9 @@ pub struct RoomActivity {
 pub enum NotificationLevel {
     /// Every message.
     All,
+    /// Every message in a one-to-one room (two members), and mentions and
+    /// keywords only in other rooms (ADR-0073).
+    OneToOne,
     /// Mentions and keywords only.
     Mentions,
     /// Nothing: the push rules' master switch is on.
