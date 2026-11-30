@@ -31,7 +31,7 @@
     type ShownRing
   } from './calls';
   import { CALL_WINDOW_UNAVAILABLE_TEXT, CallWindowOpener } from './callWindow.ts';
-  import { CallSounds, partyChange } from './callSounds.ts';
+  import { CallSounds, partyChange, ringWanted } from './callSounds.ts';
   import { resettable, storeText, unlockable } from './storeText.ts';
   import RoomTools from './RoomTools.svelte';
   import ConnectionHealth from './ConnectionHealth.svelte';
@@ -707,10 +707,21 @@
 
   // Load the account's settings each time an account is signed in, and drop
   // them when none is. A session change (reset) clears the status, so a new
-  // session always passes through "not signed in" first.
+  // session always passes through "not signed in" first. `settingsRead` is
+  // true once the newest load has ended, read or failed (a failure keeps the
+  // defaults); the ringtone waits for it (ADR-0073).
+  let settingsRead = $state(false);
+  let settingsLoads = 0;
   $effect(() => {
-    if (signedIn) settingsKeeper.load();
-    else settingsKeeper.clear();
+    const load = ++settingsLoads;
+    settingsRead = false;
+    if (signedIn) {
+      void settingsKeeper.load().then(() => {
+        if (load === settingsLoads) settingsRead = true;
+      });
+    } else {
+      settingsKeeper.clear();
+    }
   });
 
   // The account's theme, on the root element so dialogs and the page
@@ -1015,11 +1026,16 @@
   let ringDevicesAsked = false;
 
   // The ringtone and the call tones (ADR-0073): local sounds on the system's
-  // default output, made in code. None plays while deafened.
+  // default output, made in code. None starts while deafened, and deafening
+  // cuts the ringtone at once. A join or leave tone that already plays ends
+  // on its own, within 0.3 seconds.
   const callSounds = new CallSounds();
   $effect(() => {
-    if (rings.length > 0 && settings.ringSound && !callState.deafened) callSounds.startRing();
-    else callSounds.stopRing();
+    if (ringWanted(rings.length, settingsRead, settings.ringSound, callState.deafened)) {
+      callSounds.startRing();
+    } else {
+      callSounds.stopRing();
+    }
   });
   $effect(() => () => callSounds.stopRing());
   // The call status the tones compared last. Not reactive: only a new status

@@ -9,7 +9,8 @@ import {
   RING_VOLUME,
   TONE_GAP_MS,
   TONE_VOLUME,
-  partyChange
+  partyChange,
+  ringWanted
 } from '../src/callSounds.ts';
 
 const party = (userId, deviceId) => ({
@@ -169,7 +170,7 @@ test('GIVEN tones close together WHEN played THEN only one plays in each gap', (
   assert.equal(notes.at(-1).hz, LEAVE_NOTES.at(-1).hz);
 });
 
-test('GIVEN a ring WHEN started twice and stopped THEN one ring repeats until the stop', () => {
+test('GIVEN a ring WHEN started twice and stopped THEN one ring repeats until the stop, which cuts the ring that plays', () => {
   const { context, notes } = fakeAudio();
   const timers = fakeTimers();
   const sounds = new CallSounds(() => context, timers.every, timers.cancel);
@@ -183,10 +184,31 @@ test('GIVEN a ring WHEN started twice and stopped THEN one ring repeats until th
   run();
   assert.equal(notes.length, 2 * RING_NOTES.length);
   assert.equal(notes.gains[0].ramps[1][1], RING_VOLUME);
+  // A stop 0.1 seconds into the newest ring stops all its notes then, also
+  // those not yet started; the earlier ring keeps its own end.
+  context.currentTime = 10.1;
   sounds.stopRing();
   sounds.stopRing();
   assert.equal(sounds.ringing, false);
   assert.equal(timers.timers.size, 0);
+  RING_NOTES.forEach((note, index) => {
+    assert.equal(notes[index].stop, 10 + note.start + note.length);
+    assert.equal(notes[RING_NOTES.length + index].stop, 10.1);
+  });
+  // A new ring plays fresh notes after the stop.
+  sounds.startRing();
+  assert.equal(notes.length, 3 * RING_NOTES.length);
+  assert.equal(notes.at(-1).stop, 10.1 + RING_NOTES.at(-1).start + RING_NOTES.at(-1).length);
+});
+
+test('GIVEN a ring WHEN the settings are not read yet, the ringtone is off or the call is deafened THEN no ringtone plays', () => {
+  assert.equal(ringWanted(1, true, true, false), true);
+  // The defaults ring; an account that turned the ringtone off must not
+  // hear it while its settings load.
+  assert.equal(ringWanted(1, false, true, false), false);
+  assert.equal(ringWanted(1, true, false, false), false);
+  assert.equal(ringWanted(1, true, true, true), false);
+  assert.equal(ringWanted(0, true, true, false), false);
 });
 
 test('GIVEN no Web Audio WHEN sounds play THEN nothing fails and the context is asked for once', () => {

@@ -379,12 +379,14 @@ pub struct Notice {
 pub type Toaster = Box<dyn Fn(&Notice) + Send + Sync>;
 
 /// What shows notifications once `setup` installs it, and the latest
-/// notification that arrived before then (the core can send one as soon as
-/// the UI starts).
+/// message and the latest call notification that arrived before then (the
+/// core can send one as soon as the UI starts). A call has its own slot, so
+/// a message never replaces it (ADR-0073).
 #[derive(Default)]
 struct Toasts {
     show: Option<Toaster>,
     waiting: Option<Notice>,
+    waiting_call: Option<Notice>,
 }
 
 /// A page's statistics channel with its backlog. Tauri queues a channel
@@ -570,11 +572,16 @@ impl Subscriptions {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
-    /// Sets what shows desktop notifications, and shows the latest one that
-    /// arrived before it; until then only that one is kept.
+    /// Sets what shows desktop notifications, and shows the latest message
+    /// and the latest call notification that arrived before it; until then
+    /// only those two are kept. The call goes last, as the core sends it, so
+    /// its stronger attention request is the last one.
     pub fn set_toaster(&self, toaster: Toaster) {
         let mut toasts = self.toasts();
-        if let Some(notice) = toasts.waiting.take() {
+        for notice in [toasts.waiting.take(), toasts.waiting_call.take()]
+            .into_iter()
+            .flatten()
+        {
             toaster(&notice);
         }
         toasts.show = Some(toaster);
@@ -674,6 +681,7 @@ impl Subscriptions {
                 let mut toasts = self.toasts();
                 match &toasts.show {
                     Some(toaster) => toaster(&notice),
+                    None if notice.call => toasts.waiting_call = Some(notice),
                     None => toasts.waiting = Some(notice),
                 }
             }

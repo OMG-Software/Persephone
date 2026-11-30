@@ -62,6 +62,21 @@ export function partyChange(before: CallStatus | null, after: CallStatus): 'join
   return null;
 }
 
+/**
+ * Whether the ringtone plays: a ring is shown, this account's saved settings
+ * have been read, the ringtone is on and the call is not deafened. Until the
+ * settings are read the page has the defaults, which ring, so an account
+ * that turned the ringtone off would ring until they arrive.
+ */
+export function ringWanted(
+  rings: number,
+  settingsRead: boolean,
+  ringSound: boolean,
+  deafened: boolean
+): boolean {
+  return rings > 0 && settingsRead && ringSound && !deafened;
+}
+
 /** The parts of Web Audio that the player uses, so tests can stand in. */
 export interface ToneParam {
   setValueAtTime(value: number, time: number): unknown;
@@ -112,6 +127,9 @@ export class CallSounds {
   #make: () => ToneContext | null;
   #context: ToneContext | null | undefined = undefined;
   #ring: ReturnType<typeof setInterval> | null = null;
+  // The notes of the newest ring. A stop cuts them; the notes of an earlier
+  // ring have ended, since a ring is shorter than its period.
+  #ringNotes: ToneOscillator[] = [];
   #lastTone = Number.NEGATIVE_INFINITY;
   #every: typeof setInterval;
   #cancel: typeof clearInterval;
@@ -135,9 +153,11 @@ export class CallSounds {
     return context;
   }
 
-  #play(notes: readonly Note[], volume: number): void {
+  /** Plays `notes` and returns the ones that were scheduled. */
+  #play(notes: readonly Note[], volume: number): ToneOscillator[] {
+    const scheduled: ToneOscillator[] = [];
     const context = this.#audio();
-    if (context === null) return;
+    if (context === null) return scheduled;
     try {
       const at = context.currentTime;
       for (const note of notes) {
@@ -154,10 +174,12 @@ export class CallSounds {
         gain.connect(context.destination);
         oscillator.start(start);
         oscillator.stop(end);
+        scheduled.push(oscillator);
       }
     } catch {
       // A closed or broken context plays nothing.
     }
+    return scheduled;
   }
 
   /** Whether the ringtone plays now. */
@@ -168,15 +190,32 @@ export class CallSounds {
   /** Rings now and every `RING_PERIOD_MS` until `stopRing`. A second call does nothing. */
   startRing(): void {
     if (this.#ring !== null) return;
-    this.#play(RING_NOTES, RING_VOLUME);
-    this.#ring = this.#every(() => this.#play(RING_NOTES, RING_VOLUME), RING_PERIOD_MS);
+    this.#ringNotes = this.#play(RING_NOTES, RING_VOLUME);
+    this.#ring = this.#every(() => {
+      this.#ringNotes = this.#play(RING_NOTES, RING_VOLUME);
+    }, RING_PERIOD_MS);
   }
 
-  /** Stops the ringtone after the ring that plays now. */
+  /**
+   * Stops the ringtone at once. Web Audio keeps a note's scheduled start and
+   * end, so the notes of the ring that plays now are stopped too: a note
+   * that has not started yet never starts.
+   */
   stopRing(): void {
     if (this.#ring === null) return;
     this.#cancel(this.#ring);
     this.#ring = null;
+    const notes = this.#ringNotes;
+    this.#ringNotes = [];
+    const context = this.#context;
+    if (context === null || context === undefined) return;
+    for (const note of notes) {
+      try {
+        note.stop(context.currentTime);
+      } catch {
+        // A note of a closed context is silent already.
+      }
+    }
   }
 
   /**

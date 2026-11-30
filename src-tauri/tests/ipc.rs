@@ -3513,8 +3513,9 @@ fn given_account_change_commands_then_only_non_secret_arguments_cross() {
 }
 
 /// GIVEN a desktop-notification event from the core WHEN it is dispatched
-/// THEN only the toaster sees its names, the latest one waits for the toaster
-/// to be installed, no page channel gets anything, and oversized names are
+/// THEN only the toaster sees its names, the latest message and the latest
+/// call wait for the toaster to be installed (a later message never replaces
+/// the call), no page channel gets anything, and oversized names are
 /// dropped.
 #[test]
 fn given_a_notification_event_then_only_the_toaster_sees_it() {
@@ -3551,8 +3552,9 @@ fn given_a_notification_event_then_only_the_toaster_sees_it() {
         ),
     )
     .unwrap();
-    // Before a toaster is set, only the latest notification is kept, and
-    // shown once it is.
+    // Before a toaster is set, only the latest message and the latest call
+    // are kept, and shown once it is: the message first, then the call, so
+    // the call's stronger attention request is the last one (ADR-0073).
     let message = |room: &str, sender: &str| Event::Notification {
         room: room.into(),
         sender: sender.into(),
@@ -3560,6 +3562,13 @@ fn given_a_notification_event_then_only_the_toaster_sees_it() {
         toast: true,
         flash: false,
     };
+    subscriptions.dispatch(Event::Notification {
+        room: String::new(),
+        sender: "Dee".into(),
+        call: true,
+        toast: true,
+        flash: true,
+    });
     for room in ["Earlier", "Plans"] {
         subscriptions.dispatch(message(room, "Bob"));
     }
@@ -3606,6 +3615,7 @@ fn given_a_notification_event_then_only_the_toaster_sees_it() {
         *notices.lock().unwrap(),
         vec![
             notice("Plans", "Bob", false, true, false),
+            notice("", "Dee", true, true, true),
             notice("Later", "Ann", false, true, false),
             notice("", "Cy", true, true, true),
             notice("", "", false, false, true),

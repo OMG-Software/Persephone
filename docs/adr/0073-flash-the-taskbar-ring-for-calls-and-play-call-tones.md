@@ -102,6 +102,11 @@ rules".
 * A ring sends the same event with `call` set. The flash for a call
   therefore follows the push rules and the ring checks of ADR-0052, and the
   setting.
+* The core and the UI process keep one waiting message notification and one
+  waiting call notification, each replaced by a newer one of its kind. A
+  message never replaces a waiting call. When both wait, the message goes
+  first and the call last, so the call's `Critical` request is the last one
+  that the UI process makes.
 
 ### Ringtone and call tones
 
@@ -120,8 +125,14 @@ rules".
   the join, and those gone when the call ends, make no tone. A join wins
   over a leave in the same change. At most one tone plays in each second, so
   a burst of changes plays once.
-* No sound plays while the call is deafened (ADR-0055). The ringtone stops
-  when the core ends the ring: an answer, a decline, its expiry, or a lock.
+* No sound starts while the call is deafened (ADR-0055). The ringtone stops
+  at once when the core ends the ring (an answer, a decline, its expiry, or a
+  lock) and when the call is deafened: the notes of the ring that plays are
+  stopped too, also those not yet started. A join or leave tone that already
+  plays is not stopped; it ends within 0.3 seconds.
+* The ringtone starts only after the account's saved settings have been read
+  (or failed to load, which keeps the defaults), so an account that turned it
+  off never hears it while they load.
 * The audio context is made at the first sound only. Where Web Audio is
   missing or refused, nothing plays and nothing fails.
 
