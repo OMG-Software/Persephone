@@ -131,6 +131,53 @@ pub fn worker_effect(effect: CallVideoEffect) -> Option<VideoEffect> {
     Some(VideoEffect { background, filter })
 }
 
+/// The page's form of a worker effect: the inverse of [`worker_effect`]. A
+/// worker effect without a blur has none to give, so the default strength
+/// stands in. This is for a core that has no profile to save a record in.
+pub fn call_effect(effect: VideoEffect) -> CallVideoEffect {
+    let (background, blur) = match effect.background {
+        Background::None => (CallBackground::None, CallVideoEffect::DEFAULT_BLUR),
+        Background::Blur(strength) => (CallBackground::Blur, strength.percent()),
+        Background::Picture(picture) => (
+            match picture {
+                BackgroundPicture::Dusk => CallBackground::Dusk,
+                BackgroundPicture::Sea => CallBackground::Sea,
+                BackgroundPicture::Forest => CallBackground::Forest,
+                BackgroundPicture::Studio => CallBackground::Studio,
+            },
+            CallVideoEffect::DEFAULT_BLUR,
+        ),
+    };
+    let filter = match effect.filter {
+        ColourFilter::None => CallColourFilter::None,
+        ColourFilter::Greyscale => CallColourFilter::Greyscale,
+        ColourFilter::Warm => CallColourFilter::Warm,
+        ColourFilter::Cool => CallColourFilter::Cool,
+        ColourFilter::Brighten => CallColourFilter::Brighten,
+    };
+    CallVideoEffect {
+        background,
+        blur,
+        filter,
+    }
+}
+
+/// `current` with each field that is `Some` replaced (ADR-0068). A field
+/// that is `None` keeps its value, so a window that changes one field
+/// never sends, and so never undoes, a field that another window changed.
+pub fn merged_effect(
+    current: CallVideoEffect,
+    background: Option<CallBackground>,
+    blur: Option<u8>,
+    filter: Option<CallColourFilter>,
+) -> CallVideoEffect {
+    CallVideoEffect {
+        background: background.unwrap_or(current.background),
+        blur: blur.unwrap_or(current.blur),
+        filter: filter.unwrap_or(current.filter),
+    }
+}
+
 /// Whether `id` can be a device ID: not empty, bounded, no control character.
 pub fn valid_id(id: &str) -> bool {
     !id.is_empty() && id.len() <= MAX_DEVICE_ID_BYTES && !id.chars().any(char::is_control)

@@ -65,7 +65,13 @@
     },
     (next) => (effectView = next),
     (saved) => {
-      if (saved.effect) videoEffect = saved.effect;
+      // Only the fields of the failed changes come back, so a control that
+      // the user changed since keeps what it shows.
+      videoEffect = {
+        background: saved.background ?? videoEffect.background,
+        blur: saved.blur ?? videoEffect.blur,
+        filter: saved.filter ?? videoEffect.filter
+      };
       if (typeof saved.mirror === 'boolean') mirror = saved.mirror;
     },
     (next) => (qualityView = next),

@@ -5,8 +5,8 @@ import {
   EFFECT_SAVE_TEXT,
   VIDEO_QUALITY_SAVE_TEXT,
   deviceChoice,
+  blurValue,
   deviceValue,
-  plainEffect,
   withVideoEffectChange,
   withVideoQuality,
   type VideoEffectChange,
@@ -14,7 +14,7 @@ import {
 } from './calls.ts';
 
 /** The parts of the video effect controls that a change may send. */
-const EFFECT_PARTS: readonly VideoEffectPart[] = ['effect', 'mirror'];
+const EFFECT_PARTS: readonly VideoEffectPart[] = ['background', 'blur', 'filter', 'mirror'];
 
 /** The three menus of the device panel; `''` is the system default. */
 export interface DeviceMenus {
@@ -102,8 +102,8 @@ export class DevicePanel {
   #effectSaves = 0;
   #effectRequests = 0;
   /** The newest effect request for each part, and its failure. */
-  #newestPart: Record<VideoEffectPart, number> = { effect: 0, mirror: 0 };
-  #partFailure: Record<VideoEffectPart, string | null> = { effect: null, mirror: null };
+  #newestPart: Record<VideoEffectPart, number> = { background: 0, blur: 0, filter: 0, mirror: 0 };
+  #partFailure: Record<VideoEffectPart, string | null> = { background: null, blur: null, filter: null, mirror: null };
   #open = true;
 
   constructor(
@@ -137,7 +137,14 @@ export class DevicePanel {
   }
 
   #setEffect(saving: boolean) {
-    this.#effect = { saving, failure: this.#partFailure.effect ?? this.#partFailure.mirror };
+    this.#effect = {
+      saving,
+      failure:
+        this.#partFailure.background ??
+        this.#partFailure.blur ??
+        this.#partFailure.filter ??
+        this.#partFailure.mirror
+    };
     this.#oneffect(this.#effect);
   }
 
@@ -188,16 +195,20 @@ export class DevicePanel {
   }
 
   /**
-   * Sends one change of the video effect controls (ADR-0068), the effect,
-   * the mirror or both, after the saves before it. A change with neither
-   * sends nothing. A saved change goes into the panel's copy of the record.
-   * When the newest change of a part fails, the controls of that part go
-   * back to that copy (`oncontrols`, with only those parts).
+   * Sends one change of the video effect controls (ADR-0068), the
+   * background, the blur strength, the filter, the mirror or any of them,
+   * after the saves before it. Each field goes alone: the core keeps the
+   * ones that are not sent. A change with none sends nothing. A saved change
+   * goes into the panel's copy of the record. When the newest change of a
+   * part fails, the controls of that part go back to that copy
+   * (`oncontrols`, with only those parts).
    */
   async saveEffect(change: VideoEffectChange): Promise<void> {
     if (!this.#open) return;
     const wanted: VideoEffectChange = {};
-    if (change.effect) wanted.effect = plainEffect(change.effect);
+    if (typeof change.background === 'string') wanted.background = change.background;
+    if (typeof change.blur === 'number') wanted.blur = blurValue(change.blur);
+    if (typeof change.filter === 'string') wanted.filter = change.filter;
     if (typeof change.mirror === 'boolean') wanted.mirror = change.mirror;
     const parts = EFFECT_PARTS.filter((part) => wanted[part] !== undefined);
     if (parts.length === 0) return;
@@ -228,7 +239,9 @@ export class DevicePanel {
     const saved = this.#state.devices;
     if (failure === null || !saved || newest.length === 0) return;
     const back: VideoEffectChange = {};
-    if (newest.includes('effect')) back.effect = saved.effect;
+    if (newest.includes('background')) back.background = saved.effect.background;
+    if (newest.includes('blur')) back.blur = saved.effect.blur;
+    if (newest.includes('filter')) back.filter = saved.effect.filter;
     if (newest.includes('mirror')) back.mirror = saved.mirror;
     this.#oncontrols(back);
   }

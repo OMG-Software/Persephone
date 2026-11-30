@@ -27,8 +27,9 @@
   // the worker refuses an effect that cannot run. Blur and the pictures need
   // the person mask: without it (`available` false) they cannot be chosen.
   // `onsave` runs after each change the user makes: a menu choice, a
-  // released slider, a switched box, with the part it changed (the effect
-  // or the mirror). The parent sends only that part and shows the result.
+  // released slider, a switched box, with the part it changed (the
+  // background, the blur strength, the filter or the mirror). The parent
+  // sends only that field and shows the result.
   let {
     effect = $bindable(),
     mirror = $bindable(),
@@ -64,7 +65,7 @@
     value={effect.background}
     onchange={(event) => {
       effect = { ...effect, background: backgroundValue(event.currentTarget.value, effect.background) };
-      onsave('effect');
+      onsave('background');
     }}
   >
     {#each backgrounds as option (option.value)}
@@ -88,7 +89,7 @@
       value={effect.blur}
       aria-valuetext={blurText(effect.blur)}
       oninput={(event) => (effect = { ...effect, blur: blurValue(Number(event.currentTarget.value)) })}
-      onchange={() => onsave('effect')}
+      onchange={() => onsave('blur')}
     />
   </div>
 {/if}
@@ -101,7 +102,7 @@
     value={effect.filter}
     onchange={(event) => {
       effect = { ...effect, filter: filterValue(event.currentTarget.value, effect.filter) };
-      onsave('effect');
+      onsave('filter');
     }}
   >
     {#each filters as option (option.value)}

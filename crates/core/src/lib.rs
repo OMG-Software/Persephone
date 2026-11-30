@@ -1629,11 +1629,16 @@ impl Core {
                 }
                 self.call_microphone(*auto_level, *gain)
             }
-            Call::CallVideoEffect { effect, mirror } => {
+            Call::CallVideoEffect {
+                background,
+                blur,
+                filter,
+                mirror,
+            } => {
                 if !call_video_within_limits(call) {
                     return Outcome::Error(ErrorCode::InvalidArgument);
                 }
-                self.call_video_effect(*effect, *mirror)
+                self.call_video_effect(*background, *blur, *filter, *mirror)
             }
             Call::CallVideoQuality { quality } => self.call_video_quality(*quality),
             Call::CallStats { on } => self.call_stats(*on),
@@ -2880,11 +2885,13 @@ impl Core {
         ok(&calls::status::status(&self.calls.state()))
     }
 
-    /// Sets the own camera's video effect and whether the own preview is
-    /// mirrored (ADR-0068): both saved in the profile's call device record
-    /// for later calls, then the effect for a camera test and both for a
-    /// running or joining call. The save comes first, so a join that read the
-    /// record before it gets the effect from the controller
+    /// Sets the own camera's background, blur strength and colour filter, and
+    /// whether the own preview is mirrored (ADR-0068). Each field is sent
+    /// alone, and a field that is not sent keeps its saved value. The merged
+    /// record is saved in the profile's call device record for later calls,
+    /// then the effect applies to a camera test, and the effect and the
+    /// mirror to a running or joining call. The save comes first, so a join
+    /// that read the record before it gets the effect from the controller
     /// (`CallController::video_asked`). The worker refuses an effect that it
     /// cannot run and keeps the old one; the call status and the device test
     /// status then say so, later than this reply. A record that cannot be
@@ -2892,19 +2899,23 @@ impl Core {
     /// changes.
     fn call_video_effect(
         &self,
-        effect: Option<persephone_contracts::CallVideoEffect>,
+        background: Option<persephone_contracts::CallBackground>,
+        blur: Option<u8>,
+        filter: Option<persephone_contracts::CallColourFilter>,
         mirror: Option<bool>,
     ) -> Outcome {
         if let Err(code) = self.calls_open() {
             return Outcome::Error(code);
         }
-        // The dispatch checked the blur, so a sent effect has a worker form.
-        if effect.is_some_and(|effect| calls::devices::worker_effect(effect).is_none()) {
+        // The dispatch checked the blur. Check it here too: the merged
+        // effect must have a worker form.
+        if blur.is_some_and(|blur| !persephone_contracts::call_blur_valid(blur)) {
             return Outcome::Error(ErrorCode::InvalidArgument);
         }
+        let changes_effect = background.is_some() || blur.is_some() || filter.is_some();
         // A field that was not sent keeps its saved value, so a window with
         // an old copy of it does not undo a change made in the other window.
-        // Both then apply, from the record as saved.
+        // The effect and the mirror then apply, from the record as saved.
         let (worker_effect, mirror) = if self.session.is_configured() {
             let lease = match self.session.admit() {
                 Ok(lease) => lease,
@@ -2918,8 +2929,13 @@ impl Core {
                 let Ok(mut selection) = calls::devices::load(stores).await else {
                     return Err(ErrorCode::Unavailable);
                 };
-                if effect.is_some() {
-                    selection.effect = effect;
+                if changes_effect {
+                    selection.effect = Some(calls::devices::merged_effect(
+                        selection.effect(),
+                        background,
+                        blur,
+                        filter,
+                    ));
                 }
                 if mirror.is_some() {
                     selection.mirror = mirror;
@@ -2941,10 +2957,14 @@ impl Core {
                 .calls
                 .asked_video()
                 .unwrap_or((persephone_call_protocol::VideoEffect::NONE, true));
+            let merged = calls::devices::merged_effect(
+                calls::devices::call_effect(last_effect),
+                background,
+                blur,
+                filter,
+            );
             (
-                effect
-                    .and_then(calls::devices::worker_effect)
-                    .unwrap_or(last_effect),
+                calls::devices::worker_effect(merged).unwrap_or(last_effect),
                 mirror.unwrap_or(last_mirror),
             )
         };

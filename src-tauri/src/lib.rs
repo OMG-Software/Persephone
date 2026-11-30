@@ -943,19 +943,27 @@ async fn call_microphone(
     relay(core.inner(), call).await
 }
 
-/// Sets the own camera's video effect, whether the own preview is
-/// mirrored, or both (ADR-0068), for a camera test, the running call and
-/// later ones. A field that is not sent keeps its saved value; at least one
-/// is needed. The effect is one of a closed set; the blur strength is 10 to
-/// 100 percent in steps of 10. The core checks it again, and the worker
-/// refuses an effect that it cannot run.
+/// Sets the own camera's background, blur strength, colour filter, whether
+/// the own preview is mirrored, or any of them (ADR-0068), for a camera
+/// test, the running call and later ones. Each field is sent alone, and a
+/// field that is not sent keeps its saved value; at least one is needed.
+/// The background and the filter are of a closed set, which the types
+/// enforce; the blur strength is 10 to 100 percent in steps of 10. The core
+/// checks it again, and the worker refuses an effect that it cannot run.
 #[tauri::command]
 async fn call_video_effect(
     core: State<'_, CoreLink>,
-    effect: Option<persephone_contracts::CallVideoEffect>,
+    background: Option<persephone_contracts::CallBackground>,
+    blur: Option<u8>,
+    filter: Option<persephone_contracts::CallColourFilter>,
     mirror: Option<bool>,
 ) -> Result<CallStatus, String> {
-    let call = Call::CallVideoEffect { effect, mirror };
+    let call = Call::CallVideoEffect {
+        background,
+        blur,
+        filter,
+        mirror,
+    };
     if !call_video_within_limits(&call) {
         return Err(INVALID_ARGUMENT.to_string());
     }

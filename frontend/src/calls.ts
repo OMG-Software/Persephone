@@ -652,33 +652,47 @@ export function blurText(percent: number): string {
   return `${blurValue(percent)}%`;
 }
 
-/** The effect with only its three fields, as the host takes it. */
-export function plainEffect(effect: CallVideoEffect): CallVideoEffect {
-  return { background: effect.background, blur: blurValue(effect.blur), filter: effect.filter };
-}
-
 /** The part of the video effect controls that a change touched (ADR-0068). */
-export type VideoEffectPart = 'effect' | 'mirror';
+export type VideoEffectPart = 'background' | 'blur' | 'filter' | 'mirror';
 
 /**
- * One change of the own video effect or the preview's mirror (ADR-0068).
- * The core saves only the parts that are sent and keeps the other as saved,
- * so a window whose copy of it is old does not undo a change that the other
- * window made.
+ * One change of the own video effect or the preview's mirror (ADR-0068). It
+ * has the fields of one part, each sent alone: the core saves only the
+ * fields that are sent and keeps the others as saved, so a window whose
+ * copy of them is old does not undo a change that the other window made.
  */
 export interface VideoEffectChange {
-  effect?: CallVideoEffect;
+  background?: CallBackground;
+  blur?: number;
+  filter?: CallColourFilter;
   mirror?: boolean;
 }
 
-/** The command for a change of `part`: only that part, the effect made plain. */
+/** The command for a change of `part`: only that field, the blur made valid. */
 export function videoEffectChange(part: VideoEffectPart, effect: CallVideoEffect, mirror: boolean): VideoEffectChange {
-  return part === 'effect' ? { effect: plainEffect(effect) } : { mirror };
+  switch (part) {
+    case 'background':
+      return { background: effect.background };
+    case 'blur':
+      return { blur: blurValue(effect.blur) };
+    case 'filter':
+      return { filter: effect.filter };
+    case 'mirror':
+      return { mirror };
+  }
 }
 
-/** The device record after a saved change: the parts it sent, the rest as before. */
+/** The device record after a saved change: the fields it sent, the rest as before. */
 export function withVideoEffectChange(devices: CallDevices, change: VideoEffectChange): CallDevices {
-  return { ...devices, effect: change.effect ?? devices.effect, mirror: change.mirror ?? devices.mirror };
+  return {
+    ...devices,
+    effect: {
+      background: change.background ?? devices.effect.background,
+      blur: change.blur ?? devices.effect.blur,
+      filter: change.filter ?? devices.effect.filter
+    },
+    mirror: change.mirror ?? devices.mirror
+  };
 }
 
 /**

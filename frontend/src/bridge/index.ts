@@ -13,7 +13,9 @@ import type {
   AccountSettings,
   AccountStatus,
   AppStatus,
+  CallBackground,
   CallCamera,
+  CallColourFilter,
   CallDevices,
   CallDeviceTestKind,
   CallDeviceTestStatus,
@@ -28,7 +30,6 @@ import type {
   CallStats,
   CallStatus,
   CallUnavailable,
-  CallVideoEffect,
   CallVideoQuality,
   CallVideoTile,
   ContactStatus,
@@ -134,7 +135,9 @@ export type {
   AppMenuState,
   AppMenuStatus,
   AppStatus,
+  CallBackground,
   CallCamera,
+  CallColourFilter,
   CallEnd,
   CallJoinError,
   CallParticipant,
@@ -728,19 +731,23 @@ export function callMicrophone(autoLevel: boolean, gain: number): Promise<CallSt
 }
 
 /**
- * Sets the own camera's video effect, whether the own preview is mirrored,
- * or both (ADR-0068). Only the parts in `change` cross, and only the
- * effect's three fields: the core keeps a part that is not sent as saved.
- * The effect applies at once to a camera test and a running call; both are
- * saved for later calls. The status says when the worker refused the effect
+ * Sets the own camera's background, blur strength, colour filter, whether
+ * the own preview is mirrored, or any of them (ADR-0068). Only the fields in
+ * `change` cross: the core keeps a field that is not sent as saved. The
+ * effect applies at once to a camera test and a running call; all are saved
+ * for later calls. The status says when the worker refused the effect
  * (`effectRefused`): the camera then keeps the effect it had.
  */
 export function callVideoEffect(change: VideoEffectChange): Promise<CallStatus> {
-  const args: { effect?: CallVideoEffect; mirror?: boolean } = {};
-  if (change.effect) {
-    const { background, blur, filter } = change.effect;
-    args.effect = { background, blur, filter };
-  }
+  const args: {
+    background?: CallBackground;
+    blur?: number;
+    filter?: CallColourFilter;
+    mirror?: boolean;
+  } = {};
+  if (typeof change.background === 'string') args.background = change.background;
+  if (typeof change.blur === 'number') args.blur = change.blur;
+  if (typeof change.filter === 'string') args.filter = change.filter;
   if (typeof change.mirror === 'boolean') args.mirror = change.mirror;
   return invoke<CallStatus>('call_video_effect', args);
 }

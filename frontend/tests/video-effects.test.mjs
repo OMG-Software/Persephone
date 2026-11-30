@@ -22,7 +22,6 @@ import {
   cameraButton,
   filterOptions,
   filterValue,
-  plainEffect,
   videoEffectChange,
   withVideoEffectChange
 } from '../src/calls.ts';
@@ -100,12 +99,7 @@ test('GIVEN menu values WHEN read THEN only the closed set is taken, also agains
   }
 });
 
-test('GIVEN an effect with more fields WHEN made plain THEN only the three the host takes are left, and the blur is a valid one', () => {
-  assert.deepEqual(plainEffect({ background: 'blur', blur: 33, filter: 'cool', url: 'https://x' }), {
-    background: 'blur',
-    blur: 30,
-    filter: 'cool'
-  });
+test('GIVEN the default effect THEN it is no background at the offered blur and no filter', () => {
   assert.deepEqual(NO_VIDEO_EFFECT, { background: 'none', blur: 50, filter: 'none' });
 });
 
@@ -164,7 +158,7 @@ const listed = (effect, mirror) => ({
   unreadable: false
 });
 
-test('GIVEN a device save that runs WHEN the effect changes THEN the effect is sent after it, with only its three fields', async () => {
+test('GIVEN a device save that runs WHEN the effect changes THEN the effect is sent after it, with only its three fields and a valid blur', async () => {
   const first = later();
   const order = [];
   const { panel: made, last } = panel({
@@ -179,7 +173,7 @@ test('GIVEN a device save that runs WHEN the effect changes THEN the effect is s
     }
   });
   const devices = made.save(menus('mic-1'));
-  const effect = made.saveEffect({ effect: { ...sea, extra: 'x' } });
+  const effect = made.saveEffect({ ...sea, blur: 53, extra: 'x' });
   await Promise.resolve();
   assert.deepEqual(order, [['devices', 'mic-1', null, null]], 'the effect waits for the device save');
   assert.equal(last().saving, true);
@@ -187,7 +181,7 @@ test('GIVEN a device save that runs WHEN the effect changes THEN the effect is s
   await Promise.all([devices, effect]);
   assert.deepEqual(order, [
     ['devices', 'mic-1', null, null],
-    ['effect', { effect: sea }]
+    ['effect', { background: 'sea', blur: 50, filter: 'cool' }]
   ]);
   assert.deepEqual(last(), { saving: false, failure: null });
 });
@@ -200,8 +194,8 @@ test('GIVEN effect answers WHEN the core failed THEN the newest says so, and an 
     save: never,
     effect: () => answers[calls++].promise
   });
-  const one = made.saveEffect({ effect: sea });
-  const two = made.saveEffect({ effect: NO_VIDEO_EFFECT });
+  const one = made.saveEffect({ filter: 'cool' });
+  const two = made.saveEffect({ filter: 'none' });
   answers[0].reject('core_unavailable');
   await Promise.resolve();
   await Promise.resolve();
@@ -230,7 +224,7 @@ test('GIVEN an effect save that runs WHEN a refresh is asked THEN it does not st
     save: never,
     effect: () => answer.promise
   });
-  const saving = made.saveEffect({ effect: sea });
+  const saving = made.saveEffect({ filter: 'cool' });
   await made.load();
   assert.equal(listed, 0, 'a refresh would replace the controls under the save');
   made.close();
@@ -240,12 +234,24 @@ test('GIVEN an effect save that runs WHEN a refresh is asked THEN it does not st
   assert.equal(effects.length, seen, 'a closed panel takes no late answer');
 });
 
-test('GIVEN a change of one part of the effect controls WHEN the command is made THEN only that part goes, the effect made plain; WHEN saved THEN the record keeps the other part', () => {
-  assert.deepEqual(videoEffectChange('mirror', { ...sea, extra: 'x' }, false), { mirror: false });
-  assert.deepEqual(videoEffectChange('effect', { ...sea, extra: 'x' }, false), { effect: sea });
+test('GIVEN a change of one part of the effect controls WHEN the command is made THEN only that field goes, the blur made valid; WHEN saved THEN the record keeps the other fields', () => {
+  const stale = { ...sea, blur: 33, extra: 'x' };
+  assert.deepEqual(videoEffectChange('mirror', stale, false), { mirror: false });
+  assert.deepEqual(videoEffectChange('background', stale, false), { background: 'sea' });
+  assert.deepEqual(videoEffectChange('blur', stale, false), { blur: 30 });
+  assert.deepEqual(videoEffectChange('filter', stale, false), { filter: 'cool' });
   const record = { effect: NO_VIDEO_EFFECT, mirror: true, volume: 80 };
   assert.deepEqual(withVideoEffectChange(record, { mirror: false }), { effect: NO_VIDEO_EFFECT, mirror: false, volume: 80 });
-  assert.deepEqual(withVideoEffectChange(record, { effect: sea }), { effect: sea, mirror: true, volume: 80 });
+  assert.deepEqual(withVideoEffectChange(record, { filter: 'cool' }), {
+    effect: { background: 'none', blur: 50, filter: 'cool' },
+    mirror: true,
+    volume: 80
+  });
+  assert.deepEqual(withVideoEffectChange(record, { background: 'sea', blur: 30 }), {
+    effect: { background: 'sea', blur: 30, filter: 'none' },
+    mirror: true,
+    volume: 80
+  });
 });
 
 test('GIVEN a loaded panel WHEN only the mirror changes THEN only the mirror is sent and the copy keeps the effect; WHEN the newest change of a part fails THEN that part goes back to the copy, and an older failure of the same part moves nothing', async () => {
@@ -270,15 +276,16 @@ test('GIVEN a loaded panel WHEN only the mirror changes THEN only the mirror is 
   assert.deepEqual(made.state.devices.effect, sea, 'the effect stays as saved');
   assert.deepEqual(controls, [], 'a saved change moves no control');
 
-  const warm = { ...NO_VIDEO_EFFECT, filter: 'warm' };
-  const failed = made.saveEffect({ effect: warm });
+  const warm = { ...sea, filter: 'warm' };
+  const failed = made.saveEffect({ filter: 'warm' });
   answers[1].reject('core_unavailable');
   await failed;
-  assert.deepEqual(controls, [{ effect: sea }], 'the effect goes back to the saved value');
+  assert.deepEqual(sent.at(-1), { filter: 'warm' }, 'the old copy of the background and the blur is not sent');
+  assert.deepEqual(controls, [{ filter: 'cool' }], 'the filter goes back to the saved value');
   assert.equal(last().failure, DEVICE_FAILURE_TEXT.core_unavailable);
 
-  const older = made.saveEffect({ effect: { ...NO_VIDEO_EFFECT, filter: 'greyscale' } });
-  const newer = made.saveEffect({ effect: warm });
+  const older = made.saveEffect({ filter: 'greyscale' });
+  const newer = made.saveEffect({ filter: 'warm' });
   assert.equal(last().failure, null, 'a new change of the part clears its failure');
   answers[2].reject('core_unavailable');
   answers[3].resolve({ ...IDLE_CALL });
@@ -299,11 +306,11 @@ test('GIVEN a failed effect change and a mirror change sent after it WHEN the mi
   await made.load();
   const warm = { ...NO_VIDEO_EFFECT, filter: 'warm' };
 
-  const effect = made.saveEffect({ effect: warm });
+  const effect = made.saveEffect({ filter: 'warm' });
   const mirror = made.saveEffect({ mirror: false });
   answers[0].reject('core_unavailable');
   await effect;
-  assert.deepEqual(controls, [{ effect: NO_VIDEO_EFFECT }], 'the unsaved filter does not stay shown');
+  assert.deepEqual(controls, [{ filter: 'none' }], 'the unsaved filter does not stay shown');
   assert.deepEqual(last(), { saving: true, failure: DEVICE_FAILURE_TEXT.core_unavailable });
   answers[1].resolve({ ...IDLE_CALL });
   await mirror;
@@ -313,7 +320,7 @@ test('GIVEN a failed effect change and a mirror change sent after it WHEN the mi
   assert.equal(made.state.devices.mirror, false);
 
   const mirrorOn = made.saveEffect({ mirror: true });
-  const effectAgain = made.saveEffect({ effect: warm });
+  const effectAgain = made.saveEffect({ filter: 'warm' });
   answers[2].reject('core_unavailable');
   answers[3].resolve({ ...IDLE_CALL });
   await Promise.all([mirrorOn, effectAgain]);
@@ -323,7 +330,7 @@ test('GIVEN a failed effect change and a mirror change sent after it WHEN the mi
   assert.equal(made.state.devices.mirror, false, 'the failed mirror change is not in the copy');
   assert.equal(calls, 4);
   await made.saveEffect({});
-  assert.equal(calls, 4, 'a change with neither part sends nothing');
+  assert.equal(calls, 4, 'a change with no field sends nothing');
 });
 
 test('GIVEN no person mask WHEN the controls are rendered THEN blur and the pictures cannot be chosen and a note says why; WHEN blur is saved THEN its strength shows', () => {

@@ -221,8 +221,8 @@ impl CoreTransport for FakeCore {
             Call::CallMicrophone { .. } => Ok(
                 serde_json::json!({"phase": "active", "roomId": "!r:example.invalid", "muted": false, "deafened": false, "volume": 100, "participants": [], "ended": null, "joinError": null, "camera": "off", "screen": "off", "video": []}),
             ),
-            Call::CallVideoEffect { effect, .. } => Ok(
-                serde_json::json!({"phase": "active", "roomId": "!r:example.invalid", "muted": false, "deafened": false, "volume": 100, "participants": [], "ended": null, "joinError": null, "camera": "off", "screen": "off", "video": [], "effectRefused": effect.is_some_and(|effect| effect.background == persephone_contracts::CallBackground::Blur)}),
+            Call::CallVideoEffect { background, .. } => Ok(
+                serde_json::json!({"phase": "active", "roomId": "!r:example.invalid", "muted": false, "deafened": false, "volume": 100, "participants": [], "ended": null, "joinError": null, "camera": "off", "screen": "off", "video": [], "effectRefused": background == Some(persephone_contracts::CallBackground::Blur)}),
             ),
             Call::CallVideoQuality { .. } => Ok(
                 serde_json::json!({"phase": "active", "roomId": "!r:example.invalid", "muted": false, "deafened": false, "volume": 100, "participants": [], "ended": null, "joinError": null, "camera": "off", "screen": "off", "video": []}),
@@ -1358,7 +1358,7 @@ fn given_the_call_window_then_it_lists_and_changes_call_devices() {
     assert_eq!(
         invoke(
             "call_video_effect",
-            serde_json::json!({"effect": {"background": "none", "blur": 50, "filter": "warm"}, "mirror": true})
+            serde_json::json!({"filter": "warm", "mirror": true})
         )
         .unwrap()["phase"],
         "active"
@@ -2428,7 +2428,6 @@ fn given_call_commands_then_bounded_arguments_cross_and_replies_are_checked() {
     // reaches the core; a blur off the range or the step is refused by the
     // host before the core.
     let before_effect = core.calls.load(Ordering::SeqCst);
-    let effect = |background: &str, blur: serde_json::Value, filter: &str| serde_json::json!({"background": background, "blur": blur, "filter": filter});
     for (background, filter) in [
         ("none", "none"),
         ("dusk", "greyscale"),
@@ -2439,7 +2438,7 @@ fn given_call_commands_then_bounded_arguments_cross_and_replies_are_checked() {
         assert_eq!(
             invoke(
                 "call_video_effect",
-                serde_json::json!({"effect": effect(background, 50.into(), filter), "mirror": true})
+                serde_json::json!({"background": background, "blur": 50, "filter": filter, "mirror": true})
             )
             .unwrap()["phase"],
             "active",
@@ -2448,59 +2447,57 @@ fn given_call_commands_then_bounded_arguments_cross_and_replies_are_checked() {
     }
     let refused = invoke(
         "call_video_effect",
-        serde_json::json!({"effect": effect("blur", 10.into(), "none"), "mirror": false}),
+        serde_json::json!({"background": "blur", "blur": 10, "filter": "none", "mirror": false}),
     )
     .unwrap();
     assert_eq!(
         refused["effectRefused"], true,
         "the worker's refusal reaches the page"
     );
-    // A window that changes one of them sends only that one; the core keeps
-    // the other.
+    // A window that changes one field sends only that one; the core keeps
+    // the others.
     for args in [
-        serde_json::json!({"effect": effect("none", 50.into(), "none")}),
+        serde_json::json!({"background": "none"}),
+        serde_json::json!({"blur": 30}),
+        serde_json::json!({"filter": "cool"}),
         serde_json::json!({"mirror": true}),
     ] {
         assert!(invoke("call_video_effect", args.clone()).is_ok(), "{args}");
     }
     assert_eq!(
         core.calls.load(Ordering::SeqCst),
-        before_effect + 8,
+        before_effect + 10,
         "each valid effect reached the core"
     );
     for args in [
-        serde_json::json!({"effect": effect("moon", 50.into(), "none"), "mirror": false}),
-        serde_json::json!({"effect": effect("none", 50.into(), "sepia"), "mirror": false}),
-        serde_json::json!({"effect": effect("Blur", 50.into(), "none"), "mirror": false}),
-        serde_json::json!({"effect": effect("blur", "50".into(), "none"), "mirror": false}),
-        serde_json::json!({"effect": effect("blur", (-10).into(), "none"), "mirror": false}),
-        serde_json::json!({"effect": effect("blur", 256.into(), "none"), "mirror": false}),
-        serde_json::json!({"effect": {"background": "none", "blur": 50}, "mirror": false}),
-        serde_json::json!({"effect": {"background": "none", "blur": 50, "filter": "none", "url": "x"}, "mirror": false}),
-        serde_json::json!({"effect": effect("none", 50.into(), "none"), "mirror": "yes"}),
+        serde_json::json!({"background": "moon", "mirror": false}),
+        serde_json::json!({"filter": "sepia", "mirror": false}),
+        serde_json::json!({"background": "Blur"}),
+        serde_json::json!({"blur": "50"}),
+        serde_json::json!({"blur": -10}),
+        serde_json::json!({"blur": 256}),
+        serde_json::json!({"blur": 50.5}),
+        serde_json::json!({"background": ["none"]}),
+        serde_json::json!({"mirror": "yes"}),
         serde_json::json!({}),
-        serde_json::json!({"effect": null, "mirror": null}),
+        serde_json::json!({"background": null, "blur": null, "filter": null, "mirror": null}),
     ] {
         assert!(invoke("call_video_effect", args.clone()).is_err(), "{args}");
     }
     for blur in [0, 5, 55, 101, 110, 255] {
         assert!(
-            invoke(
-                "call_video_effect",
-                serde_json::json!({"effect": effect("blur", blur.into(), "none"), "mirror": false})
-            )
-            .is_err(),
+            invoke("call_video_effect", serde_json::json!({"blur": blur})).is_err(),
             "{blur}"
         );
     }
     assert_eq!(
         core.calls.load(Ordering::SeqCst),
-        before_effect + 8,
+        before_effect + 10,
         "a refused effect never reached the core"
     );
-    // The five valid microphone changes and the eight valid effects above
+    // The five valid microphone changes and the ten valid effects above
     // are the only calls since the start of this check.
-    assert_eq!(core.calls.load(Ordering::SeqCst), before + 13);
+    assert_eq!(core.calls.load(Ordering::SeqCst), before + 15);
     // The send resolution (ADR-0070): a closed set of five names. Any other
     // value, type or extra field never reaches the core.
     let before_quality = core.calls.load(Ordering::SeqCst);
