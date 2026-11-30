@@ -151,6 +151,43 @@ impl<'a> Planes<'a> {
         })
     }
 
+    /// The picture's width and height in pixels.
+    pub fn size(&self) -> (usize, usize) {
+        (self.width, self.height)
+    }
+
+    /// The luma plane, read only.
+    pub fn luma(&self) -> Plane<'_> {
+        Plane {
+            data: self.y,
+            width: self.width,
+            height: self.height,
+            stride: self.y_stride,
+        }
+    }
+
+    /// The U plane, read only. Its size is the chroma size.
+    pub fn u(&self) -> Plane<'_> {
+        let (width, height) = chroma_size(self.width, self.height);
+        Plane {
+            data: self.u,
+            width,
+            height,
+            stride: self.u_stride,
+        }
+    }
+
+    /// The V plane, read only. Its size is the chroma size.
+    pub fn v(&self) -> Plane<'_> {
+        let (width, height) = chroma_size(self.width, self.height);
+        Plane {
+            data: self.v,
+            width,
+            height,
+            stride: self.v_stride,
+        }
+    }
+
     /// The three planes with their sizes and strides, for one loop over
     /// each.
     fn planes_mut(&mut self) -> [PlaneMut<'_>; 3] {
@@ -175,6 +212,34 @@ impl<'a> Planes<'a> {
                 stride: self.v_stride,
             },
         ]
+    }
+}
+
+/// One plane of a [`Planes`], read only. [`Planes::new`] checked that every
+/// row of it is in the data.
+pub struct Plane<'p> {
+    data: &'p [u8],
+    width: usize,
+    height: usize,
+    stride: usize,
+}
+
+impl Plane<'_> {
+    pub fn width(&self) -> usize {
+        self.width
+    }
+
+    pub fn height(&self) -> usize {
+        self.height
+    }
+
+    /// Row `y` with no padding, or `None` past the last row.
+    pub fn row(&self, y: usize) -> Option<&[u8]> {
+        if y >= self.height {
+            return None;
+        }
+        let start = y * self.stride;
+        self.data.get(start..start + self.width)
     }
 }
 
@@ -215,7 +280,6 @@ pub struct Mask {
 impl Mask {
     /// Makes the mask `width` x `height`, or refuses a size outside 1x1 to a
     /// camera picture's limits. The bytes are then the segmenter's to write.
-    #[allow(dead_code)] // the segmenter's side (ADR-0068); this build has none
     pub fn resize(&mut self, width: u32, height: u32) -> bool {
         if !(1..=MAX_VIDEO_SIDE).contains(&width)
             || !(1..=MAX_VIDEO_SIDE).contains(&height)
@@ -230,13 +294,18 @@ impl Mask {
     }
 
     /// The mask's bytes, row by row with no padding.
-    #[allow(dead_code)] // the segmenter's side (ADR-0068); this build has none
     pub fn data_mut(&mut self) -> &mut [u8] {
         &mut self.data
     }
 
     fn is_empty(&self) -> bool {
         self.width == 0 || self.height == 0
+    }
+
+    /// The mask's width and height, for the segmenter's tests.
+    #[cfg(test)]
+    pub fn size(&self) -> (usize, usize) {
+        (self.width, self.height)
     }
 }
 

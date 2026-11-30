@@ -115,6 +115,8 @@ The Windows containment run is deliberately separate. On Windows it currently ex
 
 For focused Rust work, use `cargo test --locked -p <package>` from the root. Current package names are `persephone-contracts`, `persephone-call-protocol`, `persephone-media-protocol`, `persephone-media-decoder`, `persephone-media-sandbox`, `persephone-media-worker`, `persephone-media-broker`, `persephone-call-worker`, `persephone-screen-helper`, `persephone-core`, `persephone-core-protocol`, `persephone-desktop`, `persephone-test-matrix`, `persephone-test-storage`, and `persephone-test-windows`. All resolve through the root lockfile and use `.local/build/rust` for output.
 
+To time the call worker's person mask (ADR-0068), run the ignored test `cargo test --locked --release -p persephone-call-worker -- --ignored --nocapture measure_mask_time` with the same environment that `python tools/dev.py` sets for the worker (`LK_CUSTOM_WEBRTC`, and `RUSTFLAGS=-C target-feature=+crt-static` on Windows). It prints the model load time and the mean and p95 time of one mask. It is a measurement, not a check, and `check` does not run it.
+
 Run the controlled lifecycle tests with `cargo test --locked -p persephone-test-matrix --test lifecycle_owner --test lifecycle_sdk`. They use synthetic loopback HTTP and memory stores. The Rust prototype tracks registered work; it cannot certify full SDK shutdown or production lock/logout.
 
 If the Windows MSVC `lib.exe` AWS-LC archive step fails, set `AR_x86_64_pc_windows_msvc` to an installed LLVM librarian in the current shell and retry. For example:

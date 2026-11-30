@@ -5119,8 +5119,8 @@ mod tests {
 
     /// GIVEN the effect that a camera test starts with WHEN it can run here
     /// THEN the capture thread has it before the camera opens; WHEN it needs
-    /// the person mask, which this build lacks, THEN it is refused and the
-    /// test starts without one (ADR-0068).
+    /// the person mask, which this build has, THEN it is set too (ADR-0068).
+    /// The refusal for a build without a mask is tested in `effects.rs`.
     #[test]
     fn given_a_camera_test_effect_then_it_is_set_before_the_camera_opens_or_refused() {
         let warm = VideoEffect {
@@ -5137,7 +5137,7 @@ mod tests {
             }
         );
 
-        assert!(!segmenter::available(), "this build has no person mask");
+        assert!(segmenter::available(), "this build has a person mask");
         let blur = VideoEffect {
             background: persephone_call_protocol::Background::Blur(
                 persephone_call_protocol::BlurStrength::new(50).unwrap(),
@@ -5145,12 +5145,12 @@ mod tests {
             ..warm
         };
         let (effect, answer) = TestEffect::starting(blur);
-        assert_eq!(effect.shared.load(), Some(VideoEffect::NONE));
+        assert_eq!(effect.shared.load(), Some(blur));
         assert_eq!(
             answer,
             FromWorker::VideoEffect {
-                effect: VideoEffect::NONE,
-                refused: true
+                effect: blur,
+                refused: false
             }
         );
     }

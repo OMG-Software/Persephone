@@ -11,7 +11,9 @@ from the tag. The release workflow runs it before it builds anything.
 
 `append-notice --platform windows|linux|macos [--key KEY]... [--title TEXT]` writes
 .local/release/notices/THIRD-PARTY-NOTICES-<platform>.txt: the shared notices plus the licence
-texts of the verified libwebrtc archives in the cache (macOS needs both mac-arm64 and mac-x64).
+texts of the verified libwebrtc archives in the cache (macOS needs both mac-arm64 and mac-x64). It
+also writes the licence of the person-mask model that the call worker embeds (ADR-0068), from
+third_party/mediapipe-selfie-segmenter/LICENSE.
 
 `bundle-config --platform windows|linux|macos --notices FILE --output FILE` writes the release-only Tauri
 configuration (sidecars and bundled licence files) that the workflow merges
@@ -448,6 +450,27 @@ NOTICE_PLATFORMS = {
 }
 
 
+# The person-mask model embedded in the call worker (ADR-0068). Its Apache-2.0
+# text is committed with the model, so the notice needs no download.
+MODEL_LICENCE = Path("third_party/mediapipe-selfie-segmenter/LICENSE")
+MODEL_TITLE = "MediaPipe Selfie Segmenter model (landscape)"
+
+
+def model_notice(root, binary):
+    """The notice section of the embedded person-mask model: its title, what
+    it is and the Apache-2.0 text that the model card names."""
+    text = _licence_text(root / MODEL_LICENCE)
+    return (
+        f"\n{NOTICE_SEPARATOR}\n{MODEL_TITLE}\n{NOTICE_SEPARATOR}\n\n"
+        f"Embedded in {binary} as the person mask for the background effects. "
+        "The model is Google's MediaPipe Selfie Segmenter (landscape) in ONNX form, "
+        "from onnx-community/mediapipe_selfie_segmentation_landscape on Hugging Face. "
+        "Its source, revision and SHA-256 are in third_party/mediapipe-selfie-segmenter/README.md. "
+        "Licence (Apache-2.0):\n\n"
+        f"{text}"
+    )
+
+
 def notices_path(platform):
     """The per-platform notices file that `append-notice` writes."""
     return NOTICES.with_name(f"THIRD-PARTY-NOTICES-{platform}.txt")
@@ -510,8 +533,9 @@ def notice_keys(platform, keys=None):
 
 
 def append_notice(title, root=ROOT, platform="windows", keys=None):
-    """Write the platform notices: the shared notices plus the licence texts
-    of the prebuilt libwebrtc archives that the call worker links.
+    """Write the platform notices: the shared notices, the licence of the
+    embedded person-mask model, and the licence texts of the prebuilt
+    libwebrtc archives that the call worker links.
 
     The paths are fixed: the shared notices in `.local/release/notices` and
     the licence file of each verified libwebrtc archive, whose SHA-256
@@ -528,6 +552,7 @@ def append_notice(title, root=ROOT, platform="windows", keys=None):
     texts = {key: _licence_text(webrtc_licence(root, key)) for key in keys}
     if not notices.is_file():
         raise ReleaseError(f"third-party notices not found at {notices}")
+    model = model_notice(root, binary)
     existing = _read(notices).replace("\r\n", "\n")
     if f"\n{title}\n" in f"\n{existing}":
         raise ReleaseError(f"notices already contain {title!r}")
@@ -551,7 +576,7 @@ def append_notice(title, root=ROOT, platform="windows", keys=None):
             "Licence texts as shipped in the pinned archive:\n\n"
             f"{text}"
         )
-    _write(root / notices_path(platform), existing + "".join(sections))
+    _write(root / notices_path(platform), existing + model + "".join(sections))
 
 
 def main(argv=None, root=ROOT):
