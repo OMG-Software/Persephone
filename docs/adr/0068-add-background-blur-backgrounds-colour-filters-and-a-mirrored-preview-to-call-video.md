@@ -91,8 +91,8 @@ an embedded ONNX model as the later segmenter (owner choice).
   one picture, 0 for background and 255 for the person, at most 640x360.
   `effects.rs` scales the mask to the picture and composites. Neither has
   LiveKit or OS types.
-* This change has no segmenter. `segmenter::available()` is `false`, so blur
-  and pictures cannot run yet.
+* The first change had no segmenter: `segmenter::available()` was `false`, so
+  blur and pictures could not run. The amendment of 30 November 2026 adds one.
 * `FromWorker::Devices` ends with `background_effects`. The page offers blur
   and pictures only when it is `true`. Otherwise it says why.
 
@@ -155,10 +155,12 @@ an embedded ONNX model as the later segmenter (owner choice).
 * The effect and the mirror choice are part of the call device record
   (`persephone.call_devices.v1`, fields `effect` and `mirror`). A record
   without them reads as no effect and a mirrored preview.
-* The command `call_video_effect` sets the effect, the mirror, or both. A
-  field that is not sent keeps its saved value. Each window sends only the
-  part that the user changed, so its own copy of the other part, which the
-  other window may have changed since, is never sent. The core saves the
+* The command `call_video_effect` sets the background, the blur strength, the
+  filter, the mirror, or any of them (the amendment of 30 November 2026 split
+  the effect into three fields; at first the effect was one value). A field
+  that is not sent keeps its saved value. Each window sends only the field
+  that the user changed, so its own copy of the other fields, which the other
+  window may have changed since, is never sent. The core saves the
   change for later calls, then applies the saved effect and mirror to a
   running or joining call and to a running camera test. It refuses a value
   outside the closed sets and a command with neither field, and a failed
@@ -186,8 +188,9 @@ an embedded ONNX model as the later segmenter (owner choice).
   and the call window show the own tile from `mirror`, so neither reads the
   record during a call.
 * The page offers blur and the pictures only when the device list's
-  `backgroundEffects` is true. In this build it is false, and the page shows
-  a note in their place. The call window's effect saves go into the same
+  `backgroundEffects` is true. It was false until the segmenter step, and the
+  page then showed a note in their place; it is `true` since the amendment of
+  30 November 2026. The call window's effect saves go into the same
   queue as its device saves, because both change the same record.
 
 ### Later step: the segmenter
@@ -210,9 +213,188 @@ step needs, before any code:
   together. So a window with an old copy that changes only the filter sends
   its old background again, and can undo a background chosen in the other
   window. Send each field alone, or read the record before an effect save.
-  This build offers only no background, so it cannot happen yet.
+  This build offers only no background, so it cannot happen yet. (Done: each
+  field is sent alone, see the amendment of 30 November 2026.)
 
 This record is then amended with the results.
+
+### Amendment, 30 November 2026: the segmenter
+
+The status stays proposed. The project owner approved two downloads in chat on
+30 November 2026: `tract-onnx` with the crates that it needs, and the one file
+`onnx/model.onnx` of
+`onnx-community/mediapipe_selfie_segmentation_landscape`. Nothing else was
+downloaded. This amendment records what was built, what was measured on
+Windows and what is still open. It replaces "This change has no segmenter" in
+the Segmenter section: `segmenter::available()` is now `true` and
+`segmenter::open()` gives a segmenter.
+
+**Dependency.** `crates/call-worker` has `tract-onnx =0.23.10` with
+`default-features = false`, and no other crate has it.
+
+* 0.23.10 was published on 5 November 2026. It is the newest release that is at
+  least 14 days old on 30 November 2026 (0.23.11 came on 27 November). Its
+  `rust-version` is 1.91; the workspace has 1.99.
+* No optional feature is on, so none needs a reason.
+  * `tract-onnx` has `transformers` (language-model operators, default) and
+    `getrandom-js` (browser only). The model needs neither.
+  * `tract-core` has `deploy` (reads a configuration file), `complex` and
+    `paranoid_assertions`. All are off.
+  * `tract-linalg` has `multithread-mm`, which adds `rayon` and a thread pool.
+    It stays off on purpose (ADR driver: no new thread). `rayon` is not in the
+    worker's dependency tree.
+* A dev-dependency `sha2 =0.11.1` (no default features) checks the model's
+  SHA-256 in a test. `persephone-core` has the same version, so it adds no
+  crate.
+* A smaller entry point was considered: convert the model once to NNEF and load
+  it with `tract-nnef`. It saves about two of the 37 new crates (`tract-onnx` and
+  `tract-hir`), because `tract-onnx` needs `tract-nnef` and the ONNX operators in
+  NNEF may need `tract-onnx-opl` anyway. It also needs a conversion run with a
+  recorded tool, and a second file whose hash must be kept. It was not done.
+* `Cargo.lock` gains 41 packages. 37 of them are in the build on Windows;
+  `borsh`, `borsh-derive`, `crunchy` and `xattr` are in the lock only. No
+  existing package changed its version (checked package by package against the
+  lock before the change). Three crates now have a second version next to an
+  existing one: `bit-set` 0.11.1, `bit-vec` 0.10.2 and `string-interner` 0.20.0.
+  Three existing lock lines changed only to name the version they use.
+* Two of the new crates have a build script: `tract-linalg` (it makes kernels
+  with `minijinja`, a build dependency only) and `matrixmultiply`. Neither calls
+  a program or the network.
+* Licences: every new crate offers MIT or Apache-2.0 (`anymap3` also offers
+  BlueOak-1.0.0; `borsh-derive` and `minijinja` are Apache-2.0 only). Both are
+  in `tools/about.toml`, so it needs no change. `cargo about` was not installed
+  on the machine, so the release run has not been tried.
+
+**Model.** `third_party/mediapipe-selfie-segmenter/model.onnx` (462338 bytes,
+SHA-256 `7a0adcfd…872d24`, Apache-2.0 by the model card). The README there has
+the full URL with the commit `2497d5bec26c626c7b3c4edc6e1fefc21b64f6c3`, the
+date, the licence text and the reason for the `onnx-community` copy: converting
+Google's TFLite file needs a download and a tool chain that the owner did not
+approve. The repository does not say which converter made the file, and no
+output was compared with Google's file.
+
+* Input `pixel_values`, `[batch_size, 3, 144, 256]`, float32, RGB planar, 0 to 1.
+* Output `alphas` (graph node `/Sigmoid_2`), `[batch_size, 1, 144, 256]`,
+  float32, 0 to 1. The model card's example keeps the person where the value is
+  high.
+* The file names its batch size `batch_size`. The worker sets it to 1 when it
+  loads the model, so all shapes are fixed and tract plans every buffer then.
+* The worker embeds the file with `include_bytes!`. A test checks its SHA-256.
+  The worker opens no file for it.
+
+**Segmenter.** `segmenter.rs` makes one mask in four steps on the capture
+thread. It scales the I420 picture to 256x144 (bilinear, edges repeated, aspect
+ratio not kept), converts it to RGB (BT.601, limited range, the inverse of the
+conversion in `effects.rs`), runs the plan, checks the answer (one input-sized
+shape, every value finite) and writes it into `Mask` as 0 to 255. Any other
+result gives `false`, so the picture is dropped. `effects::Planes` has read-only
+accessors for its size and planes; its write access is still private.
+
+* The plan is parsed and optimised once for the process (`OnceLock`), which also
+  keeps a failure. Each feed has its own state and its own input tensor. tract
+  allocates inside a run (activations and the output); that was not removed.
+  The segmenter's own tensor is not made again for a picture.
+* The segmenter is opened in `begin_camera` on the event loop. The first call
+  loads the model (about 50 ms on the measured machine); the later calls make
+  only a new state and tensor (not timed). This is a small block of the loop, once for each process.
+
+**Threads, files and the network.** The worker's code path was read in the
+sources of `tract-core`, `tract-data`, `tract-linalg`, `tract-hir`,
+`tract-onnx`, `tract-onnx-opl`, `tract-nnef` and `tract-extra` 0.23.10.
+
+| Item | Finding |
+| --- | --- |
+| Threads | tract starts a thread only in `tract-core/src/lanes.rs` (`LanedRunnable::wrap`, thread `tract-lanes`) and in the `multithread-mm` pool of `tract-linalg`. The worker uses neither. The default executor is single-threaded. A run of the measurement test, sampled every 20 ms, showed at most 2 threads (the test's main thread and its test thread), so tract started none. |
+| `rayon` | Not in the dependency tree. |
+| Files | `model_for_read` on the embedded bytes opens no file. `tract-onnx` maps a file only for a model path or an external data file, and this model has none. `tract-linalg/src/cache.rs` reads CPU cache sizes on the first matrix product: Linux reads `/sys/devices/system/cpu/cpu0/{cache,topology}`, and `/proc/device-tree` or `/sys/firmware/devicetree/base` when there is no L3 cache; Linux on aarch64 also reads `/proc/cpuinfo`; macOS calls `sysctlbyname("hw.…")`. Every failure is ignored and uses a default. |
+| Processes | On Windows, the same cache probe starts `wmic` (`std::process::Command`). `wmic.exe` is not on the Windows 11 build that was measured (so it was not seen to run), but it is on older builds. The call profiles must refuse that start, and the probe must treat the refusal as a missing value; this is not tested. See "To check on each OS". |
+| Network | None in any of the crates read. |
+| Environment | tract reads `TRACT_*` variables (cache size and similar) through `tract-data` knobs, and `TRACT_CONFIG` only with the `deploy` feature. The worker sets none of them. |
+
+**Measurement on Windows, 30 November 2026.** Release profile (`cargo test
+--release -p persephone-call-worker -- --ignored --nocapture measure_mask_time`,
+an ignored test in `segmenter.rs`). AMD Ryzen 7 9800X3D (8 cores), Windows 11
+build 26300, rustc 1.99.1. 600 pictures of 640x360 (changing content), the first
+one counted apart. The mask step includes the scaling and conversion, the run
+and the write into `Mask`.
+
+| Run | Model load | First mask | Mean | p50 | p95 | Max |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | 54.8 ms | 9.4 ms | 4.55 ms | 4.29 ms | 5.96 ms | 16.97 ms |
+| 2 | 53.9 ms | 9.5 ms | 4.26 ms | 4.13 ms | 5.51 ms | 8.18 ms |
+| 3 | 48.7 ms | 9.8 ms | 4.39 ms | 4.24 ms | 5.73 ms | 7.64 ms |
+| 4 (same build, with the blur step added to the test) | 52.3 ms | 8.9 ms | 6.56 ms | 6.50 ms | 9.35 ms | 14.80 ms |
+| 5 | 88.6 ms | 16.4 ms | 6.88 ms | 6.82 ms | 9.06 ms | 14.59 ms |
+| 6 | 48.9 ms | 8.7 ms | 6.81 ms | 6.75 ms | 8.74 ms | 11.55 ms |
+| earlier, while a build ran on the same machine | 83.0 ms | 16.4 ms | 9.98 ms | 9.09 ms | 16.00 ms | 30.65 ms |
+
+Runs 4 to 6 also timed `Effects::apply` for a 50 percent blur and the warm
+filter on the same pictures: mean 3.99 to 4.09 ms, p95 5.09 to 5.36 ms. The
+mask and the blur together take about 11 ms on average. The runs differ by up
+to 1.5 times for the same code (runs 1 to 3 against 4 to 6); the cause was not
+found (other work on the machine is likely). A first mask costs about twice a
+later one, which includes the lazy cache probe of tract-linalg.
+
+The limit for turning the segmenter on was a p95 of 30 ms for one mask. It is
+met: the p95 was 5.5 to 9.4 ms in six runs, and 16 ms while a build ran on the
+machine. At 15 pictures a second the capture thread has 66 ms for each
+picture. The numbers are from one fast machine. Slower machines (laptops, Arm
+Macs, older x86-64) were not measured, and neither was any other OS. The mean
+and the p95 must be measured on each OS before the segmenter is trusted
+there.
+
+**To check on each OS** (not done here; the lead agent checks Linux on a VM).
+
+* Linux stage 2 (seccomp kill rules, Landlock): run a mask inside the contained
+  worker, on x86-64 and on aarch64. Look for a killed worker (`SIGSYS`), a
+  refused `openat` of `/sys/devices/system/cpu`, `/proc/device-tree`,
+  `/sys/firmware/devicetree/base` or `/proc/cpuinfo`, and any thread start
+  (`clone3` returns `ENOSYS`). A denied read must give a default, not an error
+  that ends the worker. Run the first mask before and after stage 2.
+* macOS Seatbelt: the cache probe calls `sysctlbyname` for `hw.*` values. Check
+  that the profile allows it or that a refusal gives a default.
+* Windows AppContainer and job: check that the start of `wmic` is refused and
+  that the first mask still works. If the worker's job allows one more process,
+  `wmic` would run. Prefer a patch of `tract-linalg` (`third_party/` with a
+  `PERSEPHONE-PATCH.md`, as for LiveKit) that removes the call, if the probe is
+  not refused.
+
+**One-field race.** The effect part of `call_video_effect` no longer sends the
+background, the blur strength and the filter together. The command takes four
+optional fields: `background`, `blur`, `filter` and `mirror`. A window sends
+only the field that the user changed. A field that is not sent keeps its saved
+value in the core, as the mirror did. At least one field is needed. A blur
+strength that is sent must be 10 to 100 in steps of 10; the host, the core
+protocol limits and the core each check it, and each closed set is a type. The
+page's parts are `background`, `blur`, `filter` and `mirror`. The saved record
+(`persephone.call_devices.v1`) did not change. Without a profile the core merges
+a field into the effect asked last (`devices::call_effect`).
+
+**Notices.** `tools/release.py append-notice` writes the Apache-2.0 text of
+`third_party/mediapipe-selfie-segmenter/LICENSE` into every platform's notices,
+before the libwebrtc texts, and refuses a missing or empty file. That file is
+the standard text copied from the `tract-onnx` crate. The model card gives no
+copyright line and the repository has no NOTICE file, so none is shown; this
+should be checked against Google's own release.
+
+**Open risks.**
+
+* No test shows that the mask follows a real person. The tests check the
+  scaling, the colours, the shapes and the checks of the answer. The model card's
+  example keeps the person where the value is high. Look at a real camera
+  picture before anyone relies on the blur.
+* The rule "after 15 pictures without a mask in a row the worker stops the
+  camera" in "Failing closed" is still not built. If the model did not load,
+  `open()` gives none and every picture that needs a mask is dropped; the
+  camera shows a frozen picture to others. Nothing leaks, but the user is not
+  told.
+* The model's origin is the `onnx-community` copy; its converter is unknown.
+* `wmic` and the file reads above (containment).
+* A person at the edge of the picture, several people, a poor light and a
+  picture that is not 16:9 were not tried. The segmenter stretches a picture
+  that is not 16:9 to 256x144.
+* The mask is a privacy aid, not a security control (see "Negative
+  Consequences").
 
 ### Owner choices
 
