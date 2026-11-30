@@ -79,7 +79,11 @@ its measured effect on room noise is large.
   counts in the diagnostic log (ADR-0058).
 * Core: the call device record keeps `strong_noise` (missing reads as on).
   `call_microphone` takes `strong_noise` with the automatic level and the
-  gain, saves it and applies it to a running call. `CallStatus` and
+  gain, saves it and then applies it to a running or joining call. A join
+  that read the record before a change takes the change from the controller
+  when it claims the call (the same numbering as the video effect's,
+  ADR-0068), so a change made while the join waits for consent is not lost.
+  This also covers the automatic level and the gain. `CallStatus` and
   `CallDevices` carry `strongNoise`. No new command or permission.
 * Page: the main window's call settings have a "Noise suppression" menu,
   Strong or Standard, beside the automatic level. The call window's gain

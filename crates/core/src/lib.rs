@@ -2850,44 +2850,49 @@ impl Core {
     }
 
     /// Sets the automatic microphone level, the manual microphone gain
-    /// (ADR-0062) and strong noise suppression (ADR-0074): at once for a
-    /// running call, and saved in the profile's
-    /// call device record for later calls, like the volume (`call_volume`).
+    /// (ADR-0062) and strong noise suppression (ADR-0074): saved in the
+    /// profile's call device record for later calls, like the volume
+    /// (`call_volume`), then at once for a running or joining call, also
+    /// when the save failed. The save comes first, so a join that read the
+    /// record before it gets them from the controller (`video_asked`).
     /// The other choices in the record are kept. A record that cannot be read
     /// is not replaced; the reply is then `unavailable`.
     fn call_microphone(&self, settings: calls::controller::MicSettings) -> Outcome {
         if let Err(code) = self.calls_open() {
             return Outcome::Error(code);
         }
-        // A running call changes now, even if the save below fails.
-        let _ = self.calls.set_microphone(settings);
-        if self.session.is_configured() {
-            let lease = match self.session.admit() {
-                Ok(lease) => lease,
-                Err(session::AdmissionError::Locked) => return Outcome::Error(ErrorCode::Locked),
-                Err(session::AdmissionError::Saturated) => {
-                    return Outcome::Error(ErrorCode::LimitExceeded);
+        // The save comes first, so a join that read the record before it
+        // gets the settings from the controller (`CallController::video_asked`).
+        let saved = if self.session.is_configured() {
+            match self.session.admit() {
+                Ok(lease) => {
+                    let stores = lease.stores();
+                    stores.block_on(async {
+                        let Ok(mut selection) = calls::devices::load(stores).await else {
+                            return Err(ErrorCode::Unavailable);
+                        };
+                        selection.auto_level = Some(settings.auto_level);
+                        selection.mic_gain = Some(settings.gain);
+                        selection.strong_noise = Some(settings.strong_noise);
+                        if calls::devices::save(stores, &selection).await {
+                            Ok(())
+                        } else {
+                            Err(ErrorCode::Internal)
+                        }
+                    })
                 }
-            };
-            let stores = lease.stores();
-            let saved = stores.block_on(async {
-                let Ok(mut selection) = calls::devices::load(stores).await else {
-                    return Err(ErrorCode::Unavailable);
-                };
-                selection.auto_level = Some(settings.auto_level);
-                selection.mic_gain = Some(settings.gain);
-                selection.strong_noise = Some(settings.strong_noise);
-                if calls::devices::save(stores, &selection).await {
-                    Ok(())
-                } else {
-                    Err(ErrorCode::Internal)
-                }
-            });
-            if let Err(code) = saved {
-                return Outcome::Error(code);
+                Err(session::AdmissionError::Locked) => Err(ErrorCode::Locked),
+                Err(session::AdmissionError::Saturated) => Err(ErrorCode::LimitExceeded),
             }
+        } else {
+            Ok(())
+        };
+        // A running or joining call changes even when the save failed.
+        let _ = self.calls.set_microphone(settings);
+        match saved {
+            Ok(()) => ok(&calls::status::status(&self.calls.state())),
+            Err(code) => Outcome::Error(code),
         }
-        ok(&calls::status::status(&self.calls.state()))
     }
 
     /// Sets the own camera's video effect and whether the own preview is

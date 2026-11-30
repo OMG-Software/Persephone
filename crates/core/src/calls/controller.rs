@@ -423,6 +423,12 @@ struct AskedVideo {
     quality: Option<VideoQuality>,
     /// The number of the change that set `quality`.
     quality_number: u64,
+    /// The newest microphone settings asked for (ADR-0062, ADR-0074). They
+    /// share the count, so a join that read the saved record before they
+    /// were asked takes them in the same way.
+    microphone: Option<MicSettings>,
+    /// The number of the change that set `microphone`.
+    microphone_number: u64,
 }
 
 /// What a worker event did to the view.
@@ -1885,8 +1891,16 @@ impl CallController {
         let flags = Arc::new(Flags::default());
         let kill = Arc::new(Mutex::new(None));
         let devices = watch::channel(None).0;
-        let microphone = watch::channel(None).0;
         let asked = *plain(&self.inner.asked_video);
+        // Microphone settings asked after the join read the record start on
+        // the join's channel: the Join sends them, and the call task applies
+        // them when it starts (ADR-0062, ADR-0074).
+        let microphone = watch::channel(
+            asked
+                .microphone
+                .filter(|_| asked.microphone_number > video_asked),
+        )
+        .0;
         let video_effect = watch::channel(asked.own.filter(|_| asked.own_number > video_asked)).0;
         let video_quality =
             watch::channel(asked.quality.filter(|_| asked.quality_number > video_asked)).0;
@@ -2229,6 +2243,12 @@ impl CallController {
         });
         // The same for the send resolution (ADR-0070).
         let quality = join_video_quality(*guard.video_quality.borrow(), &scope.devices);
+        // The same for the microphone settings (ADR-0062, ADR-0074).
+        let microphone = (*guard.microphone.borrow()).unwrap_or(MicSettings {
+            auto_level: scope.devices.auto_level(),
+            gain: scope.devices.mic_gain(),
+            strong_noise: scope.devices.strong_noise(),
+        });
         let join = ToWorker::Join {
             sfu_url: grant.url.to_string(),
             jwt: grant.jwt.clone(),
@@ -2241,9 +2261,9 @@ impl CallController {
             camera_device: scope.devices.camera.clone(),
             camera_on: scope.video && !portal_camera,
             volume: scope.devices.volume(),
-            auto_level: scope.devices.auto_level(),
-            mic_gain: scope.devices.mic_gain(),
-            strong_noise: scope.devices.strong_noise(),
+            auto_level: microphone.auto_level,
+            mic_gain: microphone.gain,
+            strong_noise: microphone.strong_noise,
             video_effect: own.effect,
             video_quality: quality,
         };
@@ -2401,15 +2421,25 @@ impl CallController {
     /// (ADR-0062) and strong noise suppression (ADR-0074) of the running or
     /// joining call. A gain over 400 percent or off the 5 percent step is
     /// refused. Only the newest value is applied. The
-    /// caller saves it for later calls. The value is kept even before the
-    /// call task watches it, which then applies it when it starts, so a value
-    /// set during the join replaces the saved one that the join sent.
+    /// caller saves it for later calls before it calls this. The value is
+    /// kept even before the call task watches it, which then applies it when
+    /// it starts, so a value set during the join replaces the saved one that
+    /// the join sent. A value set while no call holds the slot is kept too,
+    /// so a join that read the saved record before it gets it from here
+    /// (`video_asked`), also when the join claims the call later.
     pub fn set_microphone(&self, settings: MicSettings) -> Result<(), CallError> {
         if !valid_mic_gain(settings.gain) {
             return Err(CallError::InvalidValue);
         }
         let settings = Some(settings);
-        match &*self.inner.slot() {
+        let slot = self.inner.slot();
+        {
+            let mut asked = plain(&self.inner.asked_video);
+            asked.number += 1;
+            asked.microphone = settings;
+            asked.microphone_number = asked.number;
+        }
+        match &*slot {
             Slot::Running(run) => {
                 run.microphone.send_replace(settings);
                 Ok(())
@@ -2562,10 +2592,11 @@ impl CallController {
         }
     }
 
-    /// The number of the newest video effect asked for (ADR-0068). A join
-    /// reads it before it reads the saved call device record; an effect
-    /// asked after that then replaces the saved one, even when it was asked
-    /// before the join claimed the call (`JoinScope::video_asked`).
+    /// The number of the newest video effect, send resolution or microphone
+    /// settings asked for (ADR-0068, ADR-0070, ADR-0074). A join reads it
+    /// before it reads the saved call device record; a value asked after
+    /// that then replaces the saved one, even when it was asked before the
+    /// join claimed the call (`JoinScope::video_asked`).
     pub fn video_asked(&self) -> u64 {
         plain(&self.inner.asked_video).number
     }
@@ -7317,6 +7348,39 @@ mod tests {
         );
     }
 
+    /// GIVEN a join that read the saved record and waits (for consent)
+    /// before it claims the call WHEN microphone settings are asked then
+    /// THEN the claim starts the join's channel with them, so the Join and
+    /// the call task use them, not the record's older ones; settings asked
+    /// before the read are in the record and are not taken; a refused gain
+    /// changes nothing (ADR-0062, ADR-0074).
+    #[tokio::test]
+    async fn given_microphone_settings_asked_before_the_claim_then_the_join_takes_them() {
+        let calls = controller(FakeHost::new(true, None));
+        let room = room_id!("!r:example.org");
+        assert_eq!(
+            calls.set_microphone(mic_settings(false, 150)),
+            Err(CallError::NotInCall)
+        );
+        let read = calls.video_asked();
+        let standard = MicSettings {
+            auto_level: true,
+            gain: 200,
+            strong_noise: false,
+        };
+        assert_eq!(calls.set_microphone(standard), Err(CallError::NotInCall));
+        assert_eq!(
+            calls.set_microphone(mic_settings(true, 405)),
+            Err(CallError::InvalidValue)
+        );
+        let guard = calls.claim(room, read).unwrap();
+        assert_eq!(*guard.microphone.borrow(), Some(standard));
+        drop(guard);
+        // A join that read the record after them takes the record's.
+        let guard = calls.claim(room, calls.video_asked()).unwrap();
+        assert_eq!(*guard.microphone.borrow(), None);
+    }
+
     /// GIVEN a running call task WHEN the video effect changes THEN the
     /// worker gets each one as it is (ADR-0068); the worker decides whether
     /// it can run it.
@@ -7870,8 +7934,13 @@ mod tests {
                     }
                     std::thread::yield_now();
                 }
+                // The stop can come before the controller reads it at the
+                // start (`stopped_early`): the test then ends as idle at
+                // once, its `Leave` comes from the link's finish, and the
+                // channel is closed when this answer goes. Both orders must
+                // end idle, which the assertion below checks.
                 let answers = host.answers.lock().unwrap().clone().unwrap();
-                answers.try_send(FromWorker::Left).unwrap();
+                let _ = answers.try_send(FromWorker::Left);
             });
             let limit = device_test::TEST_LIMIT;
             run_device_test(
