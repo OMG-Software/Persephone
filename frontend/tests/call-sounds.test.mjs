@@ -238,6 +238,33 @@ test('GIVEN a ring WHEN the settings are not read yet, the ringtone is off or th
   assert.equal(ringWanted(0, true, true, false), false);
 });
 
+test('GIVEN an audio clock that moves between reads WHEN the ring repeats before its notes end THEN it keeps them and a stop reaches them', () => {
+  const { context, notes } = fakeAudio();
+  // Each read of the clock is 0.01 seconds later than the one before.
+  let clock = 10;
+  Object.defineProperty(context, 'currentTime', {
+    get() {
+      const now = clock;
+      clock += 0.01;
+      return now;
+    }
+  });
+  const timers = fakeTimers();
+  const sounds = new CallSounds(() => context, timers.every, timers.cancel);
+  sounds.startRing();
+  assert.equal(notes.length, RING_NOTES.length);
+  const lastEnd = notes.at(-1).stop;
+  const [{ run }] = timers.timers.values();
+  // A repeat after the end that an earlier reading gives, but before the
+  // notes' own end, schedules nothing.
+  clock = lastEnd - 0.005;
+  run();
+  assert.equal(notes.length, RING_NOTES.length);
+  const stopAt = clock;
+  sounds.stopRing();
+  assert.ok(notes.every((note) => note.stop === stopAt), 'the stop reaches every note');
+});
+
 test('GIVEN no Web Audio WHEN sounds play THEN nothing fails and the context is asked for once', () => {
   let asked = 0;
   const timers = fakeTimers();

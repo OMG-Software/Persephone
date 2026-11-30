@@ -159,13 +159,16 @@ export class CallSounds {
     return context;
   }
 
-  /** Plays `notes` and returns the ones that were scheduled. */
-  #play(notes: readonly Note[], volume: number): ToneOscillator[] {
+  /**
+   * Plays `notes` and returns the ones that were scheduled, with the audio
+   * clock reading that they start from.
+   */
+  #play(notes: readonly Note[], volume: number): { scheduled: ToneOscillator[]; at: number } {
     const scheduled: ToneOscillator[] = [];
     const context = this.#audio();
-    if (context === null) return scheduled;
+    if (context === null) return { scheduled, at: 0 };
+    const at = context.currentTime;
     try {
-      const at = context.currentTime;
       for (const note of notes) {
         const oscillator = context.createOscillator();
         const gain = context.createGain();
@@ -185,7 +188,7 @@ export class CallSounds {
     } catch {
       // A closed or broken context plays nothing.
     }
-    return scheduled;
+    return { scheduled, at };
   }
 
   /** Whether the ringtone plays now. */
@@ -204,9 +207,11 @@ export class CallSounds {
   #ringOnce(): void {
     const context = this.#audio();
     if (context === null || context.currentTime < this.#ringEnds) return;
-    const at = context.currentTime;
-    this.#ringNotes = this.#play(RING_NOTES, RING_VOLUME);
-    if (this.#ringNotes.length > 0) this.#ringEnds = at + RING_SECONDS;
+    // The end comes from the clock reading that the notes start from: the
+    // clock may move between two reads.
+    const { scheduled, at } = this.#play(RING_NOTES, RING_VOLUME);
+    this.#ringNotes = scheduled;
+    if (scheduled.length > 0) this.#ringEnds = at + RING_SECONDS;
   }
 
   /**
@@ -223,9 +228,11 @@ export class CallSounds {
     this.#ringEnds = Number.NEGATIVE_INFINITY;
     const context = this.#context;
     if (context === null || context === undefined) return;
+    // One clock reading for all notes, so they all stop at the same time.
+    const now = context.currentTime;
     for (const note of notes) {
       try {
-        note.stop(context.currentTime);
+        note.stop(now);
       } catch {
         // A note of a closed context is silent already.
       }
