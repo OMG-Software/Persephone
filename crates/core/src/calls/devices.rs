@@ -60,6 +60,10 @@ pub struct Selection {
     /// (ADR-0062). `None` is 100 percent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mic_gain: Option<u16>,
+    /// Strong noise suppression: RNNoise after WebRTC's own noise
+    /// suppression (ADR-0074). `None` is on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub strong_noise: Option<bool>,
     /// The own camera's video effect (ADR-0068). `None` is no effect.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub effect: Option<CallVideoEffect>,
@@ -229,6 +233,12 @@ impl Selection {
     /// The automatic microphone level to use: the saved one, else on.
     pub fn auto_level(&self) -> bool {
         self.auto_level.unwrap_or(true)
+    }
+
+    /// Strong noise suppression to use: the saved choice, else on
+    /// (ADR-0074).
+    pub fn strong_noise(&self) -> bool {
+        self.strong_noise.unwrap_or(true)
     }
 
     /// The manual microphone gain to use: the saved one, else 100 percent.
@@ -758,6 +768,7 @@ mod tests {
                 volume: Some(MAX_VOLUME_PERCENT),
                 auto_level: Some(false),
                 mic_gain: Some(MAX_MIC_GAIN_PERCENT),
+                strong_noise: Some(false),
                 effect: Some(CallVideoEffect {
                     background: CallBackground::Forest,
                     blur: 100,
@@ -863,6 +874,41 @@ mod tests {
         // Nothing set is not written, so an older build still reads it.
         let none = String::from_utf8(serde_json::to_vec(&Selection::default()).unwrap()).unwrap();
         assert!(!none.contains("auto_level") && !none.contains("mic_gain"));
+    }
+
+    /// GIVEN records with and without the noise suppression choice WHEN
+    /// read THEN a missing choice is strong, a saved one is kept, a value of
+    /// the wrong type is refused, and no choice is not written.
+    #[test]
+    fn given_saved_noise_suppression_then_it_is_read_or_strong() {
+        let old = parse(br#"{"recording":"a","playout":null,"auto_level":false}"#).unwrap();
+        assert_eq!((old.strong_noise, old.strong_noise()), (None, true));
+        let standard = parse(br#"{"recording":null,"playout":null,"strong_noise":false}"#).unwrap();
+        assert!(!standard.strong_noise());
+        for strong_noise in [false, true] {
+            let selection = Selection {
+                strong_noise: Some(strong_noise),
+                ..Selection::default()
+            };
+            assert_eq!(
+                parse(&serde_json::to_vec(&selection).unwrap()),
+                Ok(selection)
+            );
+        }
+        for bad in [
+            &br#"{"recording":null,"playout":null,"strong_noise":1}"#[..],
+            br#"{"recording":null,"playout":null,"strong_noise":"strong"}"#,
+            br#"{"recording":null,"playout":null,"strong_noise":null,"x":1}"#,
+        ] {
+            assert_eq!(
+                parse(bad),
+                Err(Unreadable),
+                "{:?}",
+                String::from_utf8_lossy(bad)
+            );
+        }
+        let none = String::from_utf8(serde_json::to_vec(&Selection::default()).unwrap()).unwrap();
+        assert!(!none.contains("strong_noise"));
     }
 
     /// GIVEN device IDs WHEN checked THEN empty, long and control IDs fail.

@@ -928,15 +928,21 @@ async fn call_volume(core: State<'_, CoreLink>, percent: u8) -> Result<CallStatu
 }
 
 /// Sets the automatic microphone level and the manual microphone gain, 0 to
-/// 400 percent in steps of 5, for the running call and later ones (ADR-0062).
-/// The core checks the range again.
+/// 400 percent in steps of 5 (ADR-0062), and strong noise suppression
+/// (ADR-0074), for the running call and later ones. The core checks the
+/// range again.
 #[tauri::command]
 async fn call_microphone(
     core: State<'_, CoreLink>,
     auto_level: bool,
     gain: u16,
+    strong_noise: bool,
 ) -> Result<CallStatus, String> {
-    let call = Call::CallMicrophone { auto_level, gain };
+    let call = Call::CallMicrophone {
+        auto_level,
+        gain,
+        strong_noise,
+    };
     if !call_video_within_limits(&call) {
         return Err(INVALID_ARGUMENT.to_string());
     }

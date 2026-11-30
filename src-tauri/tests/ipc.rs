@@ -575,6 +575,7 @@ impl CoreTransport for FakeCore {
                 "volume": 100,
                 "autoLevel": true,
                 "micGain": 100,
+                "strongNoise": true,
                 "effect": {"background": "none", "blur": 50, "filter": "none"},
                 "mirror": false,
                 "backgroundEffects": false
@@ -1246,13 +1247,16 @@ fn given_the_call_window_then_it_sets_the_microphone_gain() {
     let window = create_call_window(&app).unwrap();
     let invoke = |args| invoke_on(&window, "call_microphone", app_origin(), args);
     let before = core.calls.load(Ordering::SeqCst);
-    assert!(invoke(serde_json::json!({"autoLevel": false, "gain": 250})).is_ok());
+    assert!(
+        invoke(serde_json::json!({"autoLevel": false, "gain": 250, "strongNoise": false})).is_ok()
+    );
     assert_eq!(core.calls.load(Ordering::SeqCst), before + 1, "relayed");
     for args in [
-        serde_json::json!({"autoLevel": false, "gain": 401}),
-        serde_json::json!({"autoLevel": false, "gain": 7}),
-        serde_json::json!({"autoLevel": false, "gain": -5}),
-        serde_json::json!({"gain": 100}),
+        serde_json::json!({"autoLevel": false, "gain": 401, "strongNoise": true}),
+        serde_json::json!({"autoLevel": false, "gain": 7, "strongNoise": true}),
+        serde_json::json!({"autoLevel": false, "gain": -5, "strongNoise": true}),
+        serde_json::json!({"autoLevel": false, "gain": 100}),
+        serde_json::json!({"gain": 100, "strongNoise": true}),
     ] {
         assert!(invoke(args.clone()).is_err(), "{args} refused");
     }
@@ -2374,15 +2378,16 @@ fn given_call_commands_then_bounded_arguments_cross_and_replies_are_checked() {
         invoke("call_volume", serde_json::json!({"percent": 101})).unwrap_err(),
         "invalid_argument"
     );
-    // The microphone settings: a flag and a gain of 0 to 400 percent in
-    // steps of 5. A wrong type never reaches the core; a gain of the right
-    // type but off the range or the step is refused by the host (ADR-0062).
+    // The microphone settings: a flag, a gain of 0 to 400 percent in steps
+    // of 5 (ADR-0062) and the noise flag (ADR-0074). A wrong type never
+    // reaches the core; a gain of the right type but off the range or the
+    // step is refused by the host.
     let before_microphone = core.calls.load(Ordering::SeqCst);
     for gain in [0, 5, 100, 395, 400] {
         assert_eq!(
             invoke(
                 "call_microphone",
-                serde_json::json!({"autoLevel": false, "gain": gain})
+                serde_json::json!({"autoLevel": false, "gain": gain, "strongNoise": gain % 2 == 0})
             )
             .unwrap()["phase"],
             "active",
@@ -2395,14 +2400,17 @@ fn given_call_commands_then_bounded_arguments_cross_and_replies_are_checked() {
         "each valid change reached the core"
     );
     for args in [
-        serde_json::json!({"autoLevel": "yes", "gain": 100}),
-        serde_json::json!({"autoLevel": 1, "gain": 100}),
-        serde_json::json!({"autoLevel": true, "gain": "100"}),
-        serde_json::json!({"autoLevel": true, "gain": -5}),
-        serde_json::json!({"autoLevel": true, "gain": 65536}),
-        serde_json::json!({"autoLevel": true, "gain": 100.5}),
-        serde_json::json!({"autoLevel": true}),
-        serde_json::json!({"gain": 100}),
+        serde_json::json!({"autoLevel": "yes", "gain": 100, "strongNoise": true}),
+        serde_json::json!({"autoLevel": 1, "gain": 100, "strongNoise": true}),
+        serde_json::json!({"autoLevel": true, "gain": "100", "strongNoise": true}),
+        serde_json::json!({"autoLevel": true, "gain": -5, "strongNoise": true}),
+        serde_json::json!({"autoLevel": true, "gain": 65536, "strongNoise": true}),
+        serde_json::json!({"autoLevel": true, "gain": 100.5, "strongNoise": true}),
+        serde_json::json!({"autoLevel": true, "gain": 100, "strongNoise": "strong"}),
+        serde_json::json!({"autoLevel": true, "gain": 100, "strongNoise": 1}),
+        serde_json::json!({"autoLevel": true, "gain": 100}),
+        serde_json::json!({"autoLevel": true, "strongNoise": true}),
+        serde_json::json!({"gain": 100, "strongNoise": true}),
         serde_json::json!({}),
     ] {
         assert!(invoke("call_microphone", args.clone()).is_err(), "{args}");
@@ -2411,7 +2419,7 @@ fn given_call_commands_then_bounded_arguments_cross_and_replies_are_checked() {
         assert_eq!(
             invoke(
                 "call_microphone",
-                serde_json::json!({"autoLevel": true, "gain": gain})
+                serde_json::json!({"autoLevel": true, "gain": gain, "strongNoise": true})
             )
             .unwrap_err(),
             "invalid_argument",

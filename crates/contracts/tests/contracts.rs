@@ -861,6 +861,7 @@ fn call_devices_use_camel_case_and_reject_unknown_fields() {
         volume: 40,
         auto_level: false,
         mic_gain: 250,
+        strong_noise: false,
         effect: persephone_contracts::CallVideoEffect {
             background: persephone_contracts::CallBackground::Blur,
             blur: 70,
@@ -885,6 +886,7 @@ fn call_devices_use_camel_case_and_reject_unknown_fields() {
             "volume": 40,
             "autoLevel": false,
             "micGain": 250,
+            "strongNoise": false,
             "effect": {"background": "blur", "blur": 70, "filter": "brighten"},
             "mirror": true,
             "videoQuality": "1080p",
@@ -902,8 +904,9 @@ fn call_devices_use_camel_case_and_reject_unknown_fields() {
     let mut without = json.clone();
     without.as_object_mut().unwrap().remove("cameras");
     assert!(serde_json::from_value::<persephone_contracts::CallDevices>(without).is_err());
-    // The effect fields are required (ADR-0068).
-    for field in ["effect", "mirror", "backgroundEffects"] {
+    // The effect fields (ADR-0068) and the noise suppression choice
+    // (ADR-0074) are required; the choice is a boolean.
+    for field in ["effect", "mirror", "backgroundEffects", "strongNoise"] {
         let mut without = json.clone();
         without.as_object_mut().unwrap().remove(field);
         assert!(

@@ -132,6 +132,7 @@ pub fn status(state: &CallState) -> CallStatus {
             mirror: *mirror,
             auto_level: microphone.auto_level,
             mic_gain: microphone.gain,
+            strong_noise: microphone.strong_noise,
         },
         CallState::Ended { room_id, reason } => CallStatus {
             phase: CallPhase::Ended,
@@ -500,6 +501,7 @@ mod tests {
             microphone: MicSettings {
                 auto_level: false,
                 gain: 250,
+                strong_noise: false,
             },
         };
         let refused = join_reply(CallError::Declined, &CallState::Idle);
@@ -514,6 +516,7 @@ mod tests {
         assert_eq!(busy.volume, 30);
         assert!(!busy.auto_level);
         assert_eq!(busy.mic_gain, 250);
+        assert!(!busy.strong_noise);
         assert_eq!(busy.join_error, Some(CallJoinError::AlreadyInCall));
 
         let ended = CallState::Ended {
@@ -536,6 +539,8 @@ mod tests {
         assert_eq!(CallStatus::idle().mic_gain, 100);
         assert_eq!(MicSettings::default().gain, 100);
         assert!(MicSettings::default().auto_level);
+        assert!(CallStatus::idle().strong_noise);
+        assert!(MicSettings::default().strong_noise);
         let joining = status(&CallState::Joining {
             room_id: room.clone(),
         });
@@ -577,6 +582,7 @@ mod tests {
             microphone: MicSettings {
                 auto_level: false,
                 gain: 250,
+                strong_noise: false,
             },
         });
         assert!(active.ring_declined);
@@ -601,6 +607,7 @@ mod tests {
         assert_eq!(CALL_VIDEO_TILES_MAX, 6);
         assert!(!active.auto_level);
         assert_eq!(active.mic_gain, 250);
+        assert!(!active.strong_noise);
         assert_eq!(active.phase, CallPhase::Active);
         assert_eq!(active.participants.len(), CALL_PARTICIPANTS_MAX);
         assert_eq!(active.participants[0].user_id, "@a:example.org");

@@ -22,7 +22,7 @@ pub use stats::{
     VideoReceiveStats, VideoSendStats,
 };
 
-pub const VERSION: u8 = 16;
+pub const VERSION: u8 = 17;
 pub const MAX_MESSAGE_BYTES: usize = 64 * 1024;
 /// Longest diagnostic record target (ADR-0058).
 pub const MAX_DIAGNOSTIC_TARGET_BYTES: usize = 64;
@@ -507,6 +507,9 @@ pub enum ToWorker {
         /// processing: 0 to [`MAX_MIC_GAIN_PERCENT`] in steps of
         /// [`MIC_GAIN_STEP_PERCENT`] (ADR-0062).
         mic_gain: u16,
+        /// Whether strong noise suppression (RNNoise after WebRTC's own
+        /// noise suppression) is on (ADR-0074).
+        strong_noise: bool,
         /// The own camera's video effect (ADR-0068).
         video_effect: VideoEffect,
         /// The most the own camera sends (ADR-0070).
@@ -582,12 +585,13 @@ pub enum ToWorker {
         percent: u8,
     },
     /// Set the automatic microphone level and the manual microphone gain of
-    /// the running call (ADR-0062). The gain applies at once. A gain over
-    /// the limit or off the step is refused with the whole message. No
-    /// answer.
+    /// the running call (ADR-0062), and strong noise suppression (ADR-0074).
+    /// They apply at once. A gain over the limit or off the step is refused
+    /// with the whole message. No answer.
     SetMicrophone {
         auto_level: bool,
         mic_gain: u16,
+        strong_noise: bool,
     },
     /// Start or stop sending [`FromWorker::Diagnostic`] records (ADR-0058).
     /// Off when the worker starts. No answer.
@@ -678,6 +682,7 @@ impl std::fmt::Debug for ToWorker {
                 volume,
                 auto_level,
                 mic_gain,
+                strong_noise,
                 video_effect,
                 video_quality,
             } => f
@@ -695,6 +700,7 @@ impl std::fmt::Debug for ToWorker {
                 .field("volume", volume)
                 .field("auto_level", auto_level)
                 .field("mic_gain", mic_gain)
+                .field("strong_noise", strong_noise)
                 .field("video_effect", video_effect)
                 .field("video_quality", video_quality)
                 .finish(),
@@ -739,10 +745,12 @@ impl std::fmt::Debug for ToWorker {
             Self::SetMicrophone {
                 auto_level,
                 mic_gain,
+                strong_noise,
             } => f
                 .debug_struct("SetMicrophone")
                 .field("auto_level", auto_level)
                 .field("mic_gain", mic_gain)
+                .field("strong_noise", strong_noise)
                 .finish(),
             Self::SetVolume { percent } => f
                 .debug_struct("SetVolume")
@@ -1500,6 +1508,7 @@ impl ToWorker {
                 volume,
                 auto_level,
                 mic_gain,
+                strong_noise,
                 video_effect,
                 video_quality,
             } => {
@@ -1522,6 +1531,7 @@ impl ToWorker {
                 out.push(*volume);
                 out.push(u8::from(*auto_level));
                 out.extend_from_slice(&mic_gain.to_be_bytes());
+                out.push(u8::from(*strong_noise));
                 out.extend_from_slice(&video_effect.to_bytes());
                 out.push(*video_quality as u8);
             }
@@ -1606,10 +1616,12 @@ impl ToWorker {
             Self::SetMicrophone {
                 auto_level,
                 mic_gain,
+                strong_noise,
             } => {
                 out.push(TO_SET_MICROPHONE);
                 out.push(u8::from(*auto_level));
                 out.extend_from_slice(&mic_gain.to_be_bytes());
+                out.push(u8::from(*strong_noise));
             }
             Self::SetDiagnostics { on } => {
                 out.push(TO_SET_DIAGNOSTICS);
@@ -1690,6 +1702,7 @@ impl ToWorker {
                     volume: reader.volume()?,
                     auto_level: reader.bool()?,
                     mic_gain: reader.mic_gain()?,
+                    strong_noise: reader.bool()?,
                     video_effect: reader.video_effect()?,
                     video_quality: reader.video_quality()?,
                 }
@@ -1779,6 +1792,7 @@ impl ToWorker {
             TO_SET_MICROPHONE => Self::SetMicrophone {
                 auto_level: reader.bool()?,
                 mic_gain: reader.mic_gain()?,
+                strong_noise: reader.bool()?,
             },
             TO_SET_DIAGNOSTICS => Self::SetDiagnostics { on: reader.bool()? },
             TO_TEST_DEVICE => {
@@ -2412,6 +2426,7 @@ mod tests {
             volume: 65,
             auto_level: false,
             mic_gain: 250,
+            strong_noise: false,
             video_effect: VideoEffect {
                 background: Background::Blur(BlurStrength::new(40).expect("valid")),
                 filter: ColourFilter::Warm,
@@ -2442,6 +2457,7 @@ mod tests {
             volume: MAX_VOLUME_PERCENT,
             auto_level: true,
             mic_gain: DEFAULT_MIC_GAIN_PERCENT,
+            strong_noise: true,
             video_effect: VideoEffect::NONE,
             video_quality: VideoQuality::Auto,
         }
@@ -3163,6 +3179,7 @@ mod tests {
             volume: MAX_VOLUME_PERCENT,
             auto_level: true,
             mic_gain: DEFAULT_MIC_GAIN_PERCENT,
+            strong_noise: true,
             video_effect: VideoEffect::NONE,
             video_quality: VideoQuality::Auto,
         }
@@ -3616,7 +3633,7 @@ mod tests {
     /// 640x360 at 15 per second.
     #[test]
     fn given_tiles_when_limits_asked_then_screen_differs_from_camera() {
-        assert_eq!((VIDEO_TILES, SCREEN_TILE, VERSION), (6, 5, 16));
+        assert_eq!((VIDEO_TILES, SCREEN_TILE, VERSION), (6, 5, 17));
         assert_eq!(MAX_SCREEN_BYTES, 3_686_400);
         assert_eq!(MAX_SCREEN_PIXELS, 921_600);
         for tile in 0..SCREEN_TILE {
@@ -3957,6 +3974,7 @@ mod tests {
                 volume: 0,
                 auto_level: true,
                 mic_gain: DEFAULT_MIC_GAIN_PERCENT,
+                strong_noise: true,
                 video_effect: VideoEffect::NONE,
                 video_quality: VideoQuality::Auto,
             }
@@ -4122,13 +4140,13 @@ mod tests {
         );
     }
 
-    /// GIVEN a message of the previous wire versions (6 to 15)
+    /// GIVEN a message of the previous wire versions (6 to 16)
     /// WHEN it is decoded in either direction
     /// THEN the version is refused.
     #[test]
     fn given_older_wire_versions_when_decoded_then_they_are_refused() {
-        assert_eq!(VERSION, 16);
-        for old in [6, 7, 8, 9, 10, 11, 12, 13, 14, 15] {
+        assert_eq!(VERSION, 17);
+        for old in [6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16] {
             assert_eq!(
                 ToWorker::decode(&[old, TO_LEAVE]),
                 Err(DecodeError::UnknownVersion)
@@ -4186,9 +4204,10 @@ mod tests {
             panic!("join decodes");
         };
         assert_eq!(volume, 65);
-        // The volume, the automatic level flag, the two gain bytes, the three
-        // effect bytes and the quality byte end it.
-        let at = body.len() - 8;
+        // The volume, the automatic level flag, the two gain bytes, the
+        // strong noise flag, the three effect bytes and the quality byte end
+        // it.
+        let at = body.len() - 9;
         assert_eq!(body[at], volume, "the offset names the volume byte");
         body[at] = MAX_VOLUME_PERCENT + 1;
         assert_eq!(ToWorker::decode(&body), Err(DecodeError::InvalidValue));
@@ -4202,44 +4221,53 @@ mod tests {
     fn given_microphone_settings_when_decoded_then_they_are_bounded() {
         let invalid = Err(DecodeError::InvalidValue);
         for gain in [0, 5, 100, 395, MAX_MIC_GAIN_PERCENT] {
-            let message = ToWorker::SetMicrophone {
-                auto_level: gain % 2 == 0,
-                mic_gain: gain,
-            };
-            assert_eq!(ToWorker::decode(&message.encode()), Ok(message));
+            for strong_noise in [false, true] {
+                let message = ToWorker::SetMicrophone {
+                    auto_level: gain % 2 == 0,
+                    mic_gain: gain,
+                    strong_noise,
+                };
+                assert_eq!(ToWorker::decode(&message.encode()), Ok(message));
+            }
         }
         let [high, low] = 250_u16.to_be_bytes();
         assert_eq!(
-            ToWorker::decode(&[VERSION, TO_SET_MICROPHONE, 1, high, low]),
+            ToWorker::decode(&[VERSION, TO_SET_MICROPHONE, 1, high, low, 0]),
             Ok(ToWorker::SetMicrophone {
                 auto_level: true,
-                mic_gain: 250
+                mic_gain: 250,
+                strong_noise: false,
             })
         );
         for gain in [401_u16, 405, 7, 101, 1000, u16::MAX] {
             let [high, low] = gain.to_be_bytes();
             assert_eq!(
-                ToWorker::decode(&[VERSION, TO_SET_MICROPHONE, 1, high, low]),
+                ToWorker::decode(&[VERSION, TO_SET_MICROPHONE, 1, high, low, 1]),
                 invalid,
                 "{gain}"
             );
         }
         assert_eq!(
-            ToWorker::decode(&[VERSION, TO_SET_MICROPHONE, 2, 0, 100]),
+            ToWorker::decode(&[VERSION, TO_SET_MICROPHONE, 2, 0, 100, 1]),
             invalid
         );
         assert_eq!(
-            ToWorker::decode(&[VERSION, TO_SET_MICROPHONE, 1, 0]),
+            ToWorker::decode(&[VERSION, TO_SET_MICROPHONE, 1, 0, 100, 2]),
+            invalid
+        );
+        assert_eq!(
+            ToWorker::decode(&[VERSION, TO_SET_MICROPHONE, 1, 0, 100]),
             Err(DecodeError::Truncated)
         );
         assert_eq!(
-            ToWorker::decode(&[VERSION, TO_SET_MICROPHONE, 1, 0, 100, 0]),
+            ToWorker::decode(&[VERSION, TO_SET_MICROPHONE, 1, 0, 100, 1, 0]),
             Err(DecodeError::TrailingBytes)
         );
         // A Join with a gain over the limit is refused as a whole. The gain
-        // comes before the three effect bytes and the quality byte.
+        // comes before the strong noise flag, the three effect bytes and the
+        // quality byte.
         let mut body = join().encode().to_vec();
-        let end = body.len() - 4;
+        let end = body.len() - 5;
         body[end - 2..end].copy_from_slice(&405_u16.to_be_bytes());
         assert_eq!(ToWorker::decode(&body), invalid);
         body[end - 2..end].copy_from_slice(&MAX_MIC_GAIN_PERCENT.to_be_bytes());
@@ -4250,6 +4278,17 @@ mod tests {
                 ..
             })
         ));
+        // The strong noise flag of a Join round-trips; any byte other than 0
+        // or 1 refuses the whole Join.
+        for (byte, strong) in [(0, false), (1, true)] {
+            body[end] = byte;
+            assert!(matches!(
+                ToWorker::decode(&body),
+                Ok(ToWorker::Join { strong_noise, .. }) if strong_noise == strong
+            ));
+        }
+        body[end] = 2;
+        assert_eq!(ToWorker::decode(&body), invalid);
         assert!(valid_mic_gain(0) && valid_mic_gain(400));
         assert!(!valid_mic_gain(2) && !valid_mic_gain(405));
     }
