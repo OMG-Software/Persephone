@@ -894,17 +894,21 @@ fn given_a_saved_theme_then_the_profile_reads_it_back() {
 }
 
 /// GIVEN messages from another member that the push rules notify of WHEN
-/// desktop notifications are off THEN nothing waits to be shown; WHEN they
-/// are turned on THEN a notification waits with the room's and sender's
-/// names, never the message text.
+/// desktop notifications are off THEN nothing waits to be shown, and only
+/// the taskbar flash, on by default, waits, with no names (ADR-0073); WHEN
+/// they are turned on THEN a notification waits with the room's and
+/// sender's names, never the message text.
 #[test]
 fn given_desktop_notifications_then_only_names_wait_to_be_shown() {
     let server = Homeserver::start(None);
     let dir = TempDir::new().unwrap();
     let core = signed_in(&server, dir.path(), Answers::new());
-    // A few rounds with notifications off.
-    std::thread::sleep(Duration::from_millis(1500));
+    // A few rounds with desktop notifications off.
+    wait_for("a taskbar flash", || core.pending_alert().is_some());
     assert_eq!(core.pending_toast(), None);
+    let (room, sender, alert) = core.pending_alert().unwrap();
+    assert!(alert.flash && !alert.toast && !alert.names);
+    assert_eq!((room.as_str(), sender.as_str()), ("", ""));
     assert_eq!(
         call(
             &core,
@@ -924,6 +928,7 @@ fn given_desktop_notifications_then_only_names_wait_to_be_shown() {
     assert_eq!(room, "Plans");
     assert_eq!(sender, BOB);
     assert!(!room.contains("launch") && !sender.contains("launch"));
+    assert!(core.pending_alert().unwrap().2.flash);
 }
 
 fn security(core: &Core) -> SecurityStatus {

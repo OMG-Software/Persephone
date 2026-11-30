@@ -3,8 +3,8 @@
 
 use persephone_core_protocol::{Call, ErrorCode, Event, MAX_CALL_SOUND_LEVEL, MAX_ROOM_ID_BYTES};
 use persephone_desktop::{
-    BAND_PREFIX_BYTES, CALL_WINDOW, MAIN_WINDOW, Subscriptions, VIDEO_PREFIX_BYTES, configure,
-    context,
+    BAND_PREFIX_BYTES, CALL_WINDOW, MAIN_WINDOW, Notice, Subscriptions, VIDEO_PREFIX_BYTES,
+    attention, configure, context,
     core_link::{Band, CoreError, CoreLink, CoreTransport, Video},
     create_call_window, create_main_window, reset_subscriptions,
 };
@@ -531,7 +531,7 @@ impl CoreTransport for FakeCore {
                 "idleLockMinutes": 0, "notificationNames": true, "loadRoomPictures": false,
                 "captureProtection": self.capture_protection.load(Ordering::SeqCst),
                 "timelineEvents": all_timeline_events(),
-                "theme": "red", "sharePresence": true, "presence": "online"
+                "theme": "red", "sharePresence": true, "presence": "online", "flashTaskbar": true, "ringSound": true, "callTones": true
             })),
             Call::SetAccountSettings { settings } => match settings.enter_sends {
                 true => Ok(serde_json::Value::Null),
@@ -3099,7 +3099,7 @@ fn given_room_account_and_profile_commands_then_bounded_arguments_cross() {
             "interfaceTextPercent": 100, "desktopNotifications": false,
             "sendTyping": false, "sendReadReceipts": false, "idleLockMinutes": 0,
             "notificationNames": true, "loadRoomPictures": false, "captureProtection": true, "timelineEvents": all_timeline_events(),
-            "theme": theme, "sharePresence": true, "presence": "online"}})
+            "theme": theme, "sharePresence": true, "presence": "online", "flashTaskbar": true, "ringSound": true, "callTones": true}})
     };
     let settings = |enter_sends: bool| settings_with(enter_sends, "orange");
     assert_eq!(
@@ -3553,44 +3553,67 @@ fn given_a_notification_event_then_only_the_toaster_sees_it() {
     .unwrap();
     // Before a toaster is set, only the latest notification is kept, and
     // shown once it is.
+    let message = |room: &str, sender: &str| Event::Notification {
+        room: room.into(),
+        sender: sender.into(),
+        call: false,
+        toast: true,
+        flash: false,
+    };
     for room in ["Earlier", "Plans"] {
-        subscriptions.dispatch(Event::Notification {
-            room: room.into(),
-            sender: "Bob".into(),
-            call: false,
-        });
+        subscriptions.dispatch(message(room, "Bob"));
     }
-    let toasts: Arc<Mutex<Vec<(String, String, bool)>>> = Arc::default();
-    let shown = toasts.clone();
-    subscriptions.set_toaster(Box::new(move |room, sender, call| {
-        shown
-            .lock()
-            .unwrap()
-            .push((room.into(), sender.into(), call));
+    let notices: Arc<Mutex<Vec<Notice>>> = Arc::default();
+    let shown = notices.clone();
+    subscriptions.set_toaster(Box::new(move |notice| {
+        shown.lock().unwrap().push(notice.clone());
     }));
-    subscriptions.dispatch(Event::Notification {
-        room: "Later".into(),
-        sender: "Ann".into(),
-        call: false,
-    });
-    subscriptions.dispatch(Event::Notification {
-        room: "x".repeat(513),
-        sender: "Bob".into(),
-        call: false,
-    });
+    subscriptions.dispatch(message("Later", "Ann"));
+    // A name over the limit drops the whole notification.
+    subscriptions.dispatch(message(&"x".repeat(513), "Bob"));
     subscriptions.dispatch(Event::Notification {
         room: String::new(),
         sender: "Cy".into(),
         call: true,
+        toast: true,
+        flash: true,
     });
+    // GIVEN a flash with no desktop notification WHEN it carries names
+    // THEN the names are dropped (ADR-0073); WHEN it asks for neither THEN
+    // nothing is shown.
+    subscriptions.dispatch(Event::Notification {
+        room: "Plans".into(),
+        sender: "Bob".into(),
+        call: false,
+        toast: false,
+        flash: true,
+    });
+    subscriptions.dispatch(Event::Notification {
+        room: "Plans".into(),
+        sender: "Bob".into(),
+        call: false,
+        toast: false,
+        flash: false,
+    });
+    let notice = |room: &str, sender: &str, call: bool, toast: bool, flash: bool| Notice {
+        room: room.into(),
+        sender: sender.into(),
+        call,
+        toast,
+        flash,
+    };
     assert_eq!(
-        *toasts.lock().unwrap(),
+        *notices.lock().unwrap(),
         vec![
-            ("Plans".to_owned(), "Bob".to_owned(), false),
-            ("Later".to_owned(), "Ann".to_owned(), false),
-            (String::new(), "Cy".to_owned(), true)
+            notice("Plans", "Bob", false, true, false),
+            notice("Later", "Ann", false, true, false),
+            notice("", "Cy", true, true, true),
+            notice("", "", false, false, true),
         ]
     );
+    // A call asks for attention until the focus, a message briefly.
+    assert_eq!(attention(true), tauri::UserAttentionType::Critical);
+    assert_eq!(attention(false), tauri::UserAttentionType::Informational);
     assert!(
         delivered.lock().unwrap().is_empty(),
         "no page channel was told"
@@ -4651,7 +4674,7 @@ fn given_account_settings_then_capture_protection_follows_only_successful_calls(
             "notificationNames": true, "loadRoomPictures": false,
             "captureProtection": capture_protection,
             "timelineEvents": all_timeline_events(),
-            "theme": "orange", "sharePresence": true, "presence": "online"}})
+            "theme": "orange", "sharePresence": true, "presence": "online", "flashTaskbar": true, "ringSound": true, "callTones": true}})
     };
     assert!(invoke("set_account_settings", saved(true, false)).is_ok());
     assert!(!capture.wanted());

@@ -31,6 +31,7 @@
     type ShownRing
   } from './calls';
   import { CALL_WINDOW_UNAVAILABLE_TEXT, CallWindowOpener } from './callWindow.ts';
+  import { CallSounds, partyChange } from './callSounds.ts';
   import { resettable, storeText, unlockable } from './storeText.ts';
   import RoomTools from './RoomTools.svelte';
   import ConnectionHealth from './ConnectionHealth.svelte';
@@ -1012,6 +1013,26 @@
   let ringsRunning = false;
   let ringsAgain = false;
   let ringDevicesAsked = false;
+
+  // The ringtone and the call tones (ADR-0073): local sounds on the system's
+  // default output, made in code. None plays while deafened.
+  const callSounds = new CallSounds();
+  $effect(() => {
+    if (rings.length > 0 && settings.ringSound && !callState.deafened) callSounds.startRing();
+    else callSounds.stopRing();
+  });
+  $effect(() => () => callSounds.stopRing());
+  // The call status the tones compared last. Not reactive: only a new status
+  // runs the check.
+  let tonesBefore: CallStatus | null = null;
+  $effect(() => {
+    const now = callState;
+    const change = partyChange(tonesBefore, now);
+    tonesBefore = now;
+    if (change !== null && untrack(() => settings.callTones) && !now.deafened) {
+      callSounds.tone(change, Date.now());
+    }
+  });
 
   async function refreshRings() {
     if (ringsRunning) {

@@ -79,7 +79,10 @@ test('GIVEN an account whose settings have not loaded THEN Enter sends, sizes ar
     },
     theme: 'orange',
     sharePresence: true,
-    presence: 'online'
+    presence: 'online',
+    flashTaskbar: true,
+    ringSound: true,
+    callTones: true
   });
 });
 

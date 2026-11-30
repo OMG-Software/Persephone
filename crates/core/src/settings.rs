@@ -45,6 +45,9 @@ struct Stored {
     share_presence: bool,
     /// Kept as any value, read by [`presence`], like the theme.
     presence: Value,
+    flash_taskbar: bool,
+    ring_sound: bool,
+    call_tones: bool,
 }
 
 impl Default for Stored {
@@ -73,6 +76,9 @@ impl From<AccountSettings> for Stored {
             theme: serde_json::to_value(settings.theme).unwrap_or(Value::Null),
             share_presence: settings.share_presence,
             presence: serde_json::to_value(settings.presence).unwrap_or(Value::Null),
+            flash_taskbar: settings.flash_taskbar,
+            ring_sound: settings.ring_sound,
+            call_tones: settings.call_tones,
         }
     }
 }
@@ -123,6 +129,9 @@ impl From<Stored> for AccountSettings {
             theme: theme(&stored.theme),
             share_presence: stored.share_presence,
             presence: presence(&stored.presence),
+            flash_taskbar: stored.flash_taskbar,
+            ring_sound: stored.ring_sound,
+            call_tones: stored.call_tones,
         };
         if settings.idle_lock_minutes > persephone_contracts::IDLE_LOCK_MINUTES_MAX {
             settings.idle_lock_minutes = defaults.idle_lock_minutes;
@@ -203,9 +212,24 @@ mod tests {
             theme: Theme::Blue,
             share_presence: false,
             presence: PresenceStatus::Unavailable,
+            flash_taskbar: false,
+            ring_sound: false,
+            call_tones: false,
         };
         let bytes = serde_json::to_vec(&Stored::from(changed)).unwrap();
         assert_eq!(decode(&bytes), changed);
+    }
+
+    /// GIVEN a record saved before ADR-0073 WHEN read THEN the taskbar
+    /// flash, the ringtone and the call tones take their defaults (on), and
+    /// the saved settings keep their values.
+    #[test]
+    fn given_a_record_without_the_alert_switches_then_they_are_on() {
+        let read = decode(br#"{"desktop_notifications":true,"notification_names":false}"#);
+        assert!(read.flash_taskbar && read.ring_sound && read.call_tones);
+        assert!(read.desktop_notifications && !read.notification_names);
+        let off = decode(br#"{"flash_taskbar":false,"ring_sound":false,"call_tones":false}"#);
+        assert!(!off.flash_taskbar && !off.ring_sound && !off.call_tones);
     }
 
     /// GIVEN stored timeline switches that are partial, damaged, or from

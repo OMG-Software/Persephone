@@ -84,6 +84,7 @@ export function phoneNumber(country: string, number: string): { country: string;
 /** How each notification level is described; `custom` is read only. */
 export const notificationLevelText: Record<NotificationLevel, string> = {
   all: 'All messages',
+  one_to_one: 'All messages in one-to-one chats, and mentions and keywords elsewhere',
   mentions: 'Mentions and keywords only',
   none: 'Nothing',
   custom: 'Set differently for different kinds of room by another app'

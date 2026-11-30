@@ -190,9 +190,10 @@ struct Notifications {
     modules_changed: bool,
     /// The diagnostic log was turned on or off since the last notification.
     diagnostics_changed: bool,
-    /// The latest desktop notification waiting to be sent (ADR-0022): room
-    /// and sender names. A newer one replaces it.
-    toast: Option<(String, String)>,
+    /// The latest notification waiting to be sent (ADR-0022, ADR-0073): room
+    /// and sender names, and whether to show it and flash the taskbar. A
+    /// newer one replaces it.
+    toast: Option<(String, String, notifications::Alert)>,
     /// The waiting desktop notification is for an incoming call (ADR-0052).
     toast_call: bool,
     /// The incoming call rings changed since the last notification.
@@ -442,16 +443,16 @@ impl SessionListener for Hub {
         }
     }
 
-    fn notify(&self, room: &str, sender: &str) {
+    fn notify(&self, room: &str, sender: &str, alert: notifications::Alert) {
         let mut notifications = lock(&self.notifications);
-        notifications.toast = Some((room.to_owned(), sender.to_owned()));
+        notifications.toast = Some((room.to_owned(), sender.to_owned(), alert));
         notifications.toast_call = false;
         self.changed.notify_all();
     }
 
-    fn notify_call(&self, room: &str, sender: &str) {
+    fn notify_call(&self, room: &str, sender: &str, alert: notifications::Alert) {
         let mut notifications = lock(&self.notifications);
-        notifications.toast = Some((room.to_owned(), sender.to_owned()));
+        notifications.toast = Some((room.to_owned(), sender.to_owned(), alert));
         notifications.toast_call = true;
         self.changed.notify_all();
     }
@@ -4149,8 +4150,19 @@ impl Core {
     }
 
     /// The desktop notification waiting to be sent: room and sender names
-    /// (for tests).
+    /// (for tests). A waiting taskbar flash with no desktop notification is
+    /// not one (ADR-0073).
     pub fn pending_toast(&self) -> Option<(String, String)> {
+        lock(&self.hub.notifications)
+            .toast
+            .as_ref()
+            .filter(|(_, _, alert)| alert.toast)
+            .map(|(room, sender, _)| (room.clone(), sender.clone()))
+    }
+
+    /// The notification waiting to be sent, with what the UI does for it
+    /// (for tests; ADR-0022, ADR-0073).
+    pub fn pending_alert(&self) -> Option<(String, String, notifications::Alert)> {
         lock(&self.hub.notifications).toast.clone()
     }
 
@@ -4280,10 +4292,12 @@ impl Core {
         let toast = notifications
             .toast
             .take()
-            .map(|(room, sender)| Event::Notification {
+            .map(|(room, sender, alert)| Event::Notification {
                 room,
                 sender,
                 call: for_call,
+                toast: alert.toast,
+                flash: alert.flash,
             });
         let rooms = std::mem::take(&mut notifications.pending);
         Some(
@@ -4777,23 +4791,29 @@ mod tests {
     #[test]
     fn given_a_call_notification_then_the_event_is_marked_as_a_call() {
         let core = Core::default();
-        SessionListener::notify_call(&*core.hub, "", "");
+        let shown = notifications::Alert::of(true, true, false).unwrap();
+        let flash = notifications::Alert::of(false, true, true).unwrap();
+        SessionListener::notify_call(&*core.hub, "", "", flash);
         assert_eq!(
             core.take_events(),
             Some(vec![Event::Notification {
                 room: String::new(),
                 sender: String::new(),
                 call: true,
+                toast: false,
+                flash: true,
             }])
         );
-        SessionListener::notify_call(&*core.hub, "Plans", "Bob");
-        SessionListener::notify(&*core.hub, "Plans", "Bob");
+        SessionListener::notify_call(&*core.hub, "Plans", "Bob", shown);
+        SessionListener::notify(&*core.hub, "Plans", "Bob", shown);
         assert_eq!(
             core.take_events(),
             Some(vec![Event::Notification {
                 room: "Plans".into(),
                 sender: "Bob".into(),
                 call: false,
+                toast: true,
+                flash: false,
             }])
         );
     }

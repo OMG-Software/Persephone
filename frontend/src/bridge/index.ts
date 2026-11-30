@@ -1207,7 +1207,10 @@ export function setAccountSettings(settings: AccountSettings): Promise<void> {
       timelineEvents: timelineEvents(settings.timelineEvents),
       theme: settings.theme,
       sharePresence: settings.sharePresence,
-      presence: settings.presence
+      presence: settings.presence,
+      flashTaskbar: settings.flashTaskbar,
+      ringSound: settings.ringSound,
+      callTones: settings.callTones
     }
   });
 }

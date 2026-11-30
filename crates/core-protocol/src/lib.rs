@@ -927,6 +927,12 @@ pub const MAX_DEVICE_ID_BYTES: usize = persephone_contracts::CALL_DEVICE_ID_BYTE
 /// Longest room or sender name in a [`Event::Notification`], in bytes.
 pub const MAX_NOTIFICATION_NAME_BYTES: usize = 512;
 
+/// A notification from before ADR-0073 had no `toast` field and was always
+/// shown.
+fn shown() -> bool {
+    true
+}
+
 /// Longest room topic either side accepts, in bytes.
 pub const MAX_TOPIC_BYTES: usize = 4096;
 
@@ -1180,18 +1186,26 @@ pub enum Event {
         on: bool,
     },
     /// A message arrived that the account's push rules say to notify of, and
-    /// desktop notifications are on (ADR-0022). The UI process shows a
-    /// desktop notification with these names and never forwards it to the
+    /// desktop notifications or the taskbar flash are on (ADR-0022,
+    /// ADR-0073). The UI process acts on it and never forwards it to the
     /// page. Names only, never message text; each is projected and at most
     /// [`MAX_NOTIFICATION_NAME_BYTES`]. Both are empty when the account's
-    /// settings leave names out. Coalesced: only the latest waits. `call` is
-    /// true for an incoming call ring (ADR-0052): the text is then "Incoming
-    /// call", with the caller's name only when `sender` is not empty.
+    /// settings leave names out, and when `toast` is false. Coalesced: only
+    /// the latest waits. `call` is true for an incoming call ring
+    /// (ADR-0052): the text is then "Incoming call", with the caller's name
+    /// only when `sender` is not empty.
     Notification {
         room: String,
         sender: String,
         #[serde(default)]
         call: bool,
+        /// Show a desktop notification (ADR-0022).
+        #[serde(default = "shown")]
+        toast: bool,
+        /// Ask for attention while the main window does not have the focus
+        /// (ADR-0073): once for a message, until the focus for a call.
+        #[serde(default)]
+        flash: bool,
     },
 }
 
@@ -2648,9 +2662,12 @@ mod tests {
                         theme: persephone_contracts::Theme::Red,
                         share_presence: false,
                         presence: persephone_contracts::PresenceStatus::Unavailable,
+                        flash_taskbar: false,
+                        ring_sound: true,
+                        call_tones: false,
                     },
                 },
-                r#"{"id":1,"call":{"command":"set_account_settings","settings":{"enterSends":false,"chatTextPercent":120,"interfaceTextPercent":90,"desktopNotifications":true,"sendTyping":false,"sendReadReceipts":true,"idleLockMinutes":15,"notificationNames":false,"loadRoomPictures":true,"captureProtection":false,"timelineEvents":{"joins":true,"leaves":false,"invitations":true,"removals":true,"joinRequests":true,"displayNames":true,"profilePictures":true,"roomName":true,"topic":true,"roomPicture":true,"encryption":true,"joinRule":true,"historyVisibility":true,"permissions":true,"addresses":true,"pinnedMessages":true,"guestAccess":true,"serverAccess":true,"creation":true,"upgrades":true,"verification":true,"calls":true,"callSignalling":true,"polls":true,"stickers":true,"locations":true,"spaces":true,"widgets":true,"otherEvents":true,"deletedMessages":true},"theme":"red","sharePresence":false,"presence":"unavailable"}}}"#,
+                r#"{"id":1,"call":{"command":"set_account_settings","settings":{"enterSends":false,"chatTextPercent":120,"interfaceTextPercent":90,"desktopNotifications":true,"sendTyping":false,"sendReadReceipts":true,"idleLockMinutes":15,"notificationNames":false,"loadRoomPictures":true,"captureProtection":false,"timelineEvents":{"joins":true,"leaves":false,"invitations":true,"removals":true,"joinRequests":true,"displayNames":true,"profilePictures":true,"roomName":true,"topic":true,"roomPicture":true,"encryption":true,"joinRule":true,"historyVisibility":true,"permissions":true,"addresses":true,"pinnedMessages":true,"guestAccess":true,"serverAccess":true,"creation":true,"upgrades":true,"verification":true,"calls":true,"callSignalling":true,"polls":true,"stickers":true,"locations":true,"spaces":true,"widgets":true,"otherEvents":true,"deletedMessages":true},"theme":"red","sharePresence":false,"presence":"unavailable","flashTaskbar":false,"ringSound":true,"callTones":false}}}"#,
             ),
             (
                 Call::ProfileList {},
@@ -2947,24 +2964,54 @@ mod tests {
             room: "Plans".into(),
             sender: "Bob".into(),
             call: false,
+            toast: true,
+            flash: false,
         });
         let mut sent = Vec::new();
         send(&mut sent, &event).unwrap();
         assert_eq!(
             String::from_utf8(sent[17..].to_vec()).unwrap(),
-            r#"{"event":{"notification":{"room":"Plans","sender":"Bob","call":false}}}"#
+            r#"{"event":{"notification":{"room":"Plans","sender":"Bob","call":false,"toast":true,"flash":false}}}"#
+        );
+        // A flash with no desktop notification carries no names (ADR-0073).
+        let event = CoreMessage::Event(Event::Notification {
+            room: String::new(),
+            sender: String::new(),
+            call: false,
+            toast: false,
+            flash: true,
+        });
+        let mut sent = Vec::new();
+        send(&mut sent, &event).unwrap();
+        assert_eq!(
+            String::from_utf8(sent[17..].to_vec()).unwrap(),
+            r#"{"event":{"notification":{"room":"","sender":"","call":false,"toast":false,"flash":true}}}"#
         );
         // A ring's notification and its coalesced page event (ADR-0052).
         let event = CoreMessage::Event(Event::Notification {
             room: String::new(),
             sender: String::new(),
             call: true,
+            toast: true,
+            flash: true,
         });
         let mut sent = Vec::new();
         send(&mut sent, &event).unwrap();
         assert_eq!(
             String::from_utf8(sent[17..].to_vec()).unwrap(),
-            r#"{"event":{"notification":{"room":"","sender":"","call":true}}}"#
+            r#"{"event":{"notification":{"room":"","sender":"","call":true,"toast":true,"flash":true}}}"#
+        );
+        // GIVEN a notification without the ADR-0073 flags WHEN read THEN it
+        // is a desktop notification with no flash, as before.
+        assert_eq!(
+            serde_json::from_str::<Event>(r#"{"notification":{"room":"a","sender":"b"}}"#).unwrap(),
+            Event::Notification {
+                room: "a".into(),
+                sender: "b".into(),
+                call: false,
+                toast: true,
+                flash: false,
+            }
         );
         let mut sent = Vec::new();
         send(&mut sent, &CoreMessage::Event(Event::RingsChanged {})).unwrap();
