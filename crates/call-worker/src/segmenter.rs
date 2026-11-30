@@ -38,18 +38,30 @@ pub trait Segmenter: Send {
     fn mask(&mut self, picture: &Planes<'_>, out: &mut Mask) -> bool;
 }
 
-/// Whether this build can make person masks. It decides what the worker
-/// reports in `Devices` and which effects it accepts. tract is plain Rust
-/// and the model is in the binary, so this is `true` on every OS. [`open`]
-/// still gives `None` if the model does not load, and the worker then drops
-/// the pictures that need a mask.
-pub const fn available() -> bool {
-    true
+/// Whether this worker can make person masks: whether the embedded model
+/// loaded. It decides what the worker reports in `Devices` and which effects
+/// it accepts, so when the model does not load, blur and the pictures are
+/// refused and a camera that needs them stays off (`EffectUnavailable`). The
+/// first call parses and optimises the model, which takes tens of
+/// milliseconds; each worker mode calls [`prepare`] before its event loop,
+/// so no call on the loop does that work.
+pub fn available() -> bool {
+    shared_plan().is_some()
+}
+
+/// Loads the model on a blocking thread and gives [`available`]. A worker
+/// mode that may use the camera awaits it before its event loop, so later
+/// calls of [`available`] and [`open`] only read the loaded plan.
+pub async fn prepare() -> bool {
+    tokio::task::spawn_blocking(available)
+        .await
+        .unwrap_or(false)
 }
 
 /// A segmenter for one camera feed, or `None` when the model does not load.
 /// The model is parsed and optimised once for the process. Each segmenter
-/// then has its own state and scratch tensor.
+/// then has its own state and scratch tensor; after [`prepare`] this is
+/// all that a call does.
 pub fn open() -> Option<Box<dyn Segmenter>> {
     let plan = shared_plan()?;
     TractSegmenter::new(plan).map(|segmenter| Box::new(segmenter) as Box<dyn Segmenter>)
@@ -387,6 +399,21 @@ mod tests {
     fn given_this_build_when_asked_then_a_segmenter_opens() {
         assert!(available());
         assert_eq!(open().is_some(), available());
+    }
+
+    /// GIVEN a worker mode before its event loop
+    /// WHEN it prepares the segmenter on a blocking thread
+    /// THEN the model is loaded, and what `prepare` gives is what
+    /// `available` and `open` give after it.
+    #[test]
+    fn given_a_worker_when_prepared_then_the_loaded_model_decides_availability() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .expect("runtime");
+        let prepared = runtime.block_on(prepare());
+        assert!(prepared, "the embedded model loads");
+        assert_eq!(available(), prepared);
+        assert_eq!(open().is_some(), prepared);
     }
 
     /// GIVEN black and white pictures in limited range

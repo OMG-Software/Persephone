@@ -184,6 +184,10 @@ pub async fn run(first: ToWorker, input: &mut Receiver<Input>, output: &Output) 
         Ok(audio) => audio,
         Err(code) => return fail(output, code).await,
     };
+    // The person mask model loads here, off the event loop, so a camera-on
+    // only reads it (ADR-0068). A model that does not load refuses blur and
+    // the pictures.
+    segmenter::prepare().await;
     // The manual gain goes to the audio processing module before the first
     // sound is captured (ADR-0062).
     let gain_set = capture_processing::set_capture_gain_percent(microphone.gain_percent);
@@ -405,17 +409,15 @@ pub async fn list_devices(output: &Output) -> u8 {
         _ => (recording, playout),
     };
     // Listing cameras opens none. It runs off the runtime threads: the
-    // platform calls block.
-    let cameras = tokio::task::spawn_blocking(camera::list)
-        .await
-        .unwrap_or_default();
+    // platform calls block. The person mask model loads beside it, so the
+    // list says whether blur and the pictures can run (ADR-0068).
+    let (cameras, masks) = tokio::join!(
+        tokio::task::spawn_blocking(camera::list),
+        segmenter::prepare()
+    );
+    let cameras = cameras.unwrap_or_default();
     if output
-        .send(FromWorker::devices(
-            recording,
-            playout,
-            cameras,
-            segmenter::available(),
-        ))
+        .send(FromWorker::devices(recording, playout, cameras, masks))
         .await
         .is_err()
     {
@@ -1387,7 +1389,9 @@ async fn test_camera(
     // changes it later. An effect that cannot run here is refused and the
     // answer says so: the test then shows the camera without an effect.
     // Unlike a call, the test publishes no track: its pictures go only to
-    // the local preview, and it is there to check the camera.
+    // the local preview, and it is there to check the camera. The person
+    // mask model loads first, off the event loop.
+    segmenter::prepare().await;
     let (mut effect, started) = TestEffect::starting(video_effect);
     if output.send(started).await.is_err() {
         return fail(output, FailureCode::Internal).await;

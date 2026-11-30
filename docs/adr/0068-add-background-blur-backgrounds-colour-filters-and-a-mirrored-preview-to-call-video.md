@@ -226,8 +226,8 @@ The status stays proposed. The project owner approved two downloads in chat on
 `onnx-community/mediapipe_selfie_segmentation_landscape`. Nothing else was
 downloaded. This amendment records what was built, what was measured on
 Windows and what is still open. It replaces "This change has no segmenter" in
-the Segmenter section: `segmenter::available()` is now `true` and
-`segmenter::open()` gives a segmenter.
+the Segmenter section: `segmenter::available()` is now `true` when the model
+loads, and `segmenter::open()` gives a segmenter.
 
 **Dependency.** `crates/call-worker` has `tract-onnx =0.23.10` with
 `default-features = false`, and no other crate has it.
@@ -294,9 +294,14 @@ accessors for its size and planes; its write access is still private.
   keeps a failure. Each feed has its own state and its own input tensor. tract
   allocates inside a run (activations and the output); that was not removed.
   The segmenter's own tensor is not made again for a picture.
-* The segmenter is opened in `begin_camera` on the event loop. The first call
-  loads the model (about 50 ms on the measured machine); the later calls make
-  only a new state and tensor (not timed). This is a small block of the loop, once for each process.
+* The model loads before each worker mode's event loop, on a blocking thread
+  (`segmenter::prepare`): at the join, at the start of a camera test, and
+  beside the camera list in `ListDevices`. It takes about 50 to 80 ms on the
+  measured machine. `segmenter::available()` is whether it loaded, so a model
+  that does not load refuses blur and the pictures, `Devices` reports no
+  background effects, and a camera that needs one stays off
+  (`EffectUnavailable`). `begin_camera` on the event loop then only makes a
+  new state and tensor (not timed).
 
 **Threads, files and the network.** The worker's code path was read in the
 sources of `tract-core`, `tract-data`, `tract-linalg`, `tract-hir`,
@@ -384,10 +389,10 @@ should be checked against Google's own release.
   example keeps the person where the value is high. Look at a real camera
   picture before anyone relies on the blur.
 * The rule "after 15 pictures without a mask in a row the worker stops the
-  camera" in "Failing closed" is still not built. If the model did not load,
-  `open()` gives none and every picture that needs a mask is dropped; the
-  camera shows a frozen picture to others. Nothing leaks, but the user is not
-  told.
+  camera" in "Failing closed" is still not built. A model that does not load
+  refuses the effect and keeps the camera off, so the user is told. A mask that
+  fails on a later picture drops that picture; many failures in a row show a
+  frozen picture to others. Nothing leaks, but the user is not told then.
 * The model's origin is the `onnx-community` copy; its converter is unknown.
 * `wmic` and the file reads above (containment).
 * A person at the edge of the picture, several people, a poor light and a
