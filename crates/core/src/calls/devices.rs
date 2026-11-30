@@ -642,6 +642,73 @@ mod tests {
         }
     }
 
+    /// GIVEN every valid saved effect WHEN it goes to the worker form and
+    /// back (the path of a core without a profile) THEN it is the same,
+    /// except that a background other than blur carries no strength and
+    /// comes back with the default one; WHEN fields are merged THEN only the
+    /// sent ones change (ADR-0068).
+    #[test]
+    fn given_a_worker_effect_when_turned_back_or_merged_then_only_sent_fields_change() {
+        let backgrounds = [
+            CallBackground::None,
+            CallBackground::Blur,
+            CallBackground::Dusk,
+            CallBackground::Sea,
+            CallBackground::Forest,
+            CallBackground::Studio,
+        ];
+        let filters = [
+            CallColourFilter::None,
+            CallColourFilter::Greyscale,
+            CallColourFilter::Warm,
+            CallColourFilter::Cool,
+            CallColourFilter::Brighten,
+        ];
+        for background in backgrounds {
+            for filter in filters {
+                for blur in (10..=100).step_by(10) {
+                    let saved = CallVideoEffect {
+                        background,
+                        blur,
+                        filter,
+                    };
+                    let worker = worker_effect(saved).expect("a valid effect");
+                    let expected = if background == CallBackground::Blur {
+                        saved
+                    } else {
+                        CallVideoEffect {
+                            blur: CallVideoEffect::DEFAULT_BLUR,
+                            ..saved
+                        }
+                    };
+                    assert_eq!(call_effect(worker), expected, "{saved:?}");
+                }
+            }
+        }
+
+        let current = CallVideoEffect {
+            background: CallBackground::Sea,
+            blur: 30,
+            filter: CallColourFilter::Warm,
+        };
+        assert_eq!(merged_effect(current, None, None, None), current);
+        assert_eq!(
+            merged_effect(current, Some(CallBackground::Blur), None, None),
+            CallVideoEffect {
+                background: CallBackground::Blur,
+                ..current
+            }
+        );
+        assert_eq!(
+            merged_effect(current, None, Some(70), Some(CallColourFilter::Cool)),
+            CallVideoEffect {
+                background: CallBackground::Sea,
+                blur: 70,
+                filter: CallColourFilter::Cool,
+            }
+        );
+    }
+
     /// GIVEN records with and without a send resolution WHEN read THEN a
     /// missing one is Auto, a saved one is kept with its protocol form, an
     /// unknown name is unreadable, and no choice is not written (ADR-0070).
