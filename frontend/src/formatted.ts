@@ -46,10 +46,49 @@ function cleanMarks(marks: readonly TextMark[]): TextMark[] {
 /** Counts the links one message shows, up to `MAX_LINKS`. */
 type LinkBudget = { left: number };
 
+// Characters that end an address (as in `links.ts`'s pattern).
+const ADDRESS_END = /[\s<>"]/u;
+// The most text read from the spans after a run to see whether an address
+// at its end runs on: the core's longest link (`links::MAX_LINK_BYTES`).
+const MAX_TAIL = 2048;
+
+/**
+ * The text after `spans[index]` that an address at its end would run on
+ * into: the following spans' text up to a break or a character that ends
+ * an address, at most `MAX_TAIL` characters.
+ */
+function addressTail(spans: readonly TextSpan[], index: number): string {
+  let tail = '';
+  for (let at = index + 1; at < spans.length && tail.length < MAX_TAIL; at += 1) {
+    const span = spans[at];
+    if (span.kind === 'break') break;
+    const end = span.text.search(ADDRESS_END);
+    if (end !== -1) {
+      tail += span.text.slice(0, end);
+      break;
+    }
+    tail += span.text;
+  }
+  return tail.slice(0, MAX_TAIL);
+}
+
+/**
+ * Whether the address `link`, found at `start` in the text of
+ * `spans[index]`, runs on into the next span (across a mark or a link), so
+ * that it is only a part of the address the sender wrote.
+ */
+function runsOn(spans: readonly TextSpan[], index: number, text: string, start: number, link: string): boolean {
+  if (ADDRESS_END.test(text.slice(start + link.length))) return false;
+  const tail = addressTail(spans, index);
+  if (tail === '') return false;
+  const [whole] = bodyParts(text.slice(start) + tail);
+  return whole === undefined || !('link' in whole) || whole.link !== link;
+}
+
 /** `spans` as pieces; links only when `linking`, and only within `budget`. */
 function piecesOf(spans: readonly TextSpan[], linking: boolean, budget: LinkBudget): Piece[] {
   const pieces: Piece[] = [];
-  for (const span of spans) {
+  for (const [index, span] of spans.entries()) {
     if (span.kind === 'break') {
       pieces.push({ kind: 'break' });
       continue;
@@ -69,19 +108,23 @@ function piecesOf(spans: readonly TextSpan[], linking: boolean, budget: LinkBudg
       }
       continue;
     }
-    // Bare web addresses in text, as in plain messages; never in code.
+    // Bare web addresses in text, as in plain messages; never in code. An
+    // address that runs on into the next span stays text, because the
+    // address found would be only a part of it.
     if (!linking || run.marks.includes('code') || budget.left === 0) {
       pieces.push({ kind: 'text', run });
       continue;
     }
+    let start = 0;
     for (const part of bodyParts(run.text)) {
-      if ('link' in part && budget.left > 0) {
+      const text = 'link' in part ? part.link : part.text;
+      if ('link' in part && budget.left > 0 && !runsOn(spans, index, run.text, start, part.link)) {
         budget.left -= 1;
         pieces.push({ kind: 'link', link: part.link, runs: [{ text: part.link, marks: run.marks }] });
       } else {
-        const text = 'link' in part ? part.link : part.text;
         pieces.push({ kind: 'text', run: { text, marks: run.marks } });
       }
+      start += text.length;
     }
   }
   return pieces;

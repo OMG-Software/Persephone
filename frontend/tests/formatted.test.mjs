@@ -50,6 +50,35 @@ test('GIVEN spans of one link and bare addresses WHEN shown THEN each link is on
   ]);
 });
 
+const links = (blocks) => shownText(blocks, true)[0].pieces.filter((piece) => piece.kind === 'link').map((piece) => piece.link);
+
+test('GIVEN an address that runs on into the next span WHEN shown THEN no link is made from its first part', () => {
+  // A mark inside the host: the first part would be another address.
+  assert.deepEqual(links([paragraph(text('see https://exa'), text('mple.org/a', ['strong']))]), []);
+  // Punctuation that looks like the end of a sentence, then more address.
+  assert.deepEqual(links([paragraph(text('https://a.example.'), text('org', ['emphasis']))]), []);
+  // Into a link the sender wrote.
+  assert.deepEqual(links([paragraph(text('https://example.org/'), text('x', [], 'https://example.org/x'))]), [
+    'https://example.org/x'
+  ]);
+  // Across empty spans too.
+  assert.deepEqual(links([paragraph(text('https://exa'), text(''), text('mple.org'))]), []);
+  // The text is all still there.
+  const [block] = shownText([paragraph(text('see https://exa'), text('mple.org', ['strong']))], true);
+  assert.equal(block.pieces.map((piece) => piece.run.text).join(''), 'see https://example.org');
+});
+
+test('GIVEN an address that ends where its span ends WHEN the next span does not go on with it THEN it is a link', () => {
+  const address = 'https://example.org/a';
+  // Sentence punctuation, a space, a break, a character no address has, or nothing.
+  for (const next of [text('.'), text(') and'), text(' next'), { kind: 'break' }, text('<b>'), text('"q"')]) {
+    assert.deepEqual(links([paragraph(text(address, ['strong']), next)]), [address], JSON.stringify(next));
+  }
+  assert.deepEqual(links([paragraph(text(`see ${address}`))]), [address]);
+  // An address followed by text in its own span does not look further.
+  assert.deepEqual(links([paragraph(text(`${address} and`), text('more', ['strong']))]), [address]);
+});
+
 test('GIVEN no way to open links WHEN shown THEN every link is text', () => {
   const [block] = shownText([paragraph(text('site', [], 'https://example.org/'), text(' https://example.org/x'))], false);
   assert.ok(block.pieces.every((piece) => piece.kind === 'text'));
