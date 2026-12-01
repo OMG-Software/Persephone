@@ -11,15 +11,21 @@
 //!   A body over a limit has no tree, and the page shows it as plain text.
 //! * Sent: [`html`] writes the formatted body of the user's text with the
 //!   same parser and options, or gives `None` when the text has no
-//!   formatting or when the body and the HTML together pass
-//!   [`MAX_SENT_TEXT_BYTES`]. The same rules apply: HTML becomes escaped
-//!   text, an image a link, and a refused link its text.
+//!   formatting, when the body and the HTML together pass
+//!   [`MAX_SENT_TEXT_BYTES`] (the writer stops there), or when the HTML
+//!   would nest more elements than Matrix allows. The same rules apply:
+//!   HTML becomes escaped text, an image a link, and a refused link its
+//!   text.
+//! * Both ways, a kept link's target is the address as the `url` crate
+//!   writes it after [`links::checked`], so Persephone and other clients
+//!   open the same address.
 //! * A soft line break is a line break both ways, as in other chat clients.
 
 use crate::links;
 use persephone_contracts::{TEXT_DEPTH_MAX, TextBlock, TextListItem, TextMark, TextSpan};
 use pulldown_cmark::{CowStr, Event, LinkType, Options, Parser, Tag, TagEnd};
 use std::borrow::Cow;
+use std::fmt;
 
 /// Most blocks, list items and spans in one message's tree.
 pub const MAX_TEXT_NODES: usize = 1024;
@@ -31,6 +37,10 @@ pub const MAX_TEXT_JSON_BYTES: usize = 32 * 1024;
 /// the plain message limit, so a formatted event is never larger than the
 /// largest plain one.
 pub const MAX_SENT_TEXT_BYTES: usize = persephone_core_protocol::MAX_MESSAGE_BYTES;
+/// Most HTML elements nested in a sent formatted body: the Matrix
+/// specification's limit, past which receiving clients remove elements
+/// (ruma's sanitizer does). A deeper message is sent as plain text.
+const MAX_SENT_NESTING: usize = 100;
 
 // The JSON a node takes besides its text, at most: the field names, the
 // kind, the brackets and a comma. Text and links count twice, because
@@ -176,14 +186,14 @@ impl Tree {
                 Ok(())
             }
             Tag::Link { dest_url, .. } | Tag::Image { dest_url, .. } => {
+                self.charge(0, 2 * dest_url.len())?;
                 // A link inside a link (an image in a link) takes the outer
                 // one's target, so one piece of text never has two.
                 let target = if self.links.is_empty() {
-                    links::checked(&dest_url).map(|_| dest_url.to_string())
+                    target(&dest_url)
                 } else {
                     None
                 };
-                self.charge(0, 2 * dest_url.len())?;
                 self.links.push(OpenLink {
                     target,
                     written: dest_url.to_string(),
@@ -263,39 +273,55 @@ impl Tree {
         if text.is_empty() {
             return Ok(());
         }
-        // Counted and stored as projected, so the JSON estimate holds.
+        // Counted and stored as projected, so the JSON estimate holds. Each
+        // branch charges the budget before it copies the text.
         let text = &*projected(text);
-        if let Some(Leaf::Code(code_text)) = &mut self.leaf {
-            code_text.push_str(text);
-            return self.charge(0, 2 * text.len());
+        if matches!(self.leaf, Some(Leaf::Code(_))) {
+            self.charge(0, 2 * text.len())?;
+            if let Some(Leaf::Code(code_text)) = &mut self.leaf {
+                code_text.push_str(text);
+            }
+            return Ok(());
         }
         if self.pending_break {
             self.pending_break = false;
             self.line_break()?;
         }
         let marks = self.marks(code);
-        let link = self.links.first().and_then(|link| link.target.clone());
         self.spans += 1;
-        let spans = self.leaf_spans()?;
-        if let Some(TextSpan::Text {
-            text: last,
-            marks: last_marks,
-            link: last_link,
-        }) = spans.last_mut()
-            && *last_marks == marks
-            && *last_link == link
-        {
-            last.push_str(text);
-            return self.charge(0, 2 * text.len());
+        // Opens a paragraph when the text is outside one.
+        self.leaf_spans()?;
+        let target = self.links.first().and_then(|link| link.target.as_deref());
+        let link_bytes = target.map_or(0, |target| 2 * target.len());
+        let joins = match &self.leaf {
+            Some(Leaf::Paragraph(spans) | Leaf::Heading(_, spans)) => matches!(
+                spans.last(),
+                Some(TextSpan::Text { marks: last_marks, link: last_link, .. })
+                    if *last_marks == marks && last_link.as_deref() == target
+            ),
+            _ => false,
+        };
+        if joins {
+            self.charge(0, 2 * text.len())?;
+        } else {
+            let json = SPAN_JSON_BYTES + MARK_JSON_BYTES * marks.len();
+            self.charge(json, 2 * text.len() + link_bytes)?;
         }
-        let json = SPAN_JSON_BYTES + MARK_JSON_BYTES * marks.len();
-        let link_bytes = link.as_ref().map_or(0, |link| 2 * link.len());
-        spans.push(TextSpan::Text {
-            text: text.to_owned(),
-            marks,
-            link,
-        });
-        self.charge(json, 2 * text.len() + link_bytes)
+        let link = if joins {
+            None
+        } else {
+            self.links.first().and_then(|link| link.target.clone())
+        };
+        let spans = self.leaf_spans()?;
+        match spans.last_mut() {
+            Some(TextSpan::Text { text: last, .. }) if joins => last.push_str(text),
+            _ => spans.push(TextSpan::Text {
+                text: text.to_owned(),
+                marks,
+                link,
+            }),
+        }
+        Ok(())
     }
 
     /// HTML from the sender: kept as the text they typed, line by line.
@@ -316,12 +342,16 @@ impl Tree {
 
     fn line_break(&mut self) -> Result<(), Over> {
         self.pending_break = false;
-        if let Some(Leaf::Code(code)) = &mut self.leaf {
-            code.push('\n');
-            return self.charge(0, 2);
+        if matches!(self.leaf, Some(Leaf::Code(_))) {
+            self.charge(0, 2)?;
+            if let Some(Leaf::Code(code)) = &mut self.leaf {
+                code.push('\n');
+            }
+            return Ok(());
         }
+        self.charge(BREAK_JSON_BYTES, 0)?;
         self.leaf_spans()?.push(TextSpan::Break {});
-        self.charge(BREAK_JSON_BYTES, 0)
+        Ok(())
     }
 
     /// The spans of the open paragraph or heading; text outside one (a
@@ -457,18 +487,92 @@ fn trim_breaks(spans: &mut Vec<TextSpan>) {
     }
 }
 
+/// The target a link keeps: the address [`links::checked`] accepts, as the
+/// `url` crate writes it, which is the address that opening it uses. The
+/// page and other clients then name the same address. `None` when the link
+/// is refused, or when that form is (it is longer than a link may be).
+fn target(written: &str) -> Option<String> {
+    let url = links::checked(written)?;
+    links::checked(url.as_str()).map(String::from)
+}
+
 /// The formatted body (HTML) to send with `body`, or `None` when the text
-/// has no formatting or the two together pass [`MAX_SENT_TEXT_BYTES`].
+/// has no formatting, when the two together pass [`MAX_SENT_TEXT_BYTES`],
+/// or when the HTML would nest more than [`MAX_SENT_NESTING`] elements.
 pub fn html(body: &str) -> Option<String> {
     if is_plain(body) {
         return None;
     }
-    let mut out = String::new();
-    pulldown_cmark::html::push_html(&mut out, sendable(body).into_iter());
-    let out = out.trim_end_matches('\n');
+    let events = sendable(body);
+    if nesting(&events) > MAX_SENT_NESTING {
+        return None;
+    }
+    // The writer stops at the budget, so HTML that grows past it (a long
+    // link title written for each use, escaped quotes) is never built.
+    let mut out = Capped {
+        out: String::new(),
+        limit: MAX_SENT_TEXT_BYTES.checked_sub(body.len())?,
+    };
+    pulldown_cmark::html::write_html_fmt(&mut out, events.into_iter()).ok()?;
+    let mut out = out.out;
+    out.truncate(out.trim_end_matches('\n').len());
     // Text that is only link reference definitions writes no HTML.
-    (!out.trim().is_empty() && body.len().saturating_add(out.len()) <= MAX_SENT_TEXT_BYTES)
-        .then(|| out.to_owned())
+    (!out.trim().is_empty()).then_some(out)
+}
+
+/// A writer that refuses to grow past `limit` bytes. Newlines at the end
+/// count only once text follows them, because [`html`] trims them (the
+/// writer ends with the newline after the last block).
+struct Capped {
+    out: String,
+    limit: usize,
+}
+
+impl fmt::Write for Capped {
+    fn write_str(&mut self, s: &str) -> fmt::Result {
+        let text = s.trim_end_matches('\n');
+        let kept = if text.is_empty() {
+            self.out.trim_end_matches('\n').len()
+        } else {
+            self.out.len().saturating_add(text.len())
+        };
+        if kept > self.limit {
+            return Err(fmt::Error);
+        }
+        self.out.push_str(s);
+        Ok(())
+    }
+}
+
+/// How deep the HTML writer nests elements for `events`: each start is one
+/// element (a code block two, `<pre><code>`), and an event with no end (a
+/// line break, a rule, inline code) is one more inside the open ones.
+fn nesting(events: &[Event<'_>]) -> usize {
+    let mut depth = 0usize;
+    let mut deepest = 0;
+    for event in events {
+        match event {
+            Event::Start(tag) => {
+                depth += if matches!(tag, Tag::CodeBlock(_)) {
+                    2
+                } else {
+                    1
+                };
+                deepest = deepest.max(depth);
+            }
+            Event::End(end) => {
+                let closed = if matches!(end, TagEnd::CodeBlock) {
+                    2
+                } else {
+                    1
+                };
+                depth = depth.saturating_sub(closed);
+            }
+            Event::Text(_) => {}
+            _ => deepest = deepest.max(depth + 1),
+        }
+    }
+    deepest
 }
 
 /// Whether `body` reads the same as Markdown and as plain text: only
@@ -547,12 +651,17 @@ fn sendable(body: &str) -> Vec<Event<'_>> {
             | Event::Start(Tag::Image {
                 dest_url, title, ..
             }) => {
-                let kept = links.is_empty() && links::checked(&dest_url).is_some();
-                if kept {
+                let checked = if links.is_empty() {
+                    target(&dest_url)
+                } else {
+                    None
+                };
+                let kept = checked.is_some();
+                if let Some(checked) = checked {
                     out.push(Event::Start(Tag::Link {
                         link_type: LinkType::Inline,
-                        dest_url: dest_url.clone(),
-                        title,
+                        dest_url: CowStr::from(checked),
+                        title: projected_str(title),
                         id: CowStr::Borrowed(""),
                     }));
                 }
@@ -564,25 +673,33 @@ fn sendable(body: &str) -> Vec<Event<'_>> {
             }
             Event::End(TagEnd::Link | TagEnd::Image) => {
                 if let Some(link) = links.pop() {
+                    // A link with no text shows its address as written,
+                    // with the projection rule that all text follows.
                     if out.len() == link.at && !link.written.is_empty() {
-                        out.push(Event::Text(link.written));
+                        out.push(Event::Text(projected_str(link.written)));
                     }
                     if link.kept {
                         out.push(Event::End(TagEnd::Link));
                     }
                 }
             }
-            Event::Text(text) if text.chars().any(hidden_control) => {
-                out.push(Event::Text(CowStr::from(projected(&text).into_owned())));
-            }
-            Event::Code(text) if text.chars().any(hidden_control) => {
-                out.push(Event::Code(CowStr::from(projected(&text).into_owned())));
-            }
+            Event::Text(text) => out.push(Event::Text(projected_str(text))),
+            Event::Code(text) => out.push(Event::Code(projected_str(text))),
             other => out.push(other),
         }
         pending_break = false;
     }
     out
+}
+
+/// `text` under the projection rule ([`projected`]), kept as it is when it
+/// has no control character to replace.
+fn projected_str(text: CowStr<'_>) -> CowStr<'_> {
+    if text.chars().any(hidden_control) {
+        CowStr::from(projected(&text).into_owned())
+    } else {
+        text
+    }
 }
 
 #[cfg(test)]
@@ -966,5 +1083,107 @@ mod tests {
                 text("next"),
             ])]
         );
+    }
+
+    /// GIVEN a link whose address the URL parser rewrites WHEN it is shown
+    /// or sent THEN both name the address that opening it uses, so
+    /// Persephone and other clients open the same one.
+    #[test]
+    fn given_a_link_then_both_ways_name_the_address_that_opens() {
+        for (body, address) in [
+            (
+                "[docs](https://example.org/a&#92;b)",
+                "https://example.org/a/b",
+            ),
+            ("[docs](HTTPS://Example.ORG)", "https://example.org/"),
+            (
+                "[docs](https://example.org/caf\u{e9})",
+                "https://example.org/caf%C3%A9",
+            ),
+        ] {
+            assert_eq!(
+                blocks(body).unwrap(),
+                vec![paragraph(vec![linked("docs", address)])],
+                "{body}"
+            );
+            let sent = html(body).unwrap();
+            assert_eq!(
+                sent,
+                format!("<p><a href=\"{address}\">docs</a></p>"),
+                "{body}"
+            );
+        }
+    }
+
+    /// GIVEN a refused address with a character reference to a control
+    /// character, shown as an image's label, and a title with one WHEN they
+    /// are sent THEN the formatted body has U+FFFD in its place.
+    #[test]
+    fn given_a_label_or_title_with_a_control_character_then_it_is_sent_projected() {
+        let sent = html("![](<https://example.org/a&#7;b>)").unwrap();
+        assert!(!sent.chars().any(hidden_control), "{sent:?}");
+        assert_eq!(sent, "<p>https://example.org/a\u{FFFD}b</p>");
+        let sent = html("[x](https://example.org/ \"t&#7;\")").unwrap();
+        assert_eq!(
+            sent,
+            "<p><a href=\"https://example.org/\" title=\"t\u{FFFD}\">x</a></p>"
+        );
+    }
+
+    /// GIVEN quotes nested to the Matrix limit WHEN sent THEN they stay
+    /// formatted; one level more is sent as plain text, because receiving
+    /// clients would remove the deepest elements.
+    #[test]
+    fn given_deep_quotes_then_the_html_stays_within_the_matrix_nesting_limit() {
+        // Each quote is one element, then `<p>` and `<strong>`.
+        let quoted = |levels: usize| format!("{} **x**", ">".repeat(levels));
+        let deepest = html(&quoted(MAX_SENT_NESTING - 2)).unwrap();
+        assert_eq!(
+            deepest.matches("<blockquote>").count(),
+            MAX_SENT_NESTING - 2
+        );
+        assert_eq!(html(&quoted(MAX_SENT_NESTING - 1)), None);
+        let code = format!("{}```\nx\n```", "> ".repeat(MAX_SENT_NESTING - 1));
+        assert_eq!(html(&code), None, "a code block is two elements");
+    }
+
+    /// GIVEN a writer with room for a few bytes WHEN text and newlines are
+    /// written THEN newlines at the end count only once text follows them,
+    /// and a write past the room is refused before it is stored.
+    #[test]
+    fn given_a_capped_writer_then_it_stops_at_its_limit() {
+        let mut out = Capped {
+            out: String::new(),
+            limit: 6,
+        };
+        assert!(fmt::Write::write_str(&mut out, "<p>ab").is_ok());
+        assert!(fmt::Write::write_str(&mut out, "\n\n").is_ok());
+        assert!(fmt::Write::write_str(&mut out, "c").is_err());
+        assert_eq!(out.out, "<p>ab\n\n");
+    }
+
+    /// GIVEN HTML that grows far past the budget (one long link title
+    /// written for each use) WHEN sent THEN it goes plain; and a message
+    /// that fills the budget exactly, after the last newline is trimmed,
+    /// is still sent formatted.
+    #[test]
+    fn given_html_over_the_budget_then_it_is_sent_plain_and_an_exact_fit_is_not() {
+        let title = "t".repeat(1000);
+        let expanding = format!(
+            "[a]: https://example.org/ \"{title}\"\n\n{}",
+            "[a] ".repeat(100)
+        );
+        assert!(expanding.len() < MAX_SENT_TEXT_BYTES / 4);
+        assert_eq!(html(&expanding), None);
+
+        // `<p>` + run + ` <em>a</em></p>` is the run and 18 bytes; the body
+        // is the run and 4.
+        let run = (MAX_SENT_TEXT_BYTES - 22) / 2;
+        let body = format!("{} *a*", "x".repeat(run));
+        let sent = html(&body).unwrap();
+        assert!(body.len() + sent.len() >= MAX_SENT_TEXT_BYTES - 1);
+        assert!(body.len() + sent.len() <= MAX_SENT_TEXT_BYTES);
+        let over = format!("{} *a*", "x".repeat(run + 1));
+        assert_eq!(html(&over), None);
     }
 }

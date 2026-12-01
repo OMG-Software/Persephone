@@ -149,8 +149,8 @@ pub async fn timeline_events(
         .into_iter()
         .filter(|item| item_id(item).is_some_and(|id| raw.iter().any(|asked| asked == id)))
         .collect();
+    let mut names = crate::matrix_views::page_names(&joined, &items, &[]).await;
     loop {
-        let names = crate::matrix_views::page_names(&joined, &items, &[]).await;
         let page = TimelinePage {
             room_id: room.to_owned(),
             items,
@@ -161,9 +161,35 @@ pub async fn timeline_events(
         if fits(&page) || page.items.is_empty() {
             return Ok((page, retry));
         }
-        // Keep the first items, which the page asked for first.
         items = page.items;
-        items.pop();
+        names = page.names;
+        // A dropped item is not read again, so formatting goes first: the
+        // item still shows all its text (ADR-0075). Then keep the first
+        // items, which the page asked for first.
+        if !drop_formatting(&mut items) {
+            items.pop();
+            names = crate::matrix_views::page_names(&joined, &items, &[]).await;
+        }
+    }
+}
+
+/// Removes the formatting of the last item that has some, so the page
+/// shows that item as plain text. False when no item has formatting.
+fn drop_formatting(items: &mut [TimelineItem]) -> bool {
+    let last = items.iter_mut().rev().find_map(|item| match item {
+        TimelineItem::Message { formatted, .. } | TimelineItem::Edit { formatted, .. }
+            if formatted.is_some() =>
+        {
+            Some(formatted)
+        }
+        _ => None,
+    });
+    match last {
+        Some(formatted) => {
+            *formatted = None;
+            true
+        }
+        None => false,
     }
 }
 
@@ -598,6 +624,53 @@ pub async fn attachments(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// GIVEN reread items with formatting WHEN the page is too large THEN
+    /// the last formatted item loses its formatting first and keeps all its
+    /// text; with no formatting left, nothing changes and an item must go.
+    #[test]
+    fn given_formatted_items_then_formatting_goes_before_any_item() {
+        use persephone_contracts::{TextBlock, TextSpan};
+        let tree = || {
+            Some(vec![TextBlock::Paragraph {
+                spans: vec![TextSpan::Break {}],
+            }])
+        };
+        let message = |id: &str, formatted| TimelineItem::Message {
+            event_id: id.into(),
+            sender: "@a:example.org".into(),
+            body: "**hi**".into(),
+            formatted,
+            origin_server_ts: None,
+            reply_to: None,
+        };
+        let edit = TimelineItem::Edit {
+            event_id: "$e".into(),
+            sender: "@a:example.org".into(),
+            origin_server_ts: None,
+            replaces: "$a".into(),
+            body: "**new**".into(),
+            formatted: tree(),
+        };
+        let mut items = vec![message("$a", tree()), edit, message("$b", None)];
+        let formatted = |items: &[TimelineItem]| {
+            items
+                .iter()
+                .map(|item| match item {
+                    TimelineItem::Message { formatted, .. }
+                    | TimelineItem::Edit { formatted, .. } => formatted.is_some(),
+                    _ => false,
+                })
+                .collect::<Vec<_>>()
+        };
+        assert!(drop_formatting(&mut items));
+        assert_eq!(formatted(&items), [true, false, false]);
+        assert!(drop_formatting(&mut items));
+        assert_eq!(formatted(&items), [false, false, false]);
+        assert!(!drop_formatting(&mut items));
+        assert_eq!(items.len(), 3);
+        assert!(matches!(&items[0], TimelineItem::Message { body, .. } if body == "**hi**"));
+    }
 
     /// GIVEN call connection lines nearer the date than a message WHEN a date
     /// target is chosen THEN it is the nearest line the switches show: the

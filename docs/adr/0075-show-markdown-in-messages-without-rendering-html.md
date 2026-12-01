@@ -70,10 +70,12 @@ uses one parser for what Persephone shows and what it sends.
   text is empty). Nothing is fetched.
 * A link keeps its target only when `links::checked` accepts it (`http` or
   `https`, a host, no user name or password, at most 2048 bytes, no hidden
-  characters). Otherwise only its text is shown. The page shows a link as a
-  button, and opening it follows ADR-0024: the core asks in its own window
-  and shows the full address. Bare `http` and `https` addresses in text are
-  still found by the page, as in plain messages.
+  characters). Otherwise only its text is shown. The kept target is the
+  address as the `url` crate writes it after that check, which is the
+  address that opening it uses. The page shows a link as a button, and
+  opening it follows ADR-0024: the core asks in its own window and shows the
+  full address. Bare `http` and `https` addresses in text are still found by
+  the page, as in plain messages.
 * A soft line break is shown as a line break, as in other chat clients, so
   that lines the sender typed stay lines.
 * Text in the tree follows the body's projection rule: a control character
@@ -84,6 +86,12 @@ uses one parser for what Persephone shows and what it sends.
   1024 blocks, list items and spans, and at most 32 KiB of estimated JSON.
   A body over a limit gets no `formatted`, and the page shows it as plain
   text. With the 16 KiB body limit, one message item still fits a page.
+* A reply to a reread of chosen events (`timeline_events`) has no way to
+  ask again for an item that it leaves out. When that reply is over the
+  page limit, the core first removes the formatting of its items, last
+  first, and leaves an item out only when no formatting is left.
+* A pinned message's preview takes the newest edit's body and formatting
+  together; after a plain edit it has no formatting.
 * The page renders the tree with Svelte text nodes and fixed elements
   (`p`, `pre`, `code`, `blockquote`, `ul`, `ol`, `li`, `hr`, `strong`,
   `em`, `s`, `br`) and a button for each link. Headings are styled
@@ -100,11 +108,18 @@ uses one parser for what Persephone shows and what it sends.
   `format: org.matrix.custom.html` and a `formatted_body` that pulldown-cmark
   writes, after these changes: HTML in the source becomes escaped text, an
   image becomes a link, a link that `links::checked` refuses becomes its
-  text, and a soft line break becomes `<br />`.
+  text, a kept link's target is the checked address as the `url` crate
+  writes it (the same as in the received tree), a soft line break becomes
+  `<br />`, and a control character in text, in a link title or in the
+  address shown for a link without text becomes U+FFFD.
 * `body` and `formatted_body` together are at most 16 KiB (the message
-  limit). A longer message is sent as plain text, so a formatted event is
-  never larger than the largest plain one. Edits carry the formatted text
-  in `m.new_content` and a `* ` fallback in both bodies.
+  limit). The HTML writer stops at that budget, so larger HTML is never
+  built, and the message is sent as plain text. A formatted event is never
+  larger than the largest plain one. Edits carry the formatted text in
+  `m.new_content` and a `* ` fallback in both bodies.
+* HTML that would nest more than 100 elements (the Matrix specification's
+  limit: receiving clients remove deeper elements) is not sent either; the
+  message goes as plain text.
 
 ### Positive Consequences
 

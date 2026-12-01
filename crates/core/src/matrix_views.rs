@@ -210,6 +210,49 @@ fn formatted_text(body: &str, msgtype: &MessageType) -> Option<Vec<TextBlock>> {
     }
 }
 
+/// The pinned event `id` among its projected `items`, with the text of its
+/// newest edit (by server time, then event ID). The edit's body and
+/// formatting go together: a plain edit leaves no formatting of the
+/// original.
+fn pin_with_latest_edit(items: &[TimelineItem], id: &str) -> Option<TimelineItem> {
+    let latest = items
+        .iter()
+        .filter_map(|item| match item {
+            TimelineItem::Edit {
+                replaces,
+                body,
+                formatted,
+                origin_server_ts,
+                event_id,
+                ..
+            } if replaces == id => Some((origin_server_ts, event_id, body, formatted)),
+            _ => None,
+        })
+        .max_by_key(|(time, event_id, ..)| (time.map(|time| time.get()), event_id.as_str()));
+    let mut original = items
+        .iter()
+        .find(|item| match item {
+            TimelineItem::Message { event_id, .. }
+            | TimelineItem::Image { event_id, .. }
+            | TimelineItem::File { event_id, .. }
+            | TimelineItem::Notice { event_id, .. }
+            | TimelineItem::Other { event_id, .. } => event_id == id,
+            _ => false,
+        })
+        .cloned();
+    if let (
+        Some(TimelineItem::Message {
+            body, formatted, ..
+        }),
+        Some((_, _, new_body, new_formatted)),
+    ) = (&mut original, latest)
+    {
+        body.clone_from(new_body);
+        formatted.clone_from(new_formatted);
+    }
+    original
+}
+
 /// The sender of the event when an edit may replace it: an original text
 /// message (`m.text`, not a notice or emote) that is not an edit itself, the
 /// same rule `sending::own_text_message` applies before this account sends
@@ -1039,36 +1082,9 @@ impl MatrixViews {
         let mut chunk = vec![original];
         chunk.extend(edits);
         let items = self.project_chunk(client, joined, &chunk).await?;
-        let latest = items
-            .iter()
-            .filter_map(|item| match item {
-                TimelineItem::Edit {
-                    replaces,
-                    body,
-                    origin_server_ts,
-                    event_id,
-                    ..
-                } if replaces == id.as_str() => Some((origin_server_ts, event_id, body)),
-                _ => None,
-            })
-            .max_by_key(|(time, event_id, _)| (time.map(|time| time.get()), event_id.as_str()));
-        let mut original = items
-            .iter()
-            .find(|item| match item {
-                TimelineItem::Message { event_id, .. }
-                | TimelineItem::Image { event_id, .. }
-                | TimelineItem::File { event_id, .. }
-                | TimelineItem::Notice { event_id, .. }
-                | TimelineItem::Other { event_id, .. } => event_id == id.as_str(),
-                _ => false,
-            })
-            .cloned();
-        if let (Some(TimelineItem::Message { body, .. }), Some((_, _, replacement))) =
-            (&mut original, latest)
-        {
-            body.clone_from(replacement);
-        }
-        Ok(original.into_iter().collect())
+        Ok(pin_with_latest_edit(&items, id.as_str())
+            .into_iter()
+            .collect())
     }
 
     /// Reuse room/ignore validation, optionally resolving edit identities.
@@ -1641,6 +1657,56 @@ mod tests {
         assert!(!key.contains('\u{202E}'));
         assert!(key.chars().count() <= crate::views::MAX_DISPLAY_NAME_CHARS + 1);
         assert!(reaction("   ").is_none());
+    }
+
+    /// GIVEN a formatted pinned message and its edits WHEN the preview is
+    /// made THEN it takes the newest edit's body and formatting together:
+    /// a formatted edit's own tree, and none after a plain edit.
+    #[test]
+    fn given_a_pinned_message_with_edits_then_the_newest_edit_gives_body_and_formatting() {
+        use persephone_contracts::{TextBlock, TextSpan, UnixMillis};
+        let tree = |word: &str| {
+            Some(vec![TextBlock::Paragraph {
+                spans: vec![TextSpan::Text {
+                    text: word.into(),
+                    marks: Vec::new(),
+                    link: None,
+                }],
+            }])
+        };
+        let original = TimelineItem::Message {
+            event_id: "$a".into(),
+            sender: "@a:example.org".into(),
+            body: "**old**".into(),
+            formatted: tree("old"),
+            origin_server_ts: Some(UnixMillis::new(1).unwrap()),
+            reply_to: None,
+        };
+        let edit = |id: &str, ts: u64, body: &str, formatted| TimelineItem::Edit {
+            event_id: id.into(),
+            sender: "@a:example.org".into(),
+            origin_server_ts: Some(UnixMillis::new(ts).unwrap()),
+            replaces: "$a".into(),
+            body: body.into(),
+            formatted,
+        };
+        let shown = |items: &[TimelineItem]| match pin_with_latest_edit(items, "$a") {
+            Some(TimelineItem::Message {
+                body, formatted, ..
+            }) => (body, formatted),
+            other => panic!("{other:?}"),
+        };
+
+        let formatted_edit = [
+            original.clone(),
+            edit("$e1", 2, "**new**", tree("new")),
+            edit("$e0", 1, "**older**", tree("older")),
+        ];
+        assert_eq!(shown(&formatted_edit), ("**new**".into(), tree("new")));
+        let plain_edit = [original.clone(), edit("$e1", 2, "plain", None)];
+        assert_eq!(shown(&plain_edit), ("plain".into(), None));
+        assert_eq!(shown(&[original]), ("**old**".into(), tree("old")));
+        assert!(pin_with_latest_edit(&plain_edit, "$other").is_none());
     }
 
     /// GIVEN messages with and without the HTML format WHEN projected THEN
