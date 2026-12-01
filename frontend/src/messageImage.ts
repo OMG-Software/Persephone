@@ -2,8 +2,13 @@
 //
 // Paints one message into a PNG on a canvas, from the layout the browser already computed.
 // The content security policy refuses data and blob image URLs, so no HTML-to-image library
-// can work. The canvas is encoded with toBlob for the clipboard only; no URL is made of it. Nothing is fetched or parsed, and the canvas only holds pixels drawn here.
+// can work. The canvas is encoded with toBlob for the clipboard only; no URL is made of it.
+// Nothing is fetched or parsed, and the canvas only holds pixels drawn here.
 // Not painted: shadows, gradients, images, outlines, underlines, text ellipses.
+//
+// Tests cover the exported helpers (size limits, colours, the skip rule, list markers and
+// their place) and messagePng's failures. The DOM walk and the drawing need a browser engine,
+// so ADR-0076 records them as checked by hand only.
 
 export const MAX_CANVAS_SIDE = 8192;
 export const MAX_CANVAS_AREA = 4096 * 4096;
@@ -162,7 +167,7 @@ function paintElement(
     paintBox(context, style, fragment, origin);
   }
   if (element.tagName === 'LI') {
-    paintListMarker(context, element, style, x, box.width, origin);
+    paintListMarker(context, element, style, { x, y, width: box.width }, origin);
   }
   const radius = Math.min(px(style.borderTopLeftRadius), box.width / 2, box.height / 2);
   const clips = !inline && (style.overflowX !== 'visible' || style.overflowY !== 'visible');
@@ -223,13 +228,31 @@ export function markerPlace(
     : { x: left - MARKER_GAP, align: 'right' };
 }
 
+/**
+ * The baseline of a marker. The browser puts it on the item's first line: the line of the
+ * item's first text, also when that text is in a nested list that starts the item. An item
+ * with no text, such as an empty bullet, still has one line; its baseline is from the item's
+ * top, the half-leading and the ascent.
+ */
+export function markerBaseline(
+  textTop: number | null,
+  itemTop: number,
+  ascent: number,
+  descent: number,
+  lineHeight: number
+): number {
+  if (textTop !== null) {
+    return textTop + ascent;
+  }
+  return itemTop + Math.max(0, (lineHeight - ascent - descent) / 2) + ascent;
+}
+
 // A list marker is a pseudo-element with no node, so it is drawn from the list itself.
 function paintListMarker(
   context: CanvasRenderingContext2D,
   item: Element,
   style: CSSStyleDeclaration,
-  x: number,
-  width: number,
+  box: { x: number; y: number; width: number },
   origin: Origin
 ): void {
   const list = item.parentElement;
@@ -238,18 +261,28 @@ function paintListMarker(
   }
   const index = Array.from(list.children).indexOf(item);
   const marker = listMarker(list.tagName === 'OL', list.getAttribute('start'), index, style.listStyleType);
-  const first = firstTextRect(item);
-  if (marker === null || first === null) {
+  if (marker === null) {
     return;
   }
   context.font = font(style);
   context.fillStyle = style.color;
   context.textBaseline = 'alphabetic';
   context.direction = style.direction === 'rtl' ? 'rtl' : 'ltr';
-  const place = markerPlace(style.direction, x, width);
+  const place = markerPlace(style.direction, box.x, box.width);
   context.textAlign = place.align;
-  const ascent = context.measureText('Mg').fontBoundingBoxAscent || px(style.fontSize) * 0.8;
-  context.fillText(marker, place.x, first.top - origin.y + ascent);
+  const metrics = context.measureText('Mg');
+  const size = px(style.fontSize);
+  const ascent = metrics.fontBoundingBoxAscent || size * 0.8;
+  const descent = metrics.fontBoundingBoxDescent || size * 0.2;
+  const first = firstTextRect(item);
+  const baseline = markerBaseline(
+    first === null ? null : first.top - origin.y,
+    box.y,
+    ascent,
+    descent,
+    px(style.lineHeight) || size * 1.2
+  );
+  context.fillText(marker, place.x, baseline);
   context.textAlign = 'left';
 }
 

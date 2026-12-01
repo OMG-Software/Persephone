@@ -9,9 +9,23 @@ import {
   isSkipped,
   isTransparent,
   listMarker,
+  markerBaseline,
   markerPlace,
   messagePng
 } from '../src/messageImage.ts';
+
+test('GIVEN an item with text WHEN its marker baseline is found THEN it is on the line of that text', () => {
+  // The text can be in a nested list that starts the item: the browser puts
+  // the outer marker on that same first line.
+  assert.equal(markerBaseline(40, 30, 12, 4, 20), 52);
+});
+
+test('GIVEN an item with no text WHEN its marker baseline is found THEN it is on the item first line', () => {
+  // An empty bullet: top 30, half-leading (20 - 12 - 4) / 2 = 2, ascent 12.
+  assert.equal(markerBaseline(null, 30, 12, 4, 20), 44);
+  // A line shorter than the font: no negative half-leading.
+  assert.equal(markerBaseline(null, 30, 12, 4, 10), 42);
+});
 
 test('GIVEN an ordered list WHEN its markers are made THEN they count from its start', () => {
   assert.equal(listMarker(true, null, 0, 'decimal'), '1.');
