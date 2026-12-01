@@ -9,6 +9,7 @@ import {
   FAILED_TEXT,
   FAILURE_MS,
   SUCCESS_MS,
+  announcementFor,
   copyMessageImage,
   copyMessageText,
   feedbackFor,
@@ -121,6 +122,16 @@ test('GIVEN each result WHEN feedback is made THEN text and duration match', () 
   });
   assert.equal(BLOCKED_TEXT, 'Copy failed: screen capture is blocked in Settings, Security.');
   assert.deepEqual([SUCCESS_MS, FAILURE_MS, BLOCKED_MS], [1500, 4000, 6000]);
+});
+
+test('GIVEN each result WHEN the status is read THEN only a success is announced, naming what was copied', () => {
+  assert.equal(announcementFor(null), '');
+  assert.equal(announcementFor(feedbackFor('text', 'copied')), 'Message text copied.');
+  assert.equal(announcementFor(feedbackFor('markdown', 'copied')), 'Message Markdown copied.');
+  assert.equal(announcementFor(feedbackFor('image', 'copied')), 'Message image copied.');
+  // Failures are announced by the alert, so the status stays empty for them.
+  assert.equal(announcementFor(feedbackFor('text', 'failed')), '');
+  assert.equal(announcementFor(feedbackFor('image', 'blocked')), '');
 });
 
 test('GIVEN feedback on one button WHEN labels are read THEN only that button changes', () => {

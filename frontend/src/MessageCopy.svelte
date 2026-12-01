@@ -5,6 +5,7 @@
   import IconAction from './IconAction.svelte';
   import { messagePng } from './messageImage.ts';
   import {
+    announcementFor,
     copyMessageImage,
     copyMessageText,
     feedbackFor,
@@ -17,7 +18,9 @@
 
   // Three buttons that copy one text message: its text, its Markdown and an
   // image of it. A copy shows its result on the clicked button; a failure
-  // also shows a message under the bar.
+  // also shows a message under the bar. A screen reader hears a success
+  // from the status region, which stays in place so its change is announced,
+  // and a failure from the alert.
   let {
     sender,
     body,
@@ -108,6 +111,7 @@
       onclick={image}>from <bdi>{sender}</bdi></IconAction
     >
   </span>
+  <p class="visually-hidden" role="status">{announcementFor(feedback)}</p>
   {#if feedback?.message}
     <p class="copy-error" role="alert">{feedback.message}</p>
   {/if}

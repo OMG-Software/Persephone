@@ -9,6 +9,7 @@ import {
   captureScale,
   isSkipped,
   isTransparent,
+  layoutZoom,
   listMarker,
   markerBaseline,
   markerPlace,
@@ -580,22 +581,102 @@ function wrappedWord(missing) {
   });
 }
 
-test('GIVEN a word that wraps WHEN painted THEN each grapheme is drawn on its own line', async () => {
+test('GIVEN a word that wraps WHEN painted THEN each line is drawn as one run at its left', async () => {
   const { calls } = await paintCalls(node('DIV', { children: [wrappedWord(-1)] }));
   assert.deepEqual(
     drawn(calls, 'fillText').map(({ run, x, y }) => [run, x, y]),
     [
-      ['a', PAD, PAD + 12],
-      ['b', PAD + CHAR, PAD + 12],
-      ['c', PAD, PAD + 20 + 12],
-      ['d', PAD + CHAR, PAD + 20 + 12]
+      ['ab', PAD, PAD + 12],
+      ['cd', PAD, PAD + 20 + 12]
     ]
   );
 });
 
-test('GIVEN a wrapped grapheme with no box WHEN painted THEN the others are still drawn', async () => {
+test('GIVEN a right-to-left word that wraps WHEN painted THEN each line run is at its leftmost box', async () => {
+  // The first letter of each line is the rightmost box.
+  const rtl = text('abcd', {
+    place: (start, end) => {
+      const piece = (at) => ({
+        left: at % 2 === 0 ? CHAR : 0,
+        top: at < 2 ? 0 : 20,
+        width: CHAR,
+        height: LINE
+      });
+      return end - start === 1 ? [piece(start)] : [piece(start), piece(end - 1)];
+    }
+  });
+  const { calls } = await paintCalls(node('DIV', { style: { direction: 'rtl' }, children: [rtl] }));
+  assert.deepEqual(
+    drawn(calls, 'fillText').map(({ run, x, y }) => [run, x, y]),
+    [
+      ['ab', PAD, PAD + 12],
+      ['cd', PAD, PAD + 20 + 12]
+    ]
+  );
+});
+
+test('GIVEN a wrapped grapheme with no box WHEN painted THEN its text stays in the run', async () => {
   const { calls } = await paintCalls(node('DIV', { children: [wrappedWord(1)] }));
-  assert.deepEqual(words(calls), ['a', 'c', 'd']);
+  assert.deepEqual(words(calls), ['ab', 'cd']);
+});
+
+test('GIVEN the width fields WHEN the layout zoom is found THEN it is the rect over the border box', () => {
+  assert.equal(layoutZoom(100, { boxSizing: 'border-box', width: '100px' }), 1);
+  assert.equal(layoutZoom(125, { boxSizing: 'border-box', width: '100px' }), 1.25);
+  assert.equal(layoutZoom(200, { boxSizing: 'border-box', width: '100px' }), 2);
+  const content = {
+    boxSizing: 'content-box',
+    width: '80px',
+    paddingLeft: '5px',
+    paddingRight: '5px',
+    borderLeftWidth: '2px',
+    borderRightWidth: '8px'
+  };
+  assert.equal(layoutZoom(100, content), 1);
+  assert.equal(layoutZoom(200, content), 2);
+});
+
+test('GIVEN no usable width WHEN the layout zoom is found THEN it is 1', () => {
+  assert.equal(layoutZoom(100, { boxSizing: 'border-box', width: 'auto' }), 1);
+  assert.equal(layoutZoom(100, {}), 1);
+  assert.equal(layoutZoom(0, { boxSizing: 'border-box', width: '100px' }), 1);
+  assert.equal(layoutZoom(Number.NaN, { boxSizing: 'border-box', width: '100px' }), 1);
+});
+
+test('GIVEN a rect that is not a round multiple WHEN the layout zoom is found THEN it has three decimals', () => {
+  assert.equal(layoutZoom(100.0004, { boxSizing: 'border-box', width: '75px' }), 1.333);
+});
+
+test('GIVEN a message at UI zoom 2 WHEN painted THEN lengths from style are doubled and positions stay', async () => {
+  const body = node('DIV', {
+    rect: { left: 0, top: 0, width: 200, height: 100 },
+    children: [text('hi', { left: 40, top: 30 })],
+    style: {
+      width: '100px',
+      boxSizing: 'border-box',
+      fontSize: '16px',
+      borderTopLeftRadius: '4px',
+      ...borders('1px', 'solid', 'rgb(5, 5, 5)')
+    }
+  });
+  const { calls } = await paintCalls(body);
+  const run = drawn(calls, 'fillText')[0];
+  assert.equal(run.font, 'normal 400 32px Arial');
+  assert.deepEqual([run.x, run.y], [PAD + 40, PAD + 30 + 12]);
+  const stroke = drawn(calls, 'stroke')[0];
+  assert.equal(stroke.lineWidth, 2);
+  // The radius 8 less half the border width.
+  assert.equal(drawn(calls, 'arcTo')[0].args[4], 7);
+});
+
+test('GIVEN no zoom WHEN painted THEN the font and border keep their computed sizes', async () => {
+  const body = node('DIV', {
+    children: [text('hi')],
+    style: { width: '100px', boxSizing: 'border-box', ...borders('1px', 'solid', 'rgb(5, 5, 5)') }
+  });
+  const { calls } = await paintCalls(body);
+  assert.equal(drawn(calls, 'fillText')[0].font, 'normal 400 16px Arial');
+  assert.equal(drawn(calls, 'stroke')[0].lineWidth, 1);
 });
 
 test('GIVEN an inline element over two lines WHEN painted THEN each fragment gets its own box', async () => {

@@ -31,6 +31,38 @@ const TEXT_NODE = 3;
 interface Origin {
   x: number;
   y: number;
+  /** Layout pixels per computed CSS pixel. */
+  zoom: number;
+}
+
+/** The computed fields that give an element's border-box width in CSS pixels. */
+export interface WidthStyle {
+  width?: string;
+  boxSizing?: string;
+  paddingLeft?: string;
+  paddingRight?: string;
+  borderLeftWidth?: string;
+  borderRightWidth?: string;
+}
+
+// Layout pixels per computed CSS pixel. Under CSS zoom, Chromium gives zoomed rects but
+// unzoomed computed lengths, and WebKit gives both unzoomed; this ratio fits both without
+// detecting the engine. A missing or `auto` width gives 1.
+export function layoutZoom(rectWidth: number, style: WidthStyle): number {
+  const width = px(style.width ?? '');
+  if (width === 0) {
+    return 1;
+  }
+  const cssWidth =
+    style.boxSizing === 'border-box'
+      ? width
+      : width +
+        px(style.paddingLeft ?? '') +
+        px(style.paddingRight ?? '') +
+        px(style.borderLeftWidth ?? '') +
+        px(style.borderRightWidth ?? '');
+  const zoom = Math.round((rectWidth / cssWidth) * 1000) / 1000;
+  return Number.isFinite(zoom) && zoom > 0 ? zoom : 1;
 }
 
 interface Budget {
@@ -121,7 +153,11 @@ function paint(element: HTMLElement): HTMLCanvasElement {
   paintElement(
     context,
     element,
-    { x: box.left - CAPTURE_PADDING, y: box.top - CAPTURE_PADDING },
+    {
+      x: box.left - CAPTURE_PADDING,
+      y: box.top - CAPTURE_PADDING,
+      zoom: layoutZoom(box.width, getComputedStyle(element))
+    },
     { runs: MAX_TEXT_RUNS },
     false
   );
@@ -170,7 +206,7 @@ function paintElement(
   if (element.tagName === 'LI') {
     paintListMarker(context, element, style, { x, y, width: box.width }, origin);
   }
-  const radius = Math.min(px(style.borderTopLeftRadius), box.width / 2, box.height / 2);
+  const radius = Math.min(px(style.borderTopLeftRadius) * origin.zoom, box.width / 2, box.height / 2);
   const clips = !inline && (style.overflowX !== 'visible' || style.overflowY !== 'visible');
   if (clips) {
     context.save();
@@ -222,11 +258,12 @@ export function listMarker(
 export function markerPlace(
   direction: string,
   left: number,
-  width: number
+  width: number,
+  gap = MARKER_GAP
 ): { x: number; align: 'left' | 'right' } {
   return direction === 'rtl'
-    ? { x: left + width + MARKER_GAP, align: 'left' }
-    : { x: left - MARKER_GAP, align: 'right' };
+    ? { x: left + width + gap, align: 'left' }
+    : { x: left - gap, align: 'right' };
 }
 
 /**
@@ -265,14 +302,14 @@ function paintListMarker(
   if (marker === null) {
     return;
   }
-  context.font = font(style);
+  context.font = font(style, origin.zoom);
   context.fillStyle = style.color;
   context.textBaseline = 'alphabetic';
   context.direction = style.direction === 'rtl' ? 'rtl' : 'ltr';
-  const place = markerPlace(style.direction, box.x, box.width);
+  const place = markerPlace(style.direction, box.x, box.width, MARKER_GAP * origin.zoom);
   context.textAlign = place.align;
   const metrics = context.measureText('Mg');
-  const size = px(style.fontSize);
+  const size = px(style.fontSize) * origin.zoom;
   const ascent = metrics.fontBoundingBoxAscent || size * 0.8;
   const descent = metrics.fontBoundingBoxDescent || size * 0.2;
   const first = firstTextRect(item);
@@ -281,7 +318,7 @@ function paintListMarker(
     box.y,
     ascent,
     descent,
-    px(style.lineHeight) || size * 1.2
+    px(style.lineHeight) * origin.zoom || size * 1.2
   );
   context.fillText(marker, place.x, baseline);
   context.textAlign = 'left';
@@ -302,8 +339,8 @@ function firstTextRect(node: Element): DOMRect | null {
   return null;
 }
 
-function font(style: CSSStyleDeclaration): string {
-  return `${style.fontStyle} ${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+function font(style: CSSStyleDeclaration, zoom: number): string {
+  return `${style.fontStyle} ${style.fontWeight} ${px(style.fontSize) * zoom}px ${style.fontFamily}`;
 }
 
 function px(value: string): number {
@@ -319,13 +356,13 @@ function paintBox(
 ): void {
   const x = box.left - origin.x;
   const y = box.top - origin.y;
-  const radius = Math.min(px(style.borderTopLeftRadius), box.width / 2, box.height / 2);
+  const radius = Math.min(px(style.borderTopLeftRadius) * origin.zoom, box.width / 2, box.height / 2);
   if (!isTransparent(style.backgroundColor)) {
     context.fillStyle = style.backgroundColor;
     roundedPath(context, x, y, box.width, box.height, radius);
     context.fill();
   }
-  paintBorders(context, style, x, y, box.width, box.height, radius);
+  paintBorders(context, style, x, y, box.width, box.height, radius, origin.zoom);
 }
 
 function roundedPath(
@@ -362,25 +399,26 @@ function paintBorders(
   y: number,
   width: number,
   height: number,
-  radius: number
+  radius: number,
+  zoom: number
 ): void {
   const top: Side = {
-    width: px(style.borderTopWidth),
+    width: px(style.borderTopWidth) * zoom,
     style: style.borderTopStyle,
     colour: style.borderTopColor
   };
   const right: Side = {
-    width: px(style.borderRightWidth),
+    width: px(style.borderRightWidth) * zoom,
     style: style.borderRightStyle,
     colour: style.borderRightColor
   };
   const bottom: Side = {
-    width: px(style.borderBottomWidth),
+    width: px(style.borderBottomWidth) * zoom,
     style: style.borderBottomStyle,
     colour: style.borderBottomColor
   };
   const left: Side = {
-    width: px(style.borderLeftWidth),
+    width: px(style.borderLeftWidth) * zoom,
     style: style.borderLeftStyle,
     colour: style.borderLeftColor
   };
@@ -400,7 +438,7 @@ function paintBorders(
     const inset = top.width / 2;
     context.strokeStyle = top.colour;
     context.lineWidth = top.width;
-    context.setLineDash(top.style === 'dashed' ? [4, 3] : []);
+    context.setLineDash(top.style === 'dashed' ? [4 * zoom, 3 * zoom] : []);
     roundedPath(
       context,
       x + inset,
@@ -444,38 +482,35 @@ function boxOf(range: Range, node: Text, at: number, length: number): DOMRect | 
   return range.getClientRects()[0];
 }
 
-// Pieces of a word that wraps inside itself. With a segmenter each grapheme is placed at its own
-// box. Without one, each line's part of the word is kept whole at its first box.
+// Pieces of a word that wraps inside itself: one run per line, so joined scripts keep their
+// shaping. A run holds graphemes (code points without a segmenter) and takes the union of their
+// boxes, so it starts at the leftmost box also in right-to-left text. A unit with no box stays in
+// the run text. A box at least half a line below the run's first box starts the next run.
 function wrappedPieces(node: Text, start: number, word: string, range: Range): Piece[] {
+  const units =
+    SEGMENTER !== null ? Array.from(SEGMENTER.segment(word), (part) => part.segment) : Array.from(word);
   const pieces: Piece[] = [];
-  let offset = 0;
-  if (SEGMENTER !== null) {
-    for (const { segment } of SEGMENTER.segment(word)) {
-      const rect = boxOf(range, node, start + offset, segment.length);
-      if (rect !== undefined) {
-        pieces.push({ text: segment, rect });
-      }
-      offset += segment.length;
-    }
-    return pieces;
-  }
   let text = '';
   let rect: Piece['rect'] | undefined;
-  for (const point of word) {
-    const box = boxOf(range, node, start + offset, point.length);
-    // A box at least half a line below the run's first box starts the next line's run.
+  let offset = 0;
+  for (const unit of units) {
+    const box = boxOf(range, node, start + offset, unit.length);
+    offset += unit.length;
     if (box !== undefined && rect !== undefined && box.top >= rect.top + rect.height / 2) {
       pieces.push({ text, rect });
       text = '';
       rect = undefined;
     }
-    if (box !== undefined && rect === undefined) {
-      rect = { left: box.left, top: box.top, width: box.width, height: box.height };
-    } else if (box !== undefined && rect !== undefined) {
-      rect.width = Math.max(rect.width, box.left + box.width - rect.left);
+    if (box !== undefined) {
+      if (rect === undefined) {
+        rect = { left: box.left, top: box.top, width: box.width, height: box.height };
+      } else {
+        const right = Math.max(rect.left + rect.width, box.left + box.width);
+        rect.left = Math.min(rect.left, box.left);
+        rect.width = right - rect.left;
+      }
     }
-    text += point;
-    offset += point.length;
+    text += unit;
   }
   if (rect !== undefined && text !== '') {
     pieces.push({ text, rect });
@@ -495,12 +530,12 @@ function paintText(
   if (value.trim() === '') {
     return;
   }
-  context.font = font(style);
+  context.font = font(style, origin.zoom);
   context.fillStyle = style.color;
   context.textBaseline = 'alphabetic';
   context.textAlign = 'left';
   context.direction = style.direction === 'rtl' ? 'rtl' : 'ltr';
-  const ascent = context.measureText('Mg').fontBoundingBoxAscent || px(style.fontSize) * 0.8;
+  const ascent = context.measureText('Mg').fontBoundingBoxAscent || px(style.fontSize) * origin.zoom * 0.8;
   const range = document.createRange();
   for (const match of value.matchAll(NON_SPACE)) {
     const start = match.index;

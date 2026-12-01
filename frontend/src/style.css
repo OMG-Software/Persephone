@@ -1237,6 +1237,8 @@ kbd {
   font-size: 12px;
   width: max-content;
   max-width: 320px;
+  /* Only information: clicks and selection reach the message under it. */
+  pointer-events: none;
 }
 
 /* While a message is painted as an image, what is marked is left out. */

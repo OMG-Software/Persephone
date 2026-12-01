@@ -52,6 +52,8 @@ test('a text message has three copy buttons named with an isolated sender', () =
     assert.match(html, new RegExp(`${action}[^<]*(?:<!--[^>]*-->\\s*)*from <bdi>`));
   }
   assert.match(html, /<span class="message-actions" data-capture="skip">/);
+  // An empty status region is in place before any copy, so a success is announced.
+  assert.match(html, /<p class="visually-hidden" role="status"><\/p>/);
   // In the header, after the sender, and before React and Reply.
   const head = html.indexOf('class="message-head"');
   assert.ok(head !== -1 && head < html.indexOf('class="message-copy"'));

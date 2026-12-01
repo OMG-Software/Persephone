@@ -37,6 +37,19 @@ export function feedbackFor(kind: CopyKind, result: CopyResult): Feedback {
   return { kind, result, message: FAILED_TEXT, ms: FAILURE_MS };
 }
 
+const COPIED_TEXT: Readonly<Record<CopyKind, string>> = {
+  text: 'Message text copied.',
+  markdown: 'Message Markdown copied.',
+  image: 'Message image copied.'
+};
+
+// What the bar's status region says, so screen readers hear a success.
+// A failure is announced by the alert under the bar instead.
+export function announcementFor(feedback: Feedback | null): string {
+  if (feedback === null || feedback.result !== 'copied') return '';
+  return COPIED_TEXT[feedback.kind];
+}
+
 // The tooltip of a button: the feedback when it is the one clicked.
 export function labelFor(kind: CopyKind, feedback: Feedback | null): string {
   if (feedback === null || feedback.kind !== kind) return COPY_LABELS[kind];
