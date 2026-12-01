@@ -70,7 +70,11 @@ uses one parser for what Persephone shows and what it sends.
   text is empty). Nothing is fetched.
 * A link keeps its target only when `links::checked` accepts it (`http` or
   `https`, a host, no user name or password, at most 2048 bytes, no hidden
-  characters). Otherwise only its text is shown. The kept target is the
+  characters). Otherwise only its text is shown. A link with no text shows
+  its address as written instead, as an image with no alt text does: as a
+  link when its target is kept, and as plain text, with no button, when it
+  is refused (`[](javascript:alert(1))` shows that address as text). The
+  kept target is the
   address as the `url` crate writes it after that check, which is the
   address that opening it uses. The page shows a link as a button, and
   opening it follows ADR-0024: the core asks in its own window and shows the
@@ -108,7 +112,8 @@ uses one parser for what Persephone shows and what it sends.
   `format: org.matrix.custom.html` and a `formatted_body` that pulldown-cmark
   writes, after these changes: HTML in the source becomes escaped text, an
   image becomes a link, a link that `links::checked` refuses becomes its
-  text, a kept link's target is the checked address as the `url` crate
+  text (or, when it has no text, its address as written, as escaped text),
+  a kept link's target is the checked address as the `url` crate
   writes it (the same as in the received tree), a soft line break becomes
   `<br />`, and a control character in text, in a link title or in the
   address shown for a link without text becomes U+FFFD.

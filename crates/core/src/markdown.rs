@@ -4,7 +4,9 @@
 //!   sender marked as formatted into the page's closed [`TextBlock`] tree.
 //!   The event's HTML (`formatted_body`) is never read. HTML in the Markdown
 //!   becomes text; an image becomes a link with its alt text; a link keeps
-//!   its target only when [`links::checked`] accepts it. Nothing is fetched.
+//!   its target only when [`links::checked`] accepts it. A link or image
+//!   with no text shows its address as written: a link when the target is
+//!   kept, plain text when it is refused. Nothing is fetched.
 //! * The tree is bounded while it is built: at most [`TEXT_DEPTH_MAX`]
 //!   nested quotes and lists (deeper ones are flattened into that level),
 //!   [`MAX_TEXT_NODES`] nodes and [`MAX_TEXT_JSON_BYTES`] of estimated JSON.
@@ -15,7 +17,7 @@
 //!   [`MAX_SENT_TEXT_BYTES`] (the writer stops there), or when the HTML
 //!   would nest more elements than Matrix allows. The same rules apply:
 //!   HTML becomes escaped text, an image a link, and a refused link its
-//!   text.
+//!   text (its address as written, as text, when it has none).
 //! * Both ways, a kept link's target is the address as the `url` crate
 //!   writes it after [`links::checked`], so Persephone and other clients
 //!   open the same address.
@@ -879,6 +881,16 @@ mod tests {
                 "{refused}: {spans:?}"
             );
         }
+        // A refused link with no text shows its address as written, as
+        // plain text, both ways.
+        assert_eq!(
+            blocks("[](javascript:alert(1))").unwrap(),
+            vec![paragraph(vec![text("javascript:alert(1)")])]
+        );
+        assert_eq!(
+            html("[](javascript:alert(1))").unwrap(),
+            "<p>javascript:alert(1)</p>"
+        );
     }
 
     /// GIVEN an image WHEN parsed THEN it is a link with its alt text, or
