@@ -1757,6 +1757,97 @@ kbd {
   max-height: 200px;
 }
 
+/* A drawn timeline image is a button that opens the full-size viewer. */
+.image-open {
+  display: inline-block;
+  max-width: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius);
+  background: none;
+  vertical-align: top;
+  cursor: zoom-in;
+}
+
+/* The full-size viewer covers the window, black in every theme. */
+.image-viewer {
+  width: 100%;
+  max-width: none;
+  height: 100%;
+  max-height: none;
+  margin: 0;
+  overflow: hidden;
+  border: 0;
+  border-radius: 0;
+  background: var(--stage);
+  box-shadow: none;
+  color: var(--stage-ink);
+}
+
+.image-viewer[open] {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+}
+
+.image-viewer-bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 50px;
+  padding: 8px 8px 8px 16px;
+  font-size: 13px;
+}
+
+.image-viewer-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.image-viewer-size {
+  flex: none;
+  font-variant-numeric: tabular-nums;
+}
+
+/* As tall as the close button, so the bar, and the stage's area, keep one
+   height whether or not the switch shows. */
+.image-viewer-bar .secondary {
+  height: 34px;
+  padding: 0 12px;
+}
+
+.image-viewer .icon-button {
+  color: var(--stage-ink);
+}
+
+.image-viewer-stage {
+  position: relative;
+  display: flex;
+  overflow: auto;
+}
+
+/* Auto margins centre a picture smaller than the stage, and keep a larger
+   one scrollable from its first pixel (centring would cut off its start). */
+.image-viewer-picture {
+  flex: none;
+  margin: auto;
+}
+
+.image-viewer-picture.zoom-in {
+  cursor: zoom-in;
+}
+
+.image-viewer-picture.zoom-out {
+  cursor: zoom-out;
+}
+
+.image-viewer-picture canvas {
+  display: block;
+}
+
 .image-draft {
   display: flex;
   flex-wrap: wrap;

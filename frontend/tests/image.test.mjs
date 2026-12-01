@@ -7,6 +7,7 @@ import * as image from '../src/image.ts';
 let vite;
 let Timeline;
 let Composer;
+let ImageViewer;
 let render;
 
 before(async () => {
@@ -23,6 +24,7 @@ before(async () => {
   });
   ({ default: Timeline } = await vite.ssrLoadModule('/src/Timeline.svelte'));
   ({ default: Composer } = await vite.ssrLoadModule('/src/Composer.svelte'));
+  ({ default: ImageViewer } = await vite.ssrLoadModule('/src/ImageViewer.svelte'));
   ({ render } = await vite.ssrLoadModule('svelte/server'));
 });
 
@@ -289,6 +291,21 @@ test('GIVEN a received image WHEN the timeline shows THEN it is an inert placeho
   assert.match(html, /<time datetime="2026-01-01T09:01:00\.000Z"/);
 });
 
+test('GIVEN a drawn image with a hostile name WHEN the full-size viewer shows THEN the name is inert, isolated text', () => {
+  // The server render has no layout, so the viewer has not measured its area.
+  const html = render(ImageViewer, {
+    props: { source: { width: 2048, height: 1536 }, name: hostileName, onclose: () => {} }
+  }).body;
+  assert.doesNotMatch(html, /<img/i, 'the name is text');
+  assert.match(html, /<dialog class="image-viewer" aria-label="Image: ⁨&lt;img src=x onerror=alert\(1\)>‮gnp\.exe⁩"/);
+  assert.match(html, /<p class="image-viewer-name"><bdi>&lt;img src=x onerror=alert\(1\)>‮gnp\.exe<\/bdi><\/p>/);
+  assert.match(html, /2048 × 1536 · 100%/, 'it opens at full size');
+  assert.match(html, /<button type="button" class="icon-button" aria-label="Close image">/);
+  assert.doesNotMatch(html, /Fit to window/, 'no switch before the area is measured');
+  assert.match(html, /role="img" aria-label="Image: ⁨&lt;img/);
+  assert.match(html, /<canvas width="2048" height="1536" aria-hidden="true" style="width: 2048px; height: 1536px;">/);
+});
+
 const composer = (props = {}) =>
   render(Composer, {
     props: {
@@ -374,7 +391,7 @@ test('GIVEN the page sources WHEN read THEN images never use blob: or data: URLs
     const text = await readFile(new URL(entry.replaceAll('\\', '/'), src), 'utf8');
     assert.doesNotMatch(text, /createObjectURL|toDataURL|toBlob|\bblob:|\bdata:image/, entry);
   }
-  for (const file of ['ImageMessage.svelte', 'ImageCanvas.svelte', 'ImageDraft.svelte']) {
+  for (const file of ['ImageMessage.svelte', 'ImageCanvas.svelte', 'ImageDraft.svelte', 'ImageViewer.svelte']) {
     const text = await readFile(new URL(file, src), 'utf8');
     assert.doesNotMatch(text, /<img\b/, file);
   }

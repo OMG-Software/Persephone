@@ -88,6 +88,14 @@ proposal for these two operations only after a benchmark is recorded.
    RGBA). It stores the result under an opaque, random handle.
 5. The reply holds the handle, width and height. The page then fetches the
    pixels in row bands (see below) and draws them on a canvas.
+6. The timeline scales the canvas down with CSS. A click on it opens a viewer
+   above the whole window. The viewer draws a copy of that canvas at one image
+   pixel for each CSS pixel. It does not send a new request to the core, and
+   it does not decode the image again. When the image is larger than the
+   window, a click switches between full size and fit to the window. Escape
+   and a close button close the viewer. The viewer closes when its timeline
+   image goes away, so the page keeps at most one more copy than its drawn
+   images.
 
 ## Pixel transport
 

@@ -4,6 +4,7 @@
   import { loadImage, releaseImage, type ImageView } from './bridge';
   import Icon from './Icon.svelte';
   import ImageCanvas from './ImageCanvas.svelte';
+  import ImageViewer from './ImageViewer.svelte';
   import { canRetryLoad, declaredText, loadErrorText, shownImages } from './image';
   import PersonName from './PersonName.svelte';
   import { avatarColour, initials, isolate, personText, shownName } from './people';
@@ -26,6 +27,10 @@
   let view = $state<ImageView | null>(null);
   let failure = $state<string | null>(null);
   let retry = $state(true);
+  // The drawn canvas, and whether the full-size viewer shows a copy of it.
+  // The viewer closes when the canvas goes, so it never outlives the image.
+  let drawnCanvas = $state<HTMLCanvasElement | null>(null);
+  let viewing = $state(false);
   // Set when the item leaves the page; a late reply is then released at once.
   let gone = false;
   let attempt = 0;
@@ -35,6 +40,7 @@
   const name = $derived(item.name === '' ? 'Image' : item.name);
   const declared = $derived(declaredText(item.size, item.width, item.height));
   const label = $derived('Image: ' + isolate(name));
+  const openLabel = $derived('Show full size: ' + isolate(name));
 
   function release(handle: string) {
     // A lock or sign-out already dropped it; nothing else needs doing.
@@ -65,13 +71,16 @@
     }
   }
 
-  function drawn() {
+  function drawn(canvas: HTMLCanvasElement) {
     if (gone || !view) return;
     // The pixels now live in the canvas only.
     release(view.handle);
+    drawnCanvas = canvas;
     phase = 'shown';
     slot = shownImages.admit(() => {
       slot = null;
+      viewing = false;
+      drawnCanvas = null;
       view = null;
       phase = 'idle';
     });
@@ -101,9 +110,17 @@
     </div>
     {#if view && (phase === 'drawing' || phase === 'shown')}
       <div class="image-frame" hidden={phase !== 'shown'}>
-        {#key view.handle}
-          <ImageCanvas {view} {label} ondone={drawn} onerror={drawFailed} />
-        {/key}
+        <button
+          type="button"
+          class="image-open"
+          aria-label={openLabel}
+          disabled={phase !== 'shown'}
+          onclick={() => (viewing = true)}
+        >
+          {#key view.handle}
+            <ImageCanvas {view} {label} ondone={drawn} onerror={drawFailed} />
+          {/key}
+        </button>
       </div>
     {/if}
     {#if phase !== 'shown'}
@@ -134,3 +151,6 @@
     {/if}
   </div>
 </article>
+{#if viewing && drawnCanvas && phase === 'shown'}
+  <ImageViewer source={drawnCanvas} {name} onclose={() => (viewing = false)} />
+{/if}
