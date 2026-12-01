@@ -618,6 +618,7 @@ mod tests {
             event_id: "$message".into(),
             sender: "@a:example.org".into(),
             body: "hi".into(),
+            formatted: None,
             origin_server_ts: Some(UnixMillis::new(30).unwrap()),
             reply_to: None,
         };

@@ -122,6 +122,46 @@ test('GIVEN a deleted edit WHEN applied THEN its text is not shown and the messa
   assert.ok(!JSON.stringify(shown).includes('regretted'));
 });
 
+test('GIVEN formatted and plain edits WHEN applied THEN the message shows the newest edit with its own formatting or none', async () => {
+  const { applyRelations } = await import('../src/timeline.ts');
+  const bold = (text) => [{ kind: 'paragraph', spans: [{ kind: 'text', text, marks: ['strong'], link: null }] }];
+  const msg = (id, body, formatted) => ({
+    kind: 'message',
+    event_id: id,
+    sender: '@a:s',
+    body,
+    formatted,
+    origin_server_ts: null,
+    reply_to: null
+  });
+  const edit = (id, replaces, body, formatted) => ({
+    kind: 'edit',
+    event_id: id,
+    sender: '@a:s',
+    replaces,
+    body,
+    formatted,
+    origin_server_ts: null
+  });
+  const shown = applyRelations([
+    msg('$1', 'plain', null),
+    edit('$e1', '$1', '**now bold**', bold('now bold')),
+    msg('$2', '**bold**', bold('bold')),
+    edit('$e2', '$2', 'plain again', null),
+    // An edit from an older page may lack the field: it shows plain.
+    msg('$3', '**bold**', bold('bold')),
+    { kind: 'edit', event_id: '$e3', sender: '@a:s', replaces: '$3', body: 'old', origin_server_ts: null }
+  ]);
+  assert.deepEqual(
+    shown.map((item) => [item.event_id, item.body, item.formatted, item.edited]),
+    [
+      ['$1', '**now bold**', bold('now bold'), true],
+      ['$2', 'plain again', null, true],
+      ['$3', 'old', null, true]
+    ]
+  );
+});
+
 test('GIVEN deletions WHEN applied THEN deleted messages show as deleted and edits do not bring them back', async () => {
   const { applyRelations } = await import('../src/timeline.ts');
   const shown = applyRelations([

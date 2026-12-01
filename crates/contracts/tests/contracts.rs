@@ -1312,3 +1312,60 @@ fn call_stats_over_their_bounds_are_refused_whole() {
         .collect();
     assert!(!links.within_limits(), "too many connections");
 }
+
+/// GIVEN formatted message text (ADR-0075) WHEN it is read THEN every block
+/// and span kind round-trips, and an unknown kind, an unknown mark, an extra
+/// field or a missing field is refused.
+#[test]
+fn formatted_text_round_trips_and_rejects_unexpected_data() {
+    use persephone_contracts::{TextBlock, TimelineItem};
+
+    let blocks = r#"[
+        {"kind":"heading","level":2,"spans":[{"kind":"text","text":"Title","marks":[],"link":null}]},
+        {"kind":"paragraph","spans":[
+            {"kind":"text","text":"bold","marks":["strong","emphasis"],"link":null},
+            {"kind":"break"},
+            {"kind":"text","text":"site","marks":["code","strike"],"link":"https://example.invalid/"}
+        ]},
+        {"kind":"code","text":"<script>\n"},
+        {"kind":"quote","blocks":[{"kind":"rule"}]},
+        {"kind":"list","start":3,"items":[{"blocks":[{"kind":"paragraph","spans":[]}]}]},
+        {"kind":"list","start":null,"items":[]}
+    ]"#;
+    let value: serde_json::Value = serde_json::from_str(blocks).unwrap();
+    let decoded: Vec<TextBlock> = serde_json::from_value(value.clone()).unwrap();
+    assert_eq!(serde_json::to_value(&decoded).unwrap(), value);
+
+    for invalid in [
+        r#"[{"kind":"html","text":"<b>x</b>"}]"#,
+        r#"[{"kind":"image","url":"https://example.invalid/a.png"}]"#,
+        r#"[{"kind":"paragraph","spans":[{"kind":"text","text":"x","marks":["blink"],"link":null}]}]"#,
+        r#"[{"kind":"paragraph","spans":[{"kind":"text","text":"x","marks":[],"link":null,"html":"<b>"}]}]"#,
+        r#"[{"kind":"paragraph","spans":[{"kind":"image","src":"https://example.invalid/"}]}]"#,
+        r#"[{"kind":"paragraph","spans":[],"style":"color:red"}]"#,
+        r#"[{"kind":"list","start":null,"items":[{"blocks":[],"checked":true}]}]"#,
+        r#"[{"kind":"list","start":-1,"items":[]}]"#,
+        r#"[{"kind":"heading","spans":[]}]"#,
+        r#"[{"kind":"rule","extra":1}]"#,
+    ] {
+        assert!(
+            serde_json::from_str::<Vec<TextBlock>>(invalid).is_err(),
+            "{invalid}"
+        );
+    }
+
+    // A message or an edit may leave `formatted` out; it reads as none.
+    let plain = r#"{"kind":"message","event_id":"$e","sender":"@a:s","body":"*hi*","origin_server_ts":null,"reply_to":null}"#;
+    assert!(matches!(
+        serde_json::from_str::<TimelineItem>(plain).unwrap(),
+        TimelineItem::Message {
+            formatted: None,
+            ..
+        }
+    ));
+    let edit = r#"{"kind":"edit","event_id":"$e","sender":"@a:s","origin_server_ts":null,"replaces":"$o","body":"x","formatted":[{"kind":"rule"}]}"#;
+    assert!(matches!(
+        serde_json::from_str::<TimelineItem>(edit).unwrap(),
+        TimelineItem::Edit { formatted: Some(blocks), .. } if blocks == [TextBlock::Rule {}]
+    ));
+}

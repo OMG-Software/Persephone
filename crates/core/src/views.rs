@@ -291,6 +291,7 @@ impl Fixtures {
                 event_id: message.event_id.clone(),
                 sender: message.sender.clone(),
                 body: project_body(&message.body),
+                formatted: None,
                 origin_server_ts: message.origin_server_ts,
                 reply_to: None,
             };

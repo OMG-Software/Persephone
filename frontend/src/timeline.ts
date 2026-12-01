@@ -1,5 +1,5 @@
 // Merging live updates into a loaded timeline. Pure functions, no host calls.
-import type { TimelineItem } from '../../crates/contracts/generated/contracts';
+import type { TextBlock, TimelineItem } from '../../crates/contracts/generated/contracts';
 
 /** Most items kept while live updates arrive; older ones are dropped. */
 export const MAX_RETAINED_ITEMS = 500;
@@ -218,10 +218,12 @@ export function applyRelations(items: TimelineItem[], ownUserId: string | null =
   for (const item of items) {
     if (item.kind === 'redaction') deleted.add(item.redacts);
   }
-  const newest = new Map<string, { sender: string; body: string }>();
+  const newest = new Map<string, { sender: string; body: string; formatted: TextBlock[] | null }>();
   for (const item of items) {
     if (item.kind === 'edit' && !deleted.has(item.event_id)) {
-      newest.set(item.replaces, { sender: item.sender, body: item.body });
+      // The edit's own formatting, or none: a plain edit of a formatted
+      // message shows plain.
+      newest.set(item.replaces, { sender: item.sender, body: item.body, formatted: item.formatted ?? null });
     }
   }
   const reactions = countReactions(items, deleted, ownUserId);
@@ -246,7 +248,7 @@ export function applyRelations(items: TimelineItem[], ownUserId: string | null =
     const edit = item.kind === 'message' ? newest.get(item.event_id) : undefined;
     const edited: ShownItem =
       item.kind === 'message' && edit && edit.sender === item.sender
-        ? { ...item, body: edit.body, edited: true }
+        ? { ...item, body: edit.body, formatted: edit.formatted, edited: true }
         : item;
     const counts =
       edited.kind === 'message' || edited.kind === 'image' ? reactions.get(edited.event_id) : undefined;

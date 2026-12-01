@@ -915,11 +915,34 @@ export type StateChange = { "type": "member", target: string, membership: Member
 
 export type OtherEvent = "verification_request" | "verification_ready" | "verification_start" | "verification_step" | "verification_cancelled" | "verification_done" | "call_started" | "call_answered" | "call_declined" | "call_ended" | "call_signalling" | "call_joined" | "call_left" | "call_updated" | "poll_started" | "poll_vote" | "poll_ended" | "sticker" | "location" | "location_stopped" | "space_child" | "space_parent" | "widget" | "third_party_invite" | "message" | "event" | "state";
 
+export type TextMark = "strong" | "emphasis" | "strike" | "code";
+
+export type TextSpan = { "kind": "text", text: string, 
+/**
+ * Each mark at most once.
+ */
+marks: Array<TextMark>, 
+/**
+ * The sender's link target, only when `links::checked` in the core
+ * accepts it. The page asks the core to open it (ADR-0024).
+ */
+link: string | null, } | { "kind": "break", };
+
+export type TextListItem = { blocks: Array<TextBlock>, };
+
+export type TextBlock = { "kind": "paragraph", spans: Array<TextSpan>, } | { "kind": "heading", level: number, spans: Array<TextSpan>, } | { "kind": "code", text: string, } | { "kind": "quote", blocks: Array<TextBlock>, } | { "kind": "list", start: number | null, items: Array<TextListItem>, } | { "kind": "rule", };
+
 export type TimelineItem = { "kind": "message", event_id: string, sender: string, 
 /**
  * The text, without a reply's quoted fallback.
  */
 body: string, 
+/**
+ * `body` parsed as Markdown (ADR-0075), when the sender marked the
+ * message as formatted and it fits the core's limits. Otherwise
+ * none, and the page shows `body` as plain text.
+ */
+formatted: Array<TextBlock> | null, 
 /**
  * When the sender's homeserver says it received the event
  * (`origin_server_ts`). That server sets it and nothing checks it,
@@ -959,7 +982,11 @@ origin_server_ts: number | null, name: string, size: number | null, encrypted: b
 /**
  * As for messages.
  */
-origin_server_ts: number | null, replaces: string, body: string, } | { "kind": "reaction", event_id: string, sender: string, 
+origin_server_ts: number | null, replaces: string, body: string, 
+/**
+ * As for messages, from the edit's new content.
+ */
+formatted: Array<TextBlock> | null, } | { "kind": "reaction", event_id: string, sender: string, 
 /**
  * As for messages.
  */
@@ -1038,7 +1065,28 @@ export const timelinePageFixture = {
       "kind": "message",
       "event_id": "$event",
       "sender": "@alice:server.invalid",
-      "body": "hostile <img src=x onerror=alert(1)>",
+      "body": "**hostile** <img src=x onerror=alert(1)>",
+      "formatted": [
+        {
+          "kind": "paragraph",
+          "spans": [
+            {
+              "kind": "text",
+              "text": "hostile",
+              "marks": [
+                "strong"
+              ],
+              "link": null
+            },
+            {
+              "kind": "text",
+              "text": " <img src=x onerror=alert(1)>",
+              "marks": [],
+              "link": null
+            }
+          ]
+        }
+      ],
       "origin_server_ts": 1767258000000,
       "reply_to": null
     },
@@ -1110,6 +1158,9 @@ export const CALL_DEVICE_ID_BYTES_MAX = 255;
 
 /** The top of a call sound level meter. */
 export const CALL_SOUND_LEVEL_MAX = 100;
+
+/** Most quotes and lists nested in formatted message text (ADR-0075). */
+export const TEXT_DEPTH_MAX = 8;
 
 /** The highest call statistic bitrate, in kbit/s. */
 export const CALL_STATS_KBPS_MAX = 1000000;

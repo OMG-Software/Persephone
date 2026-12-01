@@ -1335,6 +1335,105 @@ kbd {
   white-space: nowrap;
 }
 
+/* Formatted message text (ADR-0075): fixed elements from the core's
+   Markdown tree. Sizes follow the chat text scale; nothing comes from the
+   message but the text. */
+.message-text {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  font-size: calc(14.5px * var(--chat-scale, 1));
+  line-height: 1.5;
+}
+
+.message-text p {
+  margin: 0;
+}
+
+.message-text .text-heading {
+  font-weight: 700;
+  line-height: 1.3;
+}
+
+.message-text .text-h1 {
+  font-size: 1.4em;
+}
+
+.message-text .text-h2 {
+  font-size: 1.25em;
+}
+
+.message-text .text-h3 {
+  font-size: 1.1em;
+}
+
+.message-text .text-code,
+.message-text .text-block-code {
+  border-radius: var(--radius);
+  background: var(--hover);
+  font-family: var(--mono);
+  font-size: 0.92em;
+}
+
+.message-text .text-code {
+  padding: 0 4px;
+  overflow-wrap: anywhere;
+}
+
+.message-text .text-block-code {
+  margin: 0;
+  padding: 6px 10px;
+  max-height: 24em;
+  overflow: auto;
+  border: 1px solid var(--line);
+  white-space: pre;
+}
+
+.message-text .text-quote {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0 0 0 10px;
+  border-left: 3px solid var(--line);
+  color: var(--ink2);
+}
+
+/* The global reset removes list markers; formatted lists need them back. */
+.message-text .text-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding-inline-start: 1.6em;
+  list-style: disc outside;
+}
+
+.message-text ol.text-list {
+  list-style-type: decimal;
+}
+
+.message-text .text-list .text-list:not(ol) {
+  list-style-type: circle;
+}
+
+.message-text .text-list > li::marker {
+  color: var(--ink2);
+}
+
+.message-text .text-list > li > p + p,
+.message-text .text-list > li > * + * {
+  margin-top: 4px;
+}
+
+.message-text .text-rule {
+  width: 100%;
+  margin: 2px 0;
+  border: none;
+  border-top: 1px solid var(--line);
+}
+
 /* A link in a message: a button that asks the core, styled as a link and
    allowed to wrap anywhere, as long addresses do. */
 .body-link {
