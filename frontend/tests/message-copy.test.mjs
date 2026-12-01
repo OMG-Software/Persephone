@@ -12,8 +12,24 @@ import {
   copyMessageImage,
   copyMessageText,
   feedbackFor,
+  iconFor,
   labelFor
 } from '../src/messageCopy.ts';
+
+test('GIVEN no result WHEN the bar draws THEN each button has its own icon', () => {
+  assert.equal(iconFor('text', null), 'copy');
+  assert.equal(iconFor('markdown', null), 'markdown');
+  assert.equal(iconFor('image', null), 'image');
+});
+
+test('GIVEN a result WHEN the bar draws THEN only the clicked button shows a tick or a cross', () => {
+  for (const kind of ['text', 'markdown', 'image']) {
+    assert.equal(iconFor(kind, feedbackFor(kind, 'copied')), 'check');
+    assert.equal(iconFor(kind, feedbackFor(kind, 'failed')), 'close');
+  }
+  assert.equal(iconFor('image', feedbackFor('image', 'blocked')), 'close');
+  assert.equal(iconFor('text', feedbackFor('image', 'copied')), 'copy');
+});
 
 function spies(overrides = {}) {
   const calls = { paint: [], write: [] };

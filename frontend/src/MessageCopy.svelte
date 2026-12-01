@@ -8,6 +8,7 @@
     copyMessageImage,
     copyMessageText,
     feedbackFor,
+    iconFor,
     labelFor,
     type CopyKind,
     type CopyResult,
@@ -89,25 +90,21 @@
 >
   <span class="copy-buttons">
     <IconAction
-      icon={feedback?.kind === 'text' ? (feedback.result === 'copied' ? 'check' : 'close') : 'copy'}
+      icon={iconFor('text', feedback)}
       label={labelFor('text', feedback)}
       name="Copy text"
       tip="below"
       onclick={text}>from <bdi>{sender}</bdi></IconAction
     >
     <IconAction
-      icon={feedback?.kind === 'markdown'
-        ? feedback.result === 'copied'
-          ? 'check'
-          : 'close'
-        : 'markdown'}
+      icon={iconFor('markdown', feedback)}
       label={labelFor('markdown', feedback)}
       name="Copy as Markdown"
       tip="below"
       onclick={markdown}>from <bdi>{sender}</bdi></IconAction
     >
     <IconAction
-      icon={feedback?.kind === 'image' ? (feedback.result === 'copied' ? 'check' : 'close') : 'image'}
+      icon={iconFor('image', feedback)}
       label={labelFor('image', feedback)}
       name="Copy as image"
       tip="below"

@@ -162,7 +162,7 @@ function paintElement(
     paintBox(context, style, fragment, origin);
   }
   if (element.tagName === 'LI') {
-    paintListMarker(context, element, style, x, origin);
+    paintListMarker(context, element, style, x, box.width, origin);
   }
   const radius = Math.min(px(style.borderTopLeftRadius), box.width / 2, box.height / 2);
   const clips = !inline && (style.overflowX !== 'visible' || style.overflowY !== 'visible');
@@ -184,6 +184,44 @@ function paintElement(
 }
 
 const BULLETS: Readonly<Record<string, string>> = { circle: '◦', square: '▪' };
+/** Space between a list marker and its item, in CSS pixels. */
+const MARKER_GAP = 6;
+
+/**
+ * The marker of the item at `index` in a list, or null for none. An ordered
+ * list counts from its `start` attribute. A bullet follows the browser's own
+ * marker kind: the timeline itself is a list, so the nesting cannot be counted
+ * from the ancestors.
+ */
+export function listMarker(
+  ordered: boolean,
+  start: string | null,
+  index: number,
+  styleType: string
+): string | null {
+  if (styleType === 'none') {
+    return null;
+  }
+  if (ordered) {
+    const first = Number.parseInt(start ?? '1', 10);
+    return `${(Number.isFinite(first) ? first : 1) + index}.`;
+  }
+  return BULLETS[styleType] ?? '•';
+}
+
+/**
+ * Where a marker is drawn: outside the item's inline start, which is its
+ * right edge in right-to-left text. `left` and `width` are the item's box.
+ */
+export function markerPlace(
+  direction: string,
+  left: number,
+  width: number
+): { x: number; align: 'left' | 'right' } {
+  return direction === 'rtl'
+    ? { x: left + width + MARKER_GAP, align: 'left' }
+    : { x: left - MARKER_GAP, align: 'right' };
+}
 
 // A list marker is a pseudo-element with no node, so it is drawn from the list itself.
 function paintListMarker(
@@ -191,33 +229,27 @@ function paintListMarker(
   item: Element,
   style: CSSStyleDeclaration,
   x: number,
+  width: number,
   origin: Origin
 ): void {
   const list = item.parentElement;
-  if (list === null || style.listStyleType === 'none') {
+  if (list === null) {
     return;
   }
-  let marker: string;
-  if (list.tagName === 'OL') {
-    const start = Number.parseInt(list.getAttribute('start') ?? '1', 10);
-    const index = Array.from(list.children).indexOf(item);
-    marker = `${(Number.isFinite(start) ? start : 1) + index}.`;
-  } else {
-    // The browser's own marker kind; the timeline itself is a list, so the
-    // nesting cannot be counted from the ancestors.
-    marker = BULLETS[style.listStyleType] ?? '•';
-  }
+  const index = Array.from(list.children).indexOf(item);
+  const marker = listMarker(list.tagName === 'OL', list.getAttribute('start'), index, style.listStyleType);
   const first = firstTextRect(item);
-  if (first === null) {
+  if (marker === null || first === null) {
     return;
   }
   context.font = font(style);
   context.fillStyle = style.color;
   context.textBaseline = 'alphabetic';
   context.direction = style.direction === 'rtl' ? 'rtl' : 'ltr';
-  context.textAlign = 'right';
+  const place = markerPlace(style.direction, x, width);
+  context.textAlign = place.align;
   const ascent = context.measureText('Mg').fontBoundingBoxAscent || px(style.fontSize) * 0.8;
-  context.fillText(marker, x - 6, first.top - origin.y + ascent);
+  context.fillText(marker, place.x, first.top - origin.y + ascent);
   context.textAlign = 'left';
 }
 

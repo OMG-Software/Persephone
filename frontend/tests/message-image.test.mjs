@@ -8,8 +8,34 @@ import {
   captureScale,
   isSkipped,
   isTransparent,
+  listMarker,
+  markerPlace,
   messagePng
 } from '../src/messageImage.ts';
+
+test('GIVEN an ordered list WHEN its markers are made THEN they count from its start', () => {
+  assert.equal(listMarker(true, null, 0, 'decimal'), '1.');
+  assert.equal(listMarker(true, '3', 2, 'decimal'), '5.');
+  assert.equal(listMarker(true, 'x', 1, 'decimal'), '2.', 'a start that is not a number counts from 1');
+});
+
+test('GIVEN a bullet list inside the timeline list WHEN its markers are made THEN the browser marker kind decides', () => {
+  // The timeline is itself a list, so a top-level message list is "nested"
+  // by its ancestors; only the computed kind tells the levels apart.
+  assert.equal(listMarker(false, null, 0, 'disc'), '•');
+  assert.equal(listMarker(false, null, 0, 'circle'), '◦');
+  assert.equal(listMarker(false, null, 0, 'square'), '▪');
+});
+
+test('GIVEN a list with no marker style WHEN its markers are made THEN none is drawn', () => {
+  assert.equal(listMarker(false, null, 0, 'none'), null);
+  assert.equal(listMarker(true, '2', 0, 'none'), null);
+});
+
+test('GIVEN list items in each direction WHEN a marker is placed THEN it sits outside the inline start', () => {
+  assert.deepEqual(markerPlace('ltr', 40, 200), { x: 34, align: 'right' });
+  assert.deepEqual(markerPlace('rtl', 40, 200), { x: 246, align: 'left' });
+});
 
 test('GIVEN a small image WHEN scaled THEN the device scale is used up to 2', () => {
   assert.equal(captureScale(300, 100, 1), 1);

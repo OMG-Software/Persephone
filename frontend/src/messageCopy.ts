@@ -43,6 +43,21 @@ export function labelFor(kind: CopyKind, feedback: Feedback | null): string {
   return feedback.result === 'copied' ? COPIED_LABEL : FAILED_LABEL;
 }
 
+// The icons of the bar; each is a name in `Icon.svelte`.
+export type CopyIcon = 'copy' | 'markdown' | 'image' | 'check' | 'close';
+
+const COPY_ICONS: Readonly<Record<CopyKind, CopyIcon>> = {
+  text: 'copy',
+  markdown: 'markdown',
+  image: 'image'
+};
+
+// The icon of a button: a tick or a cross when it is the one clicked.
+export function iconFor(kind: CopyKind, feedback: Feedback | null): CopyIcon {
+  if (feedback === null || feedback.kind !== kind) return COPY_ICONS[kind];
+  return feedback.result === 'copied' ? 'check' : 'close';
+}
+
 // Copies the message as an image. When capture is blocked it neither paints
 // nor writes. `write` runs in the same turn as the click, with the pending
 // image from `paint`: WebKit needs the clipboard write to start there.

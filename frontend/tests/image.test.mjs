@@ -378,7 +378,9 @@ test('GIVEN the page sources WHEN read THEN images never use blob: or data: URLs
     const text = await readFile(new URL(entry.replaceAll('\\', '/'), src), 'utf8');
     assert.doesNotMatch(text, /createObjectURL|toDataURL|\bblob:|\bdata:image/, entry);
     if (encoders.has(entry)) {
-      encoded = /toBlob/.test(text);
+      // A call, not a mention: a comment alone must not keep the allowance.
+      const code = text.replace(/\/\*[^]*?\*\//g, '').replace(/\/\/.*$/gm, '');
+      encoded = /\.toBlob\s*\(/.test(code);
     } else {
       assert.doesNotMatch(text, /toBlob/, entry);
     }
