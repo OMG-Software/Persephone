@@ -8,6 +8,9 @@
     | 'back'
     | 'shield'
     | 'image'
+    | 'copy'
+    | 'markdown'
+    | 'check'
     | 'plus'
     | 'users'
     | 'close'
@@ -79,6 +82,14 @@
     <rect x="3" y="5" width="18" height="14" rx="2" />
     <circle cx="9" cy="10" r="1.5" />
     <path d="m21 16-5-5-9 8" />
+  {:else if name === 'copy'}
+    <rect x="9" y="9" width="12" height="12" rx="2" />
+    <path d="M15 9V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h4" />
+  {:else if name === 'markdown'}
+    <rect x="2" y="5" width="20" height="14" rx="2" />
+    <path d="M6 15V9l2.5 3L11 9v6M16 9v6M14 13l2 2 2-2" />
+  {:else if name === 'check'}
+    <path d="m5 12.5 4.5 4.5L19 7.5" />
   {:else if name === 'paperclip'}
     <path d="m21 11-8.5 8.5a5 5 0 0 1-7-7L14 4a3.3 3.3 0 0 1 4.7 4.7l-8.5 8.5a1.7 1.7 0 0 1-2.4-2.4L15.5 7" />
   {:else if name === 'plus'}

@@ -82,6 +82,7 @@
 * [0073 - Flash the taskbar, ring for calls, play call tones, and notify of all one-to-one messages](0073-flash-the-taskbar-ring-for-calls-and-play-call-tones.md)
 * [0074 - Add strong noise suppression with RNNoise](0074-add-strong-noise-suppression-with-rnnoise.md)
 * [0075 - Show Markdown in messages without rendering HTML](0075-show-markdown-in-messages-without-rendering-html.md)
+* [0076 - Copy a message as text, Markdown or an image](0076-copy-a-message-as-text-markdown-or-an-image.md)
 
 ## Superseded Records
 
