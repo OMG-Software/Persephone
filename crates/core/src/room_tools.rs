@@ -481,7 +481,7 @@ async fn pinned_messages_until(
                 result.truncated = true;
             }
             for item in projected {
-                if !push_preview(&mut result, item, |value| fits(value)) {
+                if !push_preview(&mut result, item, fits) {
                     result.truncated = true;
                 }
             }
