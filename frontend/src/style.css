@@ -978,6 +978,7 @@ kbd {
 }
 
 .message {
+  position: relative;
   display: grid;
   grid-template-columns: 36px minmax(0, 1fr);
   column-gap: 12px;
@@ -1185,6 +1186,64 @@ kbd {
 .stream li:hover > .item-actions .message-actions,
 .stream li:focus-within > .item-actions .message-actions {
   opacity: 1;
+}
+
+/* The copy bar of a text message: a small floating bar at its top left,
+   shown on hover, keyboard focus and while a copy shows its result. */
+.message-copy {
+  position: absolute;
+  top: 4px;
+  left: 4px;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.message:hover .message-copy,
+.message:focus-within .message-copy,
+.message-copy.showing {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.copy-buttons {
+  display: flex;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--card);
+}
+
+.copy-buttons .tip-below > .action-tip {
+  right: auto;
+  left: 0;
+  transform: none;
+}
+
+.copy-error {
+  margin: 4px 0 0;
+  padding: 4px 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--card);
+  color: var(--danger-text);
+  font-size: 12px;
+  width: max-content;
+  max-width: 320px;
+}
+
+/* While a message is painted as an image, what is marked is left out. */
+.capturing [data-capture="skip"] {
+  display: none;
+}
+
+.message.capturing,
+.message.capturing:hover {
+  background: transparent;
 }
 
 /* Actions on an image, file or notice: a small floating bar at the top

@@ -37,7 +37,30 @@ test('hostile sender names and message bodies render as inert text', () => {
   assert.match(html, /&lt;script>/);
   assert.match(html, /&lt;svg/);
   assert.match(html, /aria-label="Message from &quot; onmouseover=&quot;alert\(1\) &lt;img/);
-  assert.doesNotMatch(html, /<(?:img|script|svg)\b/i);
+  // The copy bar's icons are the only SVG; none comes from the message.
+  assert.doesNotMatch(html, /<(?:img|script)\b/i);
+  assert.doesNotMatch(html, /<svg(?![^>]*class="icon )/i);
+});
+
+test('a text message has three copy buttons named with an isolated sender', () => {
+  const { body: html } = render(Message, {
+    props: { name: '@a:s', body: 'hi', onreply: () => {}, onreact: () => {} }
+  });
+
+  assert.match(html, /<div class="message-copy"[^>]*role="group"[^>]*aria-label="Copy message"[^>]*data-capture="skip"/);
+  for (const action of ['Copy text', 'Copy as Markdown', 'Copy as image']) {
+    assert.match(html, new RegExp(`${action}[^<]*(?:<!--[^>]*-->\\s*)*from <bdi>`));
+  }
+  assert.match(html, /<span class="message-actions" data-capture="skip">/);
+  assert.ok(html.indexOf('message-copy') < html.indexOf('class="avatar'));
+});
+
+test('a hostile sender name stays escaped in the copy button names', () => {
+  const hostile = '<img src=x onerror=alert(1)>';
+  const { body: html } = render(Message, { props: { name: hostile, body: 'hi' } });
+
+  assert.match(html, /Copy as image[^<]*(?:<!--[^>]*-->\s*)*from <bdi>[^]*?&lt;img/);
+  assert.doesNotMatch(html, /<img\b/i);
 });
 
 test('message view contains no raw HTML insertion or attribute spreading', async () => {
@@ -78,7 +101,8 @@ test('GIVEN formatted text WHEN a message renders THEN fixed elements hold escap
       .body.replace(/<!--.*?-->/g, '');
   const html = shown({ onlink: () => {} });
 
-  assert.doesNotMatch(html, /<(?:a|img|script|svg|b|h\d)\b/i);
+  assert.doesNotMatch(html, /<(?:a|img|script|b|h\d)\b/i);
+  assert.doesNotMatch(html, /<svg(?![^>]*class="icon )/i);
   assert.doesNotMatch(html, /\shref=/);
   assert.doesNotMatch(html, /the source/);
   assert.match(html, /<p dir="auto" class="text-heading text-h2">Title &lt;b><\/p>/);
