@@ -3309,6 +3309,7 @@
             </div>
           {/if}
           <Timeline
+            captureProtection={settings.captureProtection}
             title={selectedRoom.displayName ?? selectedRoom.roomId}
             roomId={selectedRoom.roomId}
             encryption={selectedRoom.encryption}

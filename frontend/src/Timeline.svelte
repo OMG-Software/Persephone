@@ -56,7 +56,8 @@
     pictures = null,
     onloadpicture,
     names = new Map(),
-    events = DEFAULT_SETTINGS.timelineEvents
+    events = DEFAULT_SETTINGS.timelineEvents,
+    captureProtection = true
   }: {
     title: string;
     // The room the items come from; images are loaded from it.
@@ -119,6 +120,8 @@
     // Which kinds of room changes and other events to show (the account's
     // settings).
     events?: TimelineEvents;
+    // Screen capture is blocked in Settings: messages offer no image copy.
+    captureProtection?: boolean;
   } = $props();
 
   // Edits, deletions and reactions are not lines of their own: each message
@@ -302,6 +305,7 @@
                   ? () => onreport(item.event_id, item.sender)
                   : undefined}
                 {onlink}
+                captureBlocked={captureProtection}
               />
             {:else if item.kind === 'image'}
               <ImageMessage {roomId} {item} {names} />
@@ -355,6 +359,7 @@
               <div class="item-actions">
                 <MessageActions
                   sender={personText(item.sender, names)}
+                  onreply={onreply && item.kind === 'image' ? () => onreply(item.event_id) : undefined}
                   onpin={onpin && item.kind !== 'notice' && item.kind !== 'other'
                     ? () => onpin(item.event_id)
                     : undefined}

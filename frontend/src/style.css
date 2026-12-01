@@ -1187,6 +1187,70 @@ kbd {
   opacity: 1;
 }
 
+/* The copy bar of a text message: at the top right of its header, before
+   its other actions. Shown on hover, keyboard focus and while a copy shows
+   its result. */
+.message-copy {
+  position: relative;
+  display: flex;
+  margin-left: auto;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.message-copy + .message-actions {
+  margin-left: 2px;
+}
+
+.message:hover .message-copy,
+.message:focus-within .message-copy,
+.message-copy.showing {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.copy-buttons {
+  display: flex;
+  gap: 2px;
+}
+
+/* As for the message actions: at the right edge of the timeline, tips end
+   at the button's right edge. */
+.copy-buttons .tip-above > .action-tip {
+  right: 0;
+  left: auto;
+  transform: none;
+}
+
+/* The result floats under the bar, so the message does not move. */
+.copy-error {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 0;
+  z-index: 2;
+  margin: 0;
+  padding: 4px 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--card);
+  color: var(--danger-text);
+  font-size: 12px;
+  width: max-content;
+  max-width: 320px;
+  /* Only information: clicks and selection reach the message under it. */
+  pointer-events: none;
+}
+
+/* While a message is painted as an image, what is marked is left out. */
+.capturing [data-capture="skip"] {
+  display: none;
+}
+
+.message.capturing,
+.message.capturing:hover {
+  background: transparent;
+}
+
 /* Actions on an image, file or notice: a small floating bar at the top
    right of the item, shown on hover and keyboard focus. */
 .stream li {
