@@ -1,9 +1,10 @@
 <script lang="ts">
-  import { onDestroy } from 'svelte';
+  import { onDestroy, tick } from 'svelte';
   import type { TimelineItem } from '../../crates/contracts/generated/contracts';
   import { loadImage, releaseImage, type ImageView } from './bridge';
   import Icon from './Icon.svelte';
   import ImageCanvas from './ImageCanvas.svelte';
+  import ImageViewer from './ImageViewer.svelte';
   import { canRetryLoad, declaredText, loadErrorText, shownImages } from './image';
   import PersonName from './PersonName.svelte';
   import { avatarColour, initials, isolate, personText, shownName } from './people';
@@ -26,6 +27,12 @@
   let view = $state<ImageView | null>(null);
   let failure = $state<string | null>(null);
   let retry = $state(true);
+  // The drawn canvas, and whether the full-size viewer shows a copy of it.
+  // The viewer closes when the canvas goes, so it never outlives the image.
+  let drawnCanvas = $state<HTMLCanvasElement | null>(null);
+  let viewing = $state(false);
+  let openButton = $state<HTMLButtonElement | null>(null);
+  let loadButton = $state<HTMLButtonElement | null>(null);
   // Set when the item leaves the page; a late reply is then released at once.
   let gone = false;
   let attempt = 0;
@@ -35,6 +42,7 @@
   const name = $derived(item.name === '' ? 'Image' : item.name);
   const declared = $derived(declaredText(item.size, item.width, item.height));
   const label = $derived('Image: ' + isolate(name));
+  const openLabel = $derived('Show full size: ' + isolate(name));
 
   function release(handle: string) {
     // A lock or sign-out already dropped it; nothing else needs doing.
@@ -65,13 +73,21 @@
     }
   }
 
-  function drawn() {
+  function drawn(canvas: HTMLCanvasElement) {
     if (gone || !view) return;
     // The pixels now live in the canvas only.
     release(view.handle);
+    drawnCanvas = canvas;
     phase = 'shown';
     slot = shownImages.admit(() => {
+      // Another image's load can evict this one while its viewer is open or
+      // its image has the focus. Both go, so the focus moves to the "Load
+      // image" button that takes their place, not to the page's body.
+      const focused = viewing || (openButton !== null && openButton.contains(document.activeElement));
+      if (focused) void tick().then(() => loadButton?.focus());
       slot = null;
+      viewing = false;
+      drawnCanvas = null;
       view = null;
       phase = 'idle';
     });
@@ -101,9 +117,18 @@
     </div>
     {#if view && (phase === 'drawing' || phase === 'shown')}
       <div class="image-frame" hidden={phase !== 'shown'}>
-        {#key view.handle}
-          <ImageCanvas {view} {label} ondone={drawn} onerror={drawFailed} />
-        {/key}
+        <button
+          type="button"
+          class="image-open"
+          aria-label={openLabel}
+          bind:this={openButton}
+          disabled={phase !== 'shown'}
+          onclick={() => (viewing = true)}
+        >
+          {#key view.handle}
+            <ImageCanvas {view} {label} ondone={drawn} onerror={drawFailed} />
+          {/key}
+        </button>
       </div>
     {/if}
     {#if phase !== 'shown'}
@@ -123,7 +148,7 @@
         {#if phase === 'loading' || phase === 'drawing'}
           <p class="note" role="status">Loading image…</p>
         {:else if phase === 'idle' || retry}
-          <button type="button" class="secondary" onclick={load}>
+          <button type="button" class="secondary" bind:this={loadButton} onclick={load}>
             {phase === 'failed' ? 'Try again' : 'Load image'}<span class="visually-hidden">: <bdi>{name}</bdi></span>
           </button>
         {/if}
@@ -134,3 +159,6 @@
     {/if}
   </div>
 </article>
+{#if viewing && drawnCanvas && phase === 'shown'}
+  <ImageViewer source={drawnCanvas} {name} onclose={() => (viewing = false)} />
+{/if}

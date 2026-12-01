@@ -15,7 +15,8 @@
     view: ImageView;
     // The accessible name, from untrusted text: isolate it before passing it.
     label: string;
-    ondone?: () => void;
+    // Gets the drawn canvas, which the full-size viewer copies.
+    ondone?: (drawn: HTMLCanvasElement) => void;
     onerror?: (reason: unknown) => void;
   } = $props();
 
@@ -28,10 +29,11 @@
       try {
         const pixels = await assembleImage(shown, (index) => imageBand(shown.handle, index), () => stopped);
         if (pixels === null || stopped) return;
-        const context = canvas?.getContext('2d');
-        if (!context) throw BAD_IMAGE;
+        const drawn = canvas;
+        const context = drawn?.getContext('2d');
+        if (!drawn || !context) throw BAD_IMAGE;
         context.putImageData(new ImageData(pixels, shown.width, shown.height), 0, 0);
-        ondone();
+        ondone(drawn);
       } catch (reason) {
         if (!stopped) onerror(reason);
       }
