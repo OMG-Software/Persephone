@@ -105,7 +105,10 @@ authority and no new dependency, and OMGCode uses the same design.
 * **Clipboard only.** A button writes to the clipboard on a click. Nothing
   reads the clipboard. There is no fallback to `document.execCommand`.
   A button shows "Copied" for 1.5 seconds, or "Copy failed" and a visible
-  message for 4 seconds.
+  message for 4 seconds. When capture is blocked, the "Copy failed" and the
+  blocked message show for 6 seconds, because that message is longer. A
+  status region announces a success to screen readers, and the message is
+  an alert. The message lets clicks through to the message under it.
 
 This rule is not a security boundary. The page can read its own content, and
 a compromised page could write it to the clipboard without these buttons.
