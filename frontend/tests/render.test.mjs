@@ -37,7 +37,35 @@ test('hostile sender names and message bodies render as inert text', () => {
   assert.match(html, /&lt;script>/);
   assert.match(html, /&lt;svg/);
   assert.match(html, /aria-label="Message from &quot; onmouseover=&quot;alert\(1\) &lt;img/);
-  assert.doesNotMatch(html, /<(?:img|script|svg)\b/i);
+  // The copy bar's icons are the only SVG; none comes from the message.
+  assert.doesNotMatch(html, /<(?:img|script)\b/i);
+  assert.doesNotMatch(html, /<svg(?![^>]*class="icon )/i);
+});
+
+test('a text message has three copy buttons named with an isolated sender', () => {
+  const { body: html } = render(Message, {
+    props: { name: '@a:s', body: 'hi', onreply: () => {}, onreact: () => {} }
+  });
+
+  assert.match(html, /<div class="message-copy"[^>]*role="group"[^>]*aria-label="Copy message"[^>]*data-capture="skip"/);
+  for (const action of ['Copy text', 'Copy as Markdown', 'Copy as image']) {
+    assert.match(html, new RegExp(`${action}[^<]*(?:<!--[^>]*-->\\s*)*from <bdi>`));
+  }
+  assert.match(html, /<span class="message-actions" data-capture="skip">/);
+  // An empty status region is in place before any copy, so a success is announced.
+  assert.match(html, /<p class="visually-hidden" role="status"><\/p>/);
+  // In the header, after the sender, and before React and Reply.
+  const head = html.indexOf('class="message-head"');
+  assert.ok(head !== -1 && head < html.indexOf('class="message-copy"'));
+  assert.ok(html.indexOf('class="message-copy"') < html.indexOf('class="message-actions"'));
+});
+
+test('a hostile sender name stays escaped in the copy button names', () => {
+  const hostile = '<img src=x onerror=alert(1)>';
+  const { body: html } = render(Message, { props: { name: hostile, body: 'hi' } });
+
+  assert.match(html, /Copy as image[^<]*(?:<!--[^>]*-->\s*)*from <bdi>[^]*?&lt;img/);
+  assert.doesNotMatch(html, /<img\b/i);
 });
 
 test('message view contains no raw HTML insertion or attribute spreading', async () => {
@@ -78,7 +106,8 @@ test('GIVEN formatted text WHEN a message renders THEN fixed elements hold escap
       .body.replace(/<!--.*?-->/g, '');
   const html = shown({ onlink: () => {} });
 
-  assert.doesNotMatch(html, /<(?:a|img|script|svg|b|h\d)\b/i);
+  assert.doesNotMatch(html, /<(?:a|img|script|b|h\d)\b/i);
+  assert.doesNotMatch(html, /<svg(?![^>]*class="icon )/i);
   assert.doesNotMatch(html, /\shref=/);
   assert.doesNotMatch(html, /the source/);
   assert.match(html, /<p dir="auto" class="text-heading text-h2">Title &lt;b><\/p>/);
@@ -253,6 +282,25 @@ test('GIVEN a timeline pin action WHEN rendered THEN its accessible name identif
   assert.match(shown, /<span class="visually-hidden">Pin message from <bdi>&lt;sender><\/bdi><\/span><\/button> <span class="action-tip" aria-hidden="true">Pin message<\/span>/);
 });
 
+
+test('GIVEN an image and a file WHEN the timeline renders THEN the image can be replied to and pinned, with no copy buttons', async () => {
+  const { default: Timeline } = await vite.ssrLoadModule('/src/Timeline.svelte');
+  const picture = { kind: 'image', event_id: '$i', sender: '<sender>', origin_server_ts: 0, name: 'a.png', mimetype: 'image/png', size: 4, width: 2, height: 2 };
+  const file = { kind: 'file', event_id: '$f', sender: '@b:s', origin_server_ts: 0, name: 'a.txt', mimetype: 'text/plain', size: 4 };
+  const rendered = (item) => render(Timeline, { props: {
+    title: 'Room', roomId: '!r:s', items: [item],
+    hasOlder: false, loading: false, error: null, onolder() {}, onpin() {}, onreply() {}
+  } }).body.replace(/<!--.*?-->/g, '');
+
+  const image = rendered(picture);
+  assert.match(image, /<span class="visually-hidden">Reply to <bdi>&lt;sender><\/bdi><\/span>/);
+  assert.match(image, /<span class="visually-hidden">Pin message from <bdi>&lt;sender><\/bdi><\/span>/);
+  assert.doesNotMatch(image, /message-copy|Copy text|Copy as/);
+
+  const attachment = rendered(file);
+  assert.match(attachment, /Pin message from/);
+  assert.doesNotMatch(attachment, /Reply to|message-copy/);
+});
 
 test('GIVEN identical pinned messages WHEN controls render THEN both action names include distinct event IDs', async () => {
   const { default: Row } = await vite.ssrLoadModule('/src/PinnedMessageRow.svelte');

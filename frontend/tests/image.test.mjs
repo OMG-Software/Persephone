@@ -370,10 +370,22 @@ test('GIVEN an attached image WHEN the composer shows it THEN the preview, its s
 test('GIVEN the page sources WHEN read THEN images never use blob: or data: URLs or <img>', async () => {
   const src = new URL('../src/', import.meta.url);
   const entries = await readdir(src, { recursive: true });
+  // ADR-0076: the copy painter encodes its own canvas as a PNG for the
+  // clipboard. It makes no URL, so only the encoding is allowed there.
+  const encoders = new Set(['messageImage.ts']);
+  let encoded = false;
   for (const entry of entries.filter((name) => /\.(ts|svelte)$/.test(name))) {
     const text = await readFile(new URL(entry.replaceAll('\\', '/'), src), 'utf8');
-    assert.doesNotMatch(text, /createObjectURL|toDataURL|toBlob|\bblob:|\bdata:image/, entry);
+    assert.doesNotMatch(text, /createObjectURL|toDataURL|\bblob:|\bdata:image/, entry);
+    if (encoders.has(entry)) {
+      // A call, not a mention: a comment alone must not keep the allowance.
+      const code = text.replace(/\/\*[^]*?\*\//g, '').replace(/\/\/.*$/gm, '');
+      encoded = /\.toBlob\s*\(/.test(code);
+    } else {
+      assert.doesNotMatch(text, /toBlob/, entry);
+    }
   }
+  assert.ok(encoded, 'the allowance names a file that still encodes');
   for (const file of ['ImageMessage.svelte', 'ImageCanvas.svelte', 'ImageDraft.svelte']) {
     const text = await readFile(new URL(file, src), 'utf8');
     assert.doesNotMatch(text, /<img\b/, file);

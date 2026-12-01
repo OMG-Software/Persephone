@@ -29,7 +29,7 @@
 </script>
 
 {#if onreact || onreply || onedit || ondelete || onpin || onreport}
-  <span class="message-actions">
+  <span class="message-actions" data-capture="skip">
     {#if onreact}
       <IconAction icon="smile" label="React" expanded={reacting} onclick={onreact}>
         to <bdi>{sender}</bdi>

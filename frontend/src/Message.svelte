@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { TextBlock } from '../../crates/contracts/generated/contracts';
   import MessageActions from './MessageActions.svelte';
+  import MessageCopy from './MessageCopy.svelte';
   import MessageText from './MessageText.svelte';
   import PersonName from './PersonName.svelte';
   import { avatarColour, initials, personText, shownName } from './people';
@@ -25,7 +26,8 @@
     onunreact,
     onpin,
     onreport,
-    onlink
+    onlink,
+    captureBlocked = true
   }: {
     // The sender's user ID.
     name: string;
@@ -59,10 +61,15 @@
     onreport?: () => void;
     // Asks the core to open a link; without it, links stay plain text.
     onlink?: (url: string) => void;
+    // Screen capture is blocked in Settings, so no image copy is made. Blocked
+    // unless told otherwise.
+    captureBlocked?: boolean;
   } = $props();
 
   // Whether the quick reactions are open.
   let picking = $state(false);
+  // The article, which the image copy paints.
+  let article = $state<HTMLElement | null>(null);
 
   // The sender's homeserver sets this time; a value no date can show is left out.
   const date = $derived(toDate(time));
@@ -75,7 +82,7 @@
 <!-- Names are isolated with <bdi> and bodies with dir="auto", so bidi control
      characters in one message cannot reorder text outside it. All text is
      rendered as escaped text, never as HTML. -->
-<article class="message" aria-label={'Message from ' + label}>
+<article class="message" aria-label={'Message from ' + label} bind:this={article}>
   <span class="avatar {avatarColour(name)}" aria-hidden="true">{initials(name)}</span>
   <div class="message-body">
     <div class="message-head">
@@ -86,6 +93,7 @@
       {#if edited}
         <span class="edited">(edited)</span>
       {/if}
+      <MessageCopy sender={label} {body} {formatted} element={article} blocked={captureBlocked} />
       <MessageActions
         sender={label}
         reacting={picking}
@@ -121,7 +129,7 @@
       </p>
     {/if}
     {#if picking && onreact}
-      <div class="quick-reactions" role="group" aria-label="Quick reactions">
+      <div class="quick-reactions" role="group" aria-label="Quick reactions" data-capture="skip">
         {#each QUICK_REACTIONS as key (key)}
           <button
             type="button"
@@ -136,7 +144,7 @@
       </div>
     {/if}
     {#if reactions.length > 0}
-      <div class="reactions" role="group" aria-label="Reactions">
+      <div class="reactions" role="group" aria-label="Reactions" data-capture="skip">
         {#each reactions as reaction (reaction.key)}
           <button
             type="button"
