@@ -25,7 +25,7 @@
 
 use crate::links;
 use persephone_contracts::{TEXT_DEPTH_MAX, TextBlock, TextListItem, TextMark, TextSpan};
-use pulldown_cmark::{CowStr, Event, LinkType, Options, Parser, Tag, TagEnd};
+use pulldown_cmark::{CodeBlockKind, CowStr, Event, LinkType, Options, Parser, Tag, TagEnd};
 use std::borrow::Cow;
 use std::fmt;
 
@@ -326,14 +326,16 @@ impl Tree {
         Ok(())
     }
 
-    /// HTML from the sender: kept as the text they typed, line by line.
+    /// HTML from the sender: kept as the text they typed, line by line. An
+    /// empty line still takes the break the line before it ended with, as
+    /// `sendable` writes it, so blank lines (in `<pre>`) stay blank lines.
     fn html(&mut self, text: &str) -> Result<(), Over> {
         let (text, ends_line) = match text.strip_suffix('\n') {
             Some(line) => (line, true),
             None => (text, false),
         };
         for (at, line) in text.split('\n').enumerate() {
-            if at > 0 {
+            if at > 0 || self.pending_break {
                 self.line_break()?;
             }
             self.text(line, false)?;
@@ -502,6 +504,9 @@ fn target(written: &str) -> Option<String> {
 /// has no formatting, when the two together pass [`MAX_SENT_TEXT_BYTES`],
 /// or when the HTML would nest more than [`MAX_SENT_NESTING`] elements.
 pub fn html(body: &str) -> Option<String> {
+    // Checked before the body is parsed: a body that leaves no budget for
+    // HTML is sent plain without any parse.
+    let limit = MAX_SENT_TEXT_BYTES.checked_sub(body.len())?;
     if is_plain(body) {
         return None;
     }
@@ -514,13 +519,55 @@ pub fn html(body: &str) -> Option<String> {
     let mut out = Capped {
         out: String::new(),
         newlines: 0,
-        limit: MAX_SENT_TEXT_BYTES.checked_sub(body.len())?,
+        limit,
     };
-    pulldown_cmark::html::write_html_fmt(&mut out, events.into_iter()).ok()?;
+    pulldown_cmark::html::write_html_fmt(&mut out, events.into_iter().map(exact_link)).ok()?;
     // The newlines still held back end the HTML, so they are left out.
     let out = out.out;
     // Text that is only link reference definitions writes no HTML.
     (!out.trim().is_empty()).then_some(out)
+}
+
+/// A kept link as the HTML of its start or end, naming its address exactly.
+/// The HTML writer percent-encodes `[` and `]` in `href`, which turns an
+/// IPv6 host (`https://[::1]/`) into an address that does not open. The
+/// address is the `url` crate's form of a checked link (see [`target`]):
+/// it has no space, quote, angle bracket or control character, so it needs
+/// only attribute escaping. Every link in [`sendable`]'s events is a kept
+/// one; any other event is unchanged.
+fn exact_link(event: Event<'_>) -> Event<'_> {
+    match event {
+        Event::Start(Tag::Link {
+            dest_url, title, ..
+        }) => {
+            let mut start = format!("<a href=\"{}\"", attribute(&dest_url));
+            if !title.is_empty() {
+                start.push_str(" title=\"");
+                start.push_str(&attribute(&title));
+                start.push('"');
+            }
+            start.push('>');
+            Event::InlineHtml(CowStr::from(start))
+        }
+        Event::End(TagEnd::Link) => Event::InlineHtml(CowStr::Borrowed("</a>")),
+        other => other,
+    }
+}
+
+/// `text` escaped for a double-quoted HTML attribute, as the HTML writer
+/// escapes a title.
+fn attribute(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        match c {
+            '&' => out.push_str("&amp;"),
+            '"' => out.push_str("&quot;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            c => out.push(c),
+        }
+    }
+    out
 }
 
 /// A writer whose text never grows past `limit` bytes. Newlines at the end
@@ -697,6 +744,11 @@ fn sendable(body: &str) -> Vec<Event<'_>> {
             }
             Event::Text(text) => out.push(Event::Text(projected_str(text))),
             Event::Code(text) => out.push(Event::Code(projected_str(text))),
+            // The info string can name a control character with a character
+            // reference too, and the writer puts it in a `class`.
+            Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(info))) => out.push(Event::Start(
+                Tag::CodeBlock(CodeBlockKind::Fenced(projected_str(info))),
+            )),
             other => out.push(other),
         }
         pending_break = false;
@@ -1122,6 +1174,12 @@ mod tests {
                 "[docs](https://example.org/caf\u{e9})",
                 "https://example.org/caf%C3%A9",
             ),
+            // The HTML writer would write `%5B::1%5D`, which does not open.
+            ("[docs](https://[::1]:8448/a)", "https://[::1]:8448/a"),
+            (
+                "[docs](https://[2001:DB8::1]/p[1]?q=[2])",
+                "https://[2001:db8::1]/p[1]?q=[2]",
+            ),
         ] {
             assert_eq!(
                 blocks(body).unwrap(),
@@ -1150,6 +1208,61 @@ mod tests {
             sent,
             "<p><a href=\"https://example.org/\" title=\"t\u{FFFD}\">x</a></p>"
         );
+        let sent = html("[x](https://example.org/ \"a \\\"b\\\" <c> & d\")").unwrap();
+        assert_eq!(
+            sent,
+            "<p><a href=\"https://example.org/\" title=\"a &quot;b&quot; &lt;c&gt; &amp; d\">x</a></p>"
+        );
+    }
+
+    /// GIVEN a code block whose language names a control character with a
+    /// character reference WHEN it is sent THEN the `class` has U+FFFD in
+    /// its place, and an ordinary language is sent as written.
+    #[test]
+    fn given_a_code_language_with_a_control_character_then_it_is_sent_projected() {
+        let sent = html("```a&#7;b\nx\n```").unwrap();
+        assert!(!sent.chars().any(hidden_control), "{sent:?}");
+        assert_eq!(
+            sent,
+            "<pre><code class=\"language-a\u{FFFD}b\">x\n</code></pre>"
+        );
+        assert_eq!(
+            html("```rust\nx\n```").unwrap(),
+            "<pre><code class=\"language-rust\">x\n</code></pre>"
+        );
+    }
+
+    /// GIVEN HTML with a blank line inside `<pre>` WHEN it is shown and
+    /// sent THEN both keep the blank line as two breaks, and the break after
+    /// the last line is left out.
+    #[test]
+    fn given_html_with_a_blank_line_then_both_ways_keep_it() {
+        let body = "<pre>\na\n\nb\n</pre>";
+        assert_eq!(
+            blocks(body).unwrap(),
+            vec![paragraph(vec![
+                text("<pre>"),
+                TextSpan::Break {},
+                text("a"),
+                TextSpan::Break {},
+                TextSpan::Break {},
+                text("b"),
+                TextSpan::Break {},
+                text("</pre>"),
+            ])]
+        );
+        assert_eq!(
+            html(body).unwrap(),
+            "<p>&lt;pre&gt;<br />\na<br />\n<br />\nb<br />\n&lt;/pre&gt;</p>"
+        );
+    }
+
+    /// GIVEN a formatted body longer than the whole budget WHEN it is sent
+    /// THEN it is sent plain.
+    #[test]
+    fn given_a_body_over_the_budget_then_it_is_sent_plain() {
+        let body = format!("**b** {}", "a".repeat(MAX_SENT_TEXT_BYTES));
+        assert_eq!(html(&body), None);
     }
 
     /// GIVEN quotes nested to the Matrix limit WHEN sent THEN they stay

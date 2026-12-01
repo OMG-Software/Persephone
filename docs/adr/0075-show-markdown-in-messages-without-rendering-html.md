@@ -79,7 +79,9 @@ uses one parser for what Persephone shows and what it sends.
   address that opening it uses. The page shows a link as a button, and
   opening it follows ADR-0024: the core asks in its own window and shows the
   full address. Bare `http` and `https` addresses in text are still found by
-  the page, as in plain messages.
+  the page, as in plain messages. An address that runs on into the next
+  span (across a mark or a link) stays text, because the part in one span
+  is not the address that the sender wrote.
 * A soft line break is shown as a line break, as in other chat clients, so
   that lines the sender typed stay lines.
 * Text in the tree follows the body's projection rule: a control character
@@ -95,7 +97,10 @@ uses one parser for what Persephone shows and what it sends.
   page limit, the core first removes the formatting of its items, last
   first, and leaves an item out only when no formatting is left.
 * A pinned message's preview takes the newest edit's body and formatting
-  together; after a plain edit it has no formatting.
+  together; after a plain edit it has no formatting. When the pinned reply
+  is over the page limit, the previews lose their formatting, newest first,
+  before a preview is left out; one is left out only when even plain
+  previews do not fit, and then the others keep their formatting.
 * The page renders the tree with Svelte text nodes and fixed elements
   (`p`, `pre`, `code`, `blockquote`, `ul`, `ol`, `li`, `hr`, `strong`,
   `em`, `s`, `br`) and a button for each link. Headings are styled
@@ -110,15 +115,20 @@ uses one parser for what Persephone shows and what it sends.
   as its source), the message is sent as plain text, as before.
 * Otherwise the core sends `body` (the Markdown source as typed) with
   `format: org.matrix.custom.html` and a `formatted_body` that pulldown-cmark
-  writes, after these changes: HTML in the source becomes escaped text, an
+  writes, after these changes: HTML in the source becomes escaped text,
+  line by line, with its blank lines kept (as in the received tree), an
   image becomes a link, a link that `links::checked` refuses becomes its
   text (or, when it has no text, its address as written, as escaped text),
   a kept link's target is the checked address as the `url` crate
-  writes it (the same as in the received tree), a soft line break becomes
-  `<br />`, and a control character in text, in a link title or in the
-  address shown for a link without text becomes U+FFFD.
+  writes it (the same as in the received tree), written into `href` with
+  only HTML attribute escaping (pulldown-cmark's own writer percent-encodes
+  `[` and `]`, which breaks an IPv6 host), a soft line break becomes
+  `<br />`, and a control character in text, in a link title, in a code
+  block's language or in the address shown for a link without text becomes
+  U+FFFD.
 * `body` and `formatted_body` together are at most 16 KiB (the message
-  limit). The HTML writer stops at that budget, so larger HTML is never
+  limit). A body that leaves no room for HTML is sent as plain text before
+  it is parsed. The HTML writer stops at that budget, so larger HTML is never
   built, and the message is sent as plain text. A formatted event is never
   larger than the largest plain one. Edits carry the formatted text in
   `m.new_content` and a `* ` fallback in both bodies.

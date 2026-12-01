@@ -173,6 +173,30 @@ pub async fn timeline_events(
     }
 }
 
+/// Adds a pinned preview when the reply still `fits` with it. Formatting
+/// goes before any preview, as on a timeline page (ADR-0075): when the reply
+/// is too large, previews lose their formatting, the newest first, until it
+/// fits. When even plain previews do not fit, the preview is left out and
+/// the others keep their formatting. False when it was left out.
+fn push_preview(
+    result: &mut PinnedMessages,
+    item: TimelineItem,
+    fits: impl Fn(&PinnedMessages) -> bool,
+) -> bool {
+    result.items.push(item);
+    if fits(result) {
+        return true;
+    }
+    let mut plain = result.clone();
+    while drop_formatting(&mut plain.items) {}
+    if !fits(&plain) {
+        result.items.pop();
+        return false;
+    }
+    while !fits(result) && drop_formatting(&mut result.items) {}
+    true
+}
+
 /// Removes the formatting of the last item that has some, so the page
 /// shows that item as plain text. False when no item has formatting.
 fn drop_formatting(items: &mut [TimelineItem]) -> bool {
@@ -457,9 +481,7 @@ async fn pinned_messages_until(
                 result.truncated = true;
             }
             for item in projected {
-                result.items.push(item);
-                if !fits(&result) {
-                    result.items.pop();
+                if !push_preview(&mut result, item, fits) {
                     result.truncated = true;
                 }
             }
@@ -670,6 +692,82 @@ mod tests {
         assert!(!drop_formatting(&mut items));
         assert_eq!(items.len(), 3);
         assert!(matches!(&items[0], TimelineItem::Message { body, .. } if body == "**hi**"));
+    }
+
+    /// GIVEN pinned previews with formatting WHEN a new preview does not fit
+    /// THEN formatting goes first, the newest first, and a preview is left
+    /// out only when even plain previews do not fit; then the others keep
+    /// their formatting.
+    #[test]
+    fn given_pinned_previews_then_formatting_goes_before_any_preview() {
+        use persephone_contracts::{TextBlock, TextSpan};
+        let message = |id: &str| TimelineItem::Message {
+            event_id: id.into(),
+            sender: "@a:example.org".into(),
+            body: "**hi**".into(),
+            formatted: Some(vec![TextBlock::Paragraph {
+                spans: vec![TextSpan::Text {
+                    text: "hi".repeat(40),
+                    marks: vec![],
+                    link: None,
+                }],
+            }]),
+            origin_server_ts: None,
+            reply_to: None,
+        };
+        let pins = |items: Vec<TimelineItem>| PinnedMessages {
+            room_id: "!r:example.org".into(),
+            event_ids: vec!["$a".into(), "$b".into()],
+            items,
+            can_manage: false,
+            truncated: false,
+        };
+        let size = |value: &PinnedMessages| serde_json::to_vec(value).unwrap().len();
+        let plain = |mut item: TimelineItem| {
+            drop_formatting(std::slice::from_mut(&mut item));
+            item
+        };
+        let formatted = |value: &PinnedMessages| {
+            value
+                .items
+                .iter()
+                .map(|item| {
+                    matches!(
+                        item,
+                        TimelineItem::Message {
+                            formatted: Some(_),
+                            ..
+                        }
+                    )
+                })
+                .collect::<Vec<_>>()
+        };
+        let (a, b) = (message("$a"), message("$b"));
+        let both = size(&pins(vec![a.clone(), b.clone()]));
+        let newest_plain = size(&pins(vec![a.clone(), plain(b.clone())]));
+        let all_plain = size(&pins(vec![plain(a.clone()), plain(b.clone())]));
+        assert!(all_plain < newest_plain && newest_plain < both);
+
+        // It fits: nothing changes.
+        let mut result = pins(vec![a.clone()]);
+        assert!(push_preview(&mut result, b.clone(), |v| size(v) <= both));
+        assert_eq!(formatted(&result), [true, true]);
+
+        // The newest loses its formatting first.
+        let mut result = pins(vec![a.clone()]);
+        assert!(push_preview(&mut result, b.clone(), |v| size(v) <= newest_plain));
+        assert_eq!(formatted(&result), [true, false]);
+
+        // Then the older ones, before any preview goes.
+        let mut result = pins(vec![a.clone()]);
+        assert!(push_preview(&mut result, b.clone(), |v| size(v) <= all_plain));
+        assert_eq!(formatted(&result), [false, false]);
+
+        // Even plain previews do not fit: the new one is left out and the
+        // older one keeps its formatting.
+        let mut result = pins(vec![a.clone()]);
+        assert!(!push_preview(&mut result, b, |v| size(v) < all_plain));
+        assert_eq!(formatted(&result), [true]);
     }
 
     /// GIVEN call connection lines nearer the date than a message WHEN a date
