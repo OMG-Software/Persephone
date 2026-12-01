@@ -60,25 +60,23 @@ export function iconFor(kind: CopyKind, feedback: Feedback | null): CopyIcon {
 
 // Copies the message as an image. When capture is blocked it neither paints
 // nor writes. `write` runs in the same turn as the click, with the pending
-// image from `paint`: WebKit needs the clipboard write to start there.
-export function copyMessageImage<T, E>(options: {
+// image from `paint`: WebKit needs the clipboard write to start there. An
+// async function runs synchronously up to its first `await`, so keep no
+// `await` before the `write` call.
+export async function copyMessageImage<T, E>(options: {
   blocked: boolean;
   element: E | null | undefined;
   paint: (element: E) => Promise<T>;
   write: (image: Promise<T>) => Promise<void>;
 }): Promise<CopyResult> {
-  if (options.blocked) return Promise.resolve('blocked');
-  if (options.element === null || options.element === undefined) return Promise.resolve('failed');
-  let written: Promise<void>;
+  if (options.blocked) return 'blocked';
+  if (options.element === null || options.element === undefined) return 'failed';
   try {
-    written = options.write(options.paint(options.element));
+    await options.write(options.paint(options.element));
+    return 'copied';
   } catch {
-    return Promise.resolve('failed');
+    return 'failed';
   }
-  return written.then(
-    () => 'copied' as const,
-    () => 'failed' as const
-  );
 }
 
 // Copies text; any failure is `failed`.

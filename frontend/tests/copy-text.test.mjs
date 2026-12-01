@@ -104,7 +104,9 @@ test('GIVEN a block kind this page does not know WHEN copied THEN the body is re
 });
 
 test('GIVEN bidirectional and zero-width characters WHEN copied THEN every character is kept', () => {
-  const odd = 'a‮b⁦c⁩d​e‏﻿';
+  // RLO, LRI, PDI, zero-width space, RLM and BOM, as escapes so that this
+  // source file holds no raw bidirectional controls.
+  const odd = 'a\u202Eb\u2066c\u2069d\u200Be\u200F\uFEFF';
   assert.equal(messageText('x', [paragraph(text(odd, ['strong']))]), odd);
   assert.equal(messageText('x', [{ kind: 'code', text: odd }]), odd);
 });
