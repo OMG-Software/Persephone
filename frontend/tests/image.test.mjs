@@ -33,7 +33,7 @@ after(async () => {
 });
 
 const HANDLE = '0123456789abcdef0123456789abcdef';
-const hostileName = '<img src=x onerror=alert(1)>‮gnp.exe';
+const hostileName = '<img src=x onerror=alert(1)>\u202egnp.exe';
 
 /** A raw band response: width and rows as little-endian u32, then the pixels. */
 function rawBand(width, rows, pixels = new Uint8Array(width * rows * 4)) {
@@ -279,7 +279,7 @@ test('GIVEN a received image WHEN the timeline shows THEN it is an inert placeho
   ]);
   assert.doesNotMatch(html, /<img/i, 'the name is text');
   assert.doesNotMatch(html, /<canvas/, 'nothing is drawn or fetched before the user asks');
-  assert.match(html, /<p class="attachment-name"><bdi>&lt;img src=x onerror=alert\(1\)>‮gnp\.exe<\/bdi><\/p>/);
+  assert.match(html, /<p class="attachment-name"><bdi>&lt;img src=x onerror=alert\(1\)>\u202egnp\.exe<\/bdi><\/p>/);
   assert.match(html, /<strong class="sender">(?:<!--[^>]*-->)*<bdi>&lt;img/);
   assert.match(html, /640 × 480 · 48 KB/);
   assert.equal((html.match(/>Load image</g) ?? []).length, 2);
@@ -297,12 +297,14 @@ test('GIVEN a drawn image with a hostile name WHEN the full-size viewer shows TH
     props: { source: { width: 2048, height: 1536 }, name: hostileName, onclose: () => {} }
   }).body;
   assert.doesNotMatch(html, /<img/i, 'the name is text');
-  assert.match(html, /<dialog class="image-viewer" aria-label="Image: ⁨&lt;img src=x onerror=alert\(1\)>‮gnp\.exe⁩"/);
-  assert.match(html, /<p class="image-viewer-name"><bdi>&lt;img src=x onerror=alert\(1\)>‮gnp\.exe<\/bdi><\/p>/);
+  // The bidirectional controls are written as escapes: U+2068 and U+2069
+  // isolate the name, and U+202E is the hostile right-to-left override.
+  assert.match(html, /<dialog class="image-viewer" aria-label="Image: \u2068&lt;img src=x onerror=alert\(1\)>\u202egnp\.exe\u2069"/);
+  assert.match(html, /<p class="image-viewer-name"><bdi>&lt;img src=x onerror=alert\(1\)>\u202egnp\.exe<\/bdi><\/p>/);
   assert.match(html, /2048 × 1536 · 100%/, 'it opens at full size');
   assert.match(html, /<button type="button" class="icon-button" aria-label="Close image">/);
   assert.doesNotMatch(html, /Fit to window/, 'no switch before the area is measured');
-  assert.match(html, /role="img" aria-label="Image: ⁨&lt;img/);
+  assert.match(html, /role="img" aria-label="Image: \u2068&lt;img/);
   assert.match(html, /<canvas width="2048" height="1536" aria-hidden="true" style="width: 2048px; height: 1536px;">/);
 });
 
