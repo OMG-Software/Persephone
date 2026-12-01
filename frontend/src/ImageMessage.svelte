@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onDestroy } from 'svelte';
+  import { onDestroy, tick } from 'svelte';
   import type { TimelineItem } from '../../crates/contracts/generated/contracts';
   import { loadImage, releaseImage, type ImageView } from './bridge';
   import Icon from './Icon.svelte';
@@ -31,6 +31,8 @@
   // The viewer closes when the canvas goes, so it never outlives the image.
   let drawnCanvas = $state<HTMLCanvasElement | null>(null);
   let viewing = $state(false);
+  let openButton = $state<HTMLButtonElement | null>(null);
+  let loadButton = $state<HTMLButtonElement | null>(null);
   // Set when the item leaves the page; a late reply is then released at once.
   let gone = false;
   let attempt = 0;
@@ -78,6 +80,11 @@
     drawnCanvas = canvas;
     phase = 'shown';
     slot = shownImages.admit(() => {
+      // Another image's load can evict this one while its viewer is open or
+      // its image has the focus. Both go, so the focus moves to the "Load
+      // image" button that takes their place, not to the page's body.
+      const focused = viewing || (openButton !== null && openButton.contains(document.activeElement));
+      if (focused) void tick().then(() => loadButton?.focus());
       slot = null;
       viewing = false;
       drawnCanvas = null;
@@ -114,6 +121,7 @@
           type="button"
           class="image-open"
           aria-label={openLabel}
+          bind:this={openButton}
           disabled={phase !== 'shown'}
           onclick={() => (viewing = true)}
         >
@@ -140,7 +148,7 @@
         {#if phase === 'loading' || phase === 'drawing'}
           <p class="note" role="status">Loading image…</p>
         {:else if phase === 'idle' || retry}
-          <button type="button" class="secondary" onclick={load}>
+          <button type="button" class="secondary" bind:this={loadButton} onclick={load}>
             {phase === 'failed' ? 'Try again' : 'Load image'}<span class="visually-hidden">: <bdi>{name}</bdi></span>
           </button>
         {/if}
