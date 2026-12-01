@@ -359,6 +359,7 @@
               <div class="item-actions">
                 <MessageActions
                   sender={personText(item.sender, names)}
+                  onreply={onreply && item.kind === 'image' ? () => onreply(item.event_id) : undefined}
                   onpin={onpin && item.kind !== 'notice' && item.kind !== 'other'
                     ? () => onpin(item.event_id)
                     : undefined}

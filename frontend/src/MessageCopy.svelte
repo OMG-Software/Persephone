@@ -93,21 +93,18 @@
       icon={iconFor('text', feedback)}
       label={labelFor('text', feedback)}
       name="Copy text"
-      tip="below"
       onclick={text}>from <bdi>{sender}</bdi></IconAction
     >
     <IconAction
       icon={iconFor('markdown', feedback)}
       label={labelFor('markdown', feedback)}
       name="Copy as Markdown"
-      tip="below"
       onclick={markdown}>from <bdi>{sender}</bdi></IconAction
     >
     <IconAction
       icon={iconFor('image', feedback)}
       label={labelFor('image', feedback)}
       name="Copy as image"
-      tip="below"
       onclick={image}>from <bdi>{sender}</bdi></IconAction
     >
   </span>

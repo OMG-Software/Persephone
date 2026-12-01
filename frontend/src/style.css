@@ -978,7 +978,6 @@ kbd {
 }
 
 .message {
-  position: relative;
   display: grid;
   grid-template-columns: 36px minmax(0, 1fr);
   column-gap: 12px;
@@ -1188,18 +1187,19 @@ kbd {
   opacity: 1;
 }
 
-/* The copy bar of a text message: a small floating bar at its top left,
-   shown on hover, keyboard focus and while a copy shows its result. */
+/* The copy bar of a text message: at the top right of its header, before
+   its other actions. Shown on hover, keyboard focus and while a copy shows
+   its result. */
 .message-copy {
-  position: absolute;
-  top: 4px;
-  left: 4px;
-  z-index: 1;
+  position: relative;
   display: flex;
-  flex-direction: column;
-  align-items: flex-start;
+  margin-left: auto;
   opacity: 0;
   pointer-events: none;
+}
+
+.message-copy + .message-actions {
+  margin-left: 2px;
 }
 
 .message:hover .message-copy,
@@ -1212,20 +1212,23 @@ kbd {
 .copy-buttons {
   display: flex;
   gap: 2px;
-  padding: 2px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  background: var(--card);
 }
 
-.copy-buttons .tip-below > .action-tip {
-  right: auto;
-  left: 0;
+/* As for the message actions: at the right edge of the timeline, tips end
+   at the button's right edge. */
+.copy-buttons .tip-above > .action-tip {
+  right: 0;
+  left: auto;
   transform: none;
 }
 
+/* The result floats under the bar, so the message does not move. */
 .copy-error {
-  margin: 4px 0 0;
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 0;
+  z-index: 2;
+  margin: 0;
   padding: 4px 8px;
   border: 1px solid var(--line);
   border-radius: var(--radius);

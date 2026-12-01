@@ -83,7 +83,6 @@
      characters in one message cannot reorder text outside it. All text is
      rendered as escaped text, never as HTML. -->
 <article class="message" aria-label={'Message from ' + label} bind:this={article}>
-  <MessageCopy sender={label} {body} {formatted} element={article} blocked={captureBlocked} />
   <span class="avatar {avatarColour(name)}" aria-hidden="true">{initials(name)}</span>
   <div class="message-body">
     <div class="message-head">
@@ -94,6 +93,7 @@
       {#if edited}
         <span class="edited">(edited)</span>
       {/if}
+      <MessageCopy sender={label} {body} {formatted} element={article} blocked={captureBlocked} />
       <MessageActions
         sender={label}
         reacting={picking}

@@ -10,6 +10,10 @@ image) "on the top left corner of every message", and for copy as an image
 to show an error that says it failed because screen capture is blocked, when
 the setting blocks screen capture. The owner then chose text messages only,
 and to build on [ADR-0075](0075-show-markdown-in-messages-without-rendering-html.md).
+After trying the bar at the top left, the owner moved it, because it covered
+the sender's name: the buttons go at the top right, before the react and
+reply buttons. The owner also asked for reply and pin buttons on image
+messages, without copy buttons.
 
 ## Context and Problem Statement
 
@@ -56,11 +60,14 @@ repainted on a canvas", because it is the only option that needs no new host
 authority and no new dependency, and OMGCode uses the same design.
 
 * Only text messages (timeline items of kind `message`) get the buttons.
-  Images, files, notices and room changes do not.
-* The buttons are a small bar at the top left corner of the message. The bar
-  shows on pointer hover and keyboard focus, and while a result shows. The
-  buttons, in order, are "Copy text", "Copy as Markdown" and "Copy as
-  image". Each accessible name includes the sender, in a `<bdi>`.
+  Images, files, notices and room changes do not. An image message's
+  actions are reply, pin and report; a reply to it quotes "Image".
+* The buttons are in the message's header row, at the top right, before the
+  react and reply buttons. They show on pointer hover and keyboard focus,
+  and while a result shows. The buttons, in order, are "Copy text", "Copy as
+  Markdown" and "Copy as image". Each accessible name includes the sender,
+  in a `<bdi>`. A result message floats under them, so the message does not
+  move.
 * **Copy as Markdown** writes `body` exactly.
 * **Copy text** writes the message as the page shows it, without Markdown
   marks (`messageText` in `frontend/src/copyText.ts`). When the page shows
