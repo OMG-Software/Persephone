@@ -50,6 +50,7 @@ pub mod identities;
 mod joins;
 pub mod links;
 pub mod local_search;
+pub mod markdown;
 pub mod matrix_views;
 pub mod media;
 pub mod modules;

@@ -303,6 +303,7 @@ mod tests {
                 event_id: "$m".into(),
                 sender: "@a:example.org".into(),
                 body: "hi".into(),
+                formatted: None,
                 origin_server_ts: None,
                 reply_to: None,
             },

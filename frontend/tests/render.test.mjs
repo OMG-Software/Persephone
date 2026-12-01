@@ -42,10 +42,71 @@ test('hostile sender names and message bodies render as inert text', () => {
 
 test('message view contains no raw HTML insertion or attribute spreading', async () => {
   const { readFile } = await import('node:fs/promises');
-  const source = await readFile(new URL('../src/Message.svelte', import.meta.url), 'utf8');
+  for (const file of ['Message.svelte', 'MessageText.svelte']) {
+    const source = await readFile(new URL(`../src/${file}`, import.meta.url), 'utf8');
+    assert.doesNotMatch(source, /\{@html\b|\binnerHTML\b|\{@const\s+.*\bspread\b/i, file);
+    assert.doesNotMatch(source, /\.\.\.\w+/, file);
+    assert.doesNotMatch(source, /<a\b|<img\b|href=|src=/, file);
+  }
+});
 
-  assert.doesNotMatch(source, /\{@html\b|\binnerHTML\b|\{@const\s+.*\bspread\b/i);
-  assert.doesNotMatch(source, /\.\.\.\w+/);
+test('GIVEN formatted text WHEN a message renders THEN fixed elements hold escaped text, links are buttons, and nothing is an anchor or image', () => {
+  const text = (t, marks = [], link = null) => ({ kind: 'text', text: t, marks, link });
+  const paragraph = (...spans) => ({ kind: 'paragraph', spans });
+  const formatted = [
+    { kind: 'heading', level: 2, spans: [text('Title <b>')] },
+    paragraph(
+      text('bold', ['strong']),
+      text(' '),
+      text('both', ['strong', 'emphasis']),
+      text(' '),
+      text('gone', ['strike']),
+      text(' '),
+      text('<img src=x onerror=alert(1)>', ['code']),
+      { kind: 'break' },
+      text('site', [], 'https://example.org/a'),
+      text(' <script>alert(2)</script>')
+    ),
+    { kind: 'quote', blocks: [paragraph(text('quoted'))] },
+    { kind: 'list', start: 3, items: [{ blocks: [paragraph(text('three'))] }] },
+    { kind: 'list', start: null, items: [{ blocks: [paragraph(text('dot'))] }] },
+    { kind: 'code', text: '<svg onload=alert(3)>\n  x' },
+    { kind: 'rule' }
+  ];
+  const shown = (props) =>
+    render(Message, { props: { name: '@a:s', body: 'the source', formatted, ...props } })
+      .body.replace(/<!--.*?-->/g, '');
+  const html = shown({ onlink: () => {} });
+
+  assert.doesNotMatch(html, /<(?:a|img|script|svg|b|h\d)\b/i);
+  assert.doesNotMatch(html, /\shref=/);
+  assert.doesNotMatch(html, /the source/);
+  assert.match(html, /<p dir="auto" class="text-heading text-h2">Title &lt;b><\/p>/);
+  assert.match(
+    html,
+    /<strong>bold<\/strong> <strong><em>both<\/em><\/strong> <s>gone<\/s> <code class="text-code">&lt;img src=x onerror=alert\(1\)><\/code><br\s*\/?>/
+  );
+  assert.match(
+    html,
+    /<button type="button" class="link body-link" title="Open https:\/\/example\.org\/a">site<\/button> &lt;script>alert\(2\)&lt;\/script>/
+  );
+  // Blocks may have white space between them; inline text has none added.
+  const blocks = html.replace(/>\s+</g, '><');
+  assert.match(blocks, /<blockquote class="text-quote" dir="auto"><p dir="auto">quoted<\/p><\/blockquote>/);
+  assert.match(blocks, /<ol class="text-list" start="3"><li dir="auto"><p dir="auto">three<\/p><\/li><\/ol>/);
+  assert.match(blocks, /<ul class="text-list"><li dir="auto"><p dir="auto">dot<\/p><\/li><\/ul>/);
+  assert.match(html, /<pre class="text-block-code" dir="auto"><code>&lt;svg onload=alert\(3\)>\n {2}x<\/code><\/pre>/);
+  assert.match(html, /<hr class="text-rule"\s*\/?>/);
+
+  // Without a way to open links, the link is text.
+  const plainLinks = shown({});
+  assert.doesNotMatch(plainLinks, /<button[^>]*body-link/);
+  assert.match(plainLinks, />site &lt;script>/);
+
+  // Nested past the page's limit, the plain body shows instead.
+  let deep = [paragraph(text('deep'))];
+  for (let n = 0; n < 9; n += 1) deep = [{ kind: 'quote', blocks: deep }];
+  assert.match(shown({ formatted: deep }), /<p dir="auto">the source<\/p>/);
 });
 
 test('GIVEN hostile local-search content WHEN a result renders THEN metadata and snippets remain inert', async () => {

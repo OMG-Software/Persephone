@@ -5,7 +5,28 @@
       "kind": "message",
       "event_id": "$event",
       "sender": "@alice:server.invalid",
-      "body": "hostile <img src=x onerror=alert(1)>",
+      "body": "**hostile** <img src=x onerror=alert(1)>",
+      "formatted": [
+        {
+          "kind": "paragraph",
+          "spans": [
+            {
+              "kind": "text",
+              "text": "hostile",
+              "marks": [
+                "strong"
+              ],
+              "link": null
+            },
+            {
+              "kind": "text",
+              "text": " <img src=x onerror=alert(1)>",
+              "marks": [],
+              "link": null
+            }
+          ]
+        }
+      ],
       "origin_server_ts": 1767258000000,
       "reply_to": null
     },

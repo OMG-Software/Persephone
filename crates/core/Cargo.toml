@@ -46,6 +46,10 @@ matrix-sdk = { version = "=0.19.1", default-features = false, features = ["e2e-e
 matrix-sdk-base = "=0.19.1"
 matrix-sdk-crypto = "=0.19.1"
 matrix-sdk-sqlite = { version = "=0.19.1", features = ["bundled", "crypto-store"] }
+# Markdown in messages (ADR-0075): the version ruma's optional `markdown`
+# feature asks for. No default features: no `getopts` command line; `html`
+# writes the formatted body of a sent message.
+pulldown-cmark = { version = "=0.13.6", default-features = false, features = ["html"] }
 # socks: the profile's SOCKS5 proxy (ADR-0028), through hyper-util's proxy
 # connector, which reqwest already builds; no other crate.
 reqwest = { version = "=0.13.5", default-features = false, features = ["socks"] }

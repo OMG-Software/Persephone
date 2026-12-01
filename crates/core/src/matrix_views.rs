@@ -48,6 +48,7 @@
 //!   cursor is `not_found`.
 
 use crate::contacts;
+use crate::markdown;
 use crate::views::{MAX_PAGE_BYTES, MAX_PAGE_ITEMS, MAX_ROOMS, project_body, project_name};
 use matrix_sdk::{
     Client, EncryptionState, RoomState,
@@ -63,7 +64,7 @@ use matrix_sdk::{
                 guest_access::GuestAccess,
                 member::{MembershipChange as Change, MembershipState},
                 message::{
-                    MessageType, OriginalSyncRoomMessageEvent, Relation,
+                    MessageFormat, MessageType, OriginalSyncRoomMessageEvent, Relation,
                     sanitize::remove_plain_reply_fallback,
                 },
                 redaction::SyncRoomRedactionEvent,
@@ -74,7 +75,7 @@ use matrix_sdk::{
 };
 use persephone_contracts::{
     ContactStatus, MembershipChange, NoticeKind, OtherEvent, RoomEncryption, RoomList, RoomSummary,
-    SenderName, StateChange, TimelineEvents, TimelineItem, TimelinePage, UnixMillis,
+    SenderName, StateChange, TextBlock, TimelineEvents, TimelineItem, TimelinePage, UnixMillis,
 };
 use persephone_core_protocol::{ErrorCode, MAX_CURSOR_BYTES, MAX_ROOM_ID_BYTES};
 use std::{
@@ -192,6 +193,66 @@ fn text_body(msgtype: &MessageType) -> Option<&str> {
     }
 }
 
+/// `body`, the message's projected text, parsed as Markdown when the
+/// sender marked the message as formatted (ADR-0075). Only the `format`
+/// field is read; the HTML in `formatted_body` never is.
+fn formatted_text(body: &str, msgtype: &MessageType) -> Option<Vec<TextBlock>> {
+    let formatted = match msgtype {
+        MessageType::Text(text) => text.formatted.as_ref(),
+        MessageType::Notice(notice) => notice.formatted.as_ref(),
+        MessageType::Emote(emote) => emote.formatted.as_ref(),
+        _ => None,
+    }?;
+    if formatted.format == MessageFormat::Html {
+        markdown::blocks(body)
+    } else {
+        None
+    }
+}
+
+/// The pinned event `id` among its projected `items`, with the text of its
+/// newest edit (by server time, then event ID). The edit's body and
+/// formatting go together: a plain edit leaves no formatting of the
+/// original.
+fn pin_with_latest_edit(items: &[TimelineItem], id: &str) -> Option<TimelineItem> {
+    let latest = items
+        .iter()
+        .filter_map(|item| match item {
+            TimelineItem::Edit {
+                replaces,
+                body,
+                formatted,
+                origin_server_ts,
+                event_id,
+                ..
+            } if replaces == id => Some((origin_server_ts, event_id, body, formatted)),
+            _ => None,
+        })
+        .max_by_key(|(time, event_id, ..)| (time.map(|time| time.get()), event_id.as_str()));
+    let mut original = items
+        .iter()
+        .find(|item| match item {
+            TimelineItem::Message { event_id, .. }
+            | TimelineItem::Image { event_id, .. }
+            | TimelineItem::File { event_id, .. }
+            | TimelineItem::Notice { event_id, .. }
+            | TimelineItem::Other { event_id, .. } => event_id == id,
+            _ => false,
+        })
+        .cloned();
+    if let (
+        Some(TimelineItem::Message {
+            body, formatted, ..
+        }),
+        Some((_, _, new_body, new_formatted)),
+    ) = (&mut original, latest)
+    {
+        body.clone_from(new_body);
+        formatted.clone_from(new_formatted);
+    }
+    original
+}
+
 /// The sender of the event when an edit may replace it: an original text
 /// message (`m.text`, not a notice or emote) that is not an edit itself, the
 /// same rule `sending::own_text_message` applies before this account sends
@@ -210,6 +271,8 @@ struct EditClaim {
     sender: OwnedUserId,
     /// The projected new text.
     body: String,
+    /// The new text as Markdown, as for messages (ADR-0075).
+    formatted: Option<Vec<TextBlock>>,
 }
 
 /// The claim of an edit whose new content is text, or `None` for any other
@@ -219,11 +282,13 @@ fn edit_claim(event: &TimelineEvent) -> Option<EditClaim> {
     let Some(Relation::Replacement(replacement)) = &message.content.relates_to else {
         return None;
     };
-    let body = text_body(&replacement.new_content.msgtype)?;
+    let body = project_body(text_body(&replacement.new_content.msgtype)?);
+    let formatted = formatted_text(&body, &replacement.new_content.msgtype);
     Some(EditClaim {
         replaces: replacement.event_id.clone(),
         sender: message.sender.clone(),
-        body: project_body(body),
+        body,
+        formatted,
     })
 }
 
@@ -522,42 +587,28 @@ fn project(event: &TimelineEvent) -> Option<TimelineItem> {
         Some(Relation::Replacement(_)) => return None,
         _ => None,
     };
-    let text = |body: &str| {
-        project_body(if reply_to.is_some() {
-            remove_plain_reply_fallback(body)
-        } else {
-            body
-        })
+    // A server notice shows as a message too, never formatted.
+    let shown_text = match &message.content.msgtype {
+        MessageType::ServerNotice(notice) => Some(notice.body.as_str()),
+        msgtype => text_body(msgtype),
     };
+    if let Some(text) = shown_text {
+        let body = project_body(if reply_to.is_some() {
+            remove_plain_reply_fallback(text)
+        } else {
+            text
+        });
+        let formatted = formatted_text(&body, &message.content.msgtype);
+        return Some(TimelineItem::Message {
+            event_id,
+            sender,
+            body,
+            formatted,
+            origin_server_ts,
+            reply_to,
+        });
+    }
     Some(match &message.content.msgtype {
-        MessageType::Text(text_content) => TimelineItem::Message {
-            event_id,
-            sender,
-            body: text(&text_content.body),
-            origin_server_ts,
-            reply_to,
-        },
-        MessageType::Notice(notice) => TimelineItem::Message {
-            event_id,
-            sender,
-            body: text(&notice.body),
-            origin_server_ts,
-            reply_to,
-        },
-        MessageType::Emote(emote) => TimelineItem::Message {
-            event_id,
-            sender,
-            body: text(&emote.body),
-            origin_server_ts,
-            reply_to,
-        },
-        MessageType::ServerNotice(notice) => TimelineItem::Message {
-            event_id,
-            sender,
-            body: text(&notice.body),
-            origin_server_ts,
-            reply_to,
-        },
         MessageType::Image(image) => {
             crate::media::timeline_item(event_id, sender, origin_server_ts, image)
         }
@@ -915,6 +966,7 @@ impl MatrixViews {
             origin_server_ts: server_time(edit),
             replaces: claim.replaces.to_string(),
             body: claim.body,
+            formatted: claim.formatted,
         })
     }
 
@@ -1030,36 +1082,9 @@ impl MatrixViews {
         let mut chunk = vec![original];
         chunk.extend(edits);
         let items = self.project_chunk(client, joined, &chunk).await?;
-        let latest = items
-            .iter()
-            .filter_map(|item| match item {
-                TimelineItem::Edit {
-                    replaces,
-                    body,
-                    origin_server_ts,
-                    event_id,
-                    ..
-                } if replaces == id.as_str() => Some((origin_server_ts, event_id, body)),
-                _ => None,
-            })
-            .max_by_key(|(time, event_id, _)| (time.map(|time| time.get()), event_id.as_str()));
-        let mut original = items
-            .iter()
-            .find(|item| match item {
-                TimelineItem::Message { event_id, .. }
-                | TimelineItem::Image { event_id, .. }
-                | TimelineItem::File { event_id, .. }
-                | TimelineItem::Notice { event_id, .. }
-                | TimelineItem::Other { event_id, .. } => event_id == id.as_str(),
-                _ => false,
-            })
-            .cloned();
-        if let (Some(TimelineItem::Message { body, .. }), Some((_, _, replacement))) =
-            (&mut original, latest)
-        {
-            body.clone_from(replacement);
-        }
-        Ok(original.into_iter().collect())
+        Ok(pin_with_latest_edit(&items, id.as_str())
+            .into_iter()
+            .collect())
     }
 
     /// Reuse room/ignore validation, optionally resolving edit identities.
@@ -1634,6 +1659,128 @@ mod tests {
         assert!(reaction("   ").is_none());
     }
 
+    /// GIVEN a formatted pinned message and its edits WHEN the preview is
+    /// made THEN it takes the newest edit's body and formatting together:
+    /// a formatted edit's own tree, and none after a plain edit.
+    #[test]
+    fn given_a_pinned_message_with_edits_then_the_newest_edit_gives_body_and_formatting() {
+        use persephone_contracts::{TextBlock, TextSpan, UnixMillis};
+        let tree = |word: &str| {
+            Some(vec![TextBlock::Paragraph {
+                spans: vec![TextSpan::Text {
+                    text: word.into(),
+                    marks: Vec::new(),
+                    link: None,
+                }],
+            }])
+        };
+        let original = TimelineItem::Message {
+            event_id: "$a".into(),
+            sender: "@a:example.org".into(),
+            body: "**old**".into(),
+            formatted: tree("old"),
+            origin_server_ts: Some(UnixMillis::new(1).unwrap()),
+            reply_to: None,
+        };
+        let edit = |id: &str, ts: u64, body: &str, formatted| TimelineItem::Edit {
+            event_id: id.into(),
+            sender: "@a:example.org".into(),
+            origin_server_ts: Some(UnixMillis::new(ts).unwrap()),
+            replaces: "$a".into(),
+            body: body.into(),
+            formatted,
+        };
+        let shown = |items: &[TimelineItem]| match pin_with_latest_edit(items, "$a") {
+            Some(TimelineItem::Message {
+                body, formatted, ..
+            }) => (body, formatted),
+            other => panic!("{other:?}"),
+        };
+
+        let formatted_edit = [
+            original.clone(),
+            edit("$e1", 2, "**new**", tree("new")),
+            edit("$e0", 1, "**older**", tree("older")),
+        ];
+        assert_eq!(shown(&formatted_edit), ("**new**".into(), tree("new")));
+        let plain_edit = [original.clone(), edit("$e1", 2, "plain", None)];
+        assert_eq!(shown(&plain_edit), ("plain".into(), None));
+        assert_eq!(shown(&[original]), ("**old**".into(), tree("old")));
+        assert!(pin_with_latest_edit(&plain_edit, "$other").is_none());
+    }
+
+    /// GIVEN messages with and without the HTML format WHEN projected THEN
+    /// only formatted text, notices and emotes, and an edit's formatted new
+    /// content, get a Markdown tree, made from `body`; the HTML in
+    /// `formatted_body` is never read (ADR-0075).
+    #[test]
+    fn given_a_formatted_message_then_its_body_is_parsed_and_its_html_ignored() {
+        use persephone_contracts::{TextMark, TextSpan};
+        let strong = |text: &str| {
+            vec![TextBlock::Paragraph {
+                spans: vec![TextSpan::Text {
+                    text: text.into(),
+                    marks: vec![TextMark::Strong],
+                    link: None,
+                }],
+            }]
+        };
+        let message = |content: serde_json::Value| {
+            project(&raw_event(serde_json::json!({
+                "type": "m.room.message", "event_id": "$m", "sender": "@alice:example.org",
+                "origin_server_ts": 1, "content": content,
+            })))
+        };
+        for msgtype in ["m.text", "m.notice", "m.emote"] {
+            let item = message(serde_json::json!({
+                "msgtype": msgtype, "body": "**hi**",
+                "format": "org.matrix.custom.html",
+                "formatted_body": "<img src=\"https://tracker.example/p.png\"><b>other</b>",
+            }));
+            let Some(TimelineItem::Message {
+                body,
+                formatted: Some(blocks),
+                ..
+            }) = item
+            else {
+                panic!("{msgtype}: {item:?}");
+            };
+            assert_eq!(body, "**hi**");
+            assert_eq!(blocks, strong("hi"), "{msgtype}");
+        }
+        for content in [
+            serde_json::json!({ "msgtype": "m.text", "body": "**hi**" }),
+            serde_json::json!({
+                "msgtype": "m.text", "body": "**hi**",
+                "format": "org.example.other", "formatted_body": "**hi**",
+            }),
+            serde_json::json!({ "msgtype": "m.server_notice", "body": "**hi**",
+                "server_notice_type": "m.server_notice.usage_limit_reached" }),
+        ] {
+            let item = message(content.clone());
+            assert!(
+                matches!(&item, Some(TimelineItem::Message { formatted: None, body, .. }) if body == "**hi**"),
+                "{content}: {item:?}"
+            );
+        }
+
+        let edit = edit_claim(&raw_event(serde_json::json!({
+            "type": "m.room.message", "event_id": "$e", "sender": "@alice:example.org",
+            "origin_server_ts": 2,
+            "content": {
+                "msgtype": "m.text", "body": "* **new**",
+                "m.new_content": {
+                    "msgtype": "m.text", "body": "**new**",
+                    "format": "org.matrix.custom.html", "formatted_body": "<i>other</i>",
+                },
+                "m.relates_to": { "rel_type": "m.replace", "event_id": "$m" },
+            },
+        })))
+        .unwrap();
+        assert_eq!(edit.body, "**new**");
+        assert_eq!(edit.formatted, Some(strong("new")));
+    }
+
     /// GIVEN a deletion, in the old form (`redacts` beside the content) and
     /// the room version 11 form (in the content) WHEN projected THEN it is a
     /// `redaction` item naming the deleted event.
@@ -2183,6 +2330,7 @@ mod tests {
                 event_id: "$m".into(),
                 sender: "@alice:s".into(),
                 body: "hi".into(),
+                formatted: None,
                 origin_server_ts: None,
                 reply_to: None,
             },

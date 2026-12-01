@@ -1,15 +1,19 @@
 <script lang="ts">
+  import type { TextBlock } from '../../crates/contracts/generated/contracts';
   import MessageActions from './MessageActions.svelte';
+  import MessageText from './MessageText.svelte';
   import PersonName from './PersonName.svelte';
   import { avatarColour, initials, personText, shownName } from './people';
   import { clockTime, fullTime, toDate } from './time';
   import { bodyParts } from './links';
+  import { shownText } from './formatted';
   import { QUICK_REACTIONS, type Quote, type ReactionCount } from './timeline';
 
   let {
     name,
     names = new Map(),
     body,
+    formatted = null,
     time = null,
     quote = null,
     edited = false,
@@ -28,6 +32,9 @@
     // The room's known display names, by user ID.
     names?: ReadonlyMap<string, string>;
     body: string;
+    // The body as formatted text from the core (ADR-0075), or null to show
+    // `body` as plain text.
+    formatted?: TextBlock[] | null;
     time?: number | null;
     // What this message replies to: a quote from the loaded history,
     // 'missing' when that message is not loaded, or null for no reply.
@@ -60,6 +67,9 @@
   // The sender's homeserver sets this time; a value no date can show is left out.
   const date = $derived(toDate(time));
   const label = $derived(personText(name, names));
+  // Formatted text when the core sent it and it is within the page's
+  // limits; otherwise the plain body.
+  const text = $derived(shownText(formatted, onlink !== undefined));
 </script>
 
 <!-- Names are isolated with <bdi> and bodies with dir="auto", so bidi control
@@ -98,14 +108,18 @@
     {/if}
     <!-- A link is a button that asks the core, never an anchor: the page
          navigates nowhere, and the core shows the full address first. -->
-    <p dir="auto">
-      {#if onlink}{#each bodyParts(body) as part, at (at)}{#if 'link' in part}<button
-              type="button"
-              class="link body-link"
-              title={'Open ' + part.link}
-              onclick={() => onlink(part.link)}>{part.link}</button
-            >{:else}{part.text}{/if}{/each}{:else}{body}{/if}
-    </p>
+    {#if text}
+      <MessageText blocks={text} {onlink} />
+    {:else}
+      <p dir="auto">
+        {#if onlink}{#each bodyParts(body) as part, at (at)}{#if 'link' in part}<button
+                type="button"
+                class="link body-link"
+                title={'Open ' + part.link}
+                onclick={() => onlink(part.link)}>{part.link}</button
+              >{:else}{part.text}{/if}{/each}{:else}{body}{/if}
+      </p>
+    {/if}
     {#if picking && onreact}
       <div class="quick-reactions" role="group" aria-label="Quick reactions">
         {#each QUICK_REACTIONS as key (key)}

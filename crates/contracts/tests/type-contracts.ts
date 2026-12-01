@@ -38,8 +38,42 @@ import type {
   RoomSummary,
   ThirdPartyModule,
   ThirdPartyModules,
+  TextBlock,
+  TextSpan,
   TimelineItem,
 } from "../generated/contracts.js";
+
+// ADR-0075: formatted text is a closed tree. No block or span holds HTML,
+// an image or a style.
+const htmlBlock: TextBlock = {
+  // @ts-expect-error formatted text has no HTML block
+  kind: "html",
+  text: "<b>x</b>",
+};
+
+const imageSpan: TextSpan = {
+  // @ts-expect-error formatted text has no image span
+  kind: "image",
+  src: "https://example.invalid/a.png",
+};
+
+const blinkMark: TextSpan = {
+  kind: "text",
+  text: "x",
+  // @ts-expect-error only the four marks are valid
+  marks: ["blink"],
+  link: null,
+};
+
+const formattedMessage: TimelineItem = {
+  kind: "message",
+  event_id: "$e",
+  sender: "@a:s",
+  body: "**x**",
+  formatted: [{ kind: "paragraph", spans: [{ kind: "text", text: "x", marks: ["strong"], link: null }] }],
+  origin_server_ts: null,
+  reply_to: null,
+};
 
 const account = { state: "signed_out", userId: null, error: null, presenceRefused: false } as const;
 

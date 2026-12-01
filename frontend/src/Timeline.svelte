@@ -281,6 +281,7 @@
                 name={item.sender}
                 {names}
                 body={item.body}
+                formatted={item.formatted ?? null}
                 time={item.origin_server_ts}
                 quote={item.reply_to === null || item.reply_to === undefined
                   ? null

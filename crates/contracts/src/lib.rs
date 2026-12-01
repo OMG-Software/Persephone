@@ -213,6 +213,75 @@ pub struct PendingMessage {
     pub queued_at: UnixMillis,
 }
 
+/// Most quotes and lists nested in formatted message text (ADR-0075). The
+/// core flattens deeper ones into this level, and the page stops here.
+pub const TEXT_DEPTH_MAX: usize = 8;
+
+/// A mark on a span of formatted message text (ADR-0075).
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, TS, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum TextMark {
+    Strong,
+    Emphasis,
+    Strike,
+    /// Inline code.
+    Code,
+}
+
+/// One piece of a formatted paragraph or heading (ADR-0075). The page shows
+/// `text` as text, never as HTML.
+#[derive(Clone, Debug, Deserialize, Serialize, TS, PartialEq, Eq)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum TextSpan {
+    Text {
+        text: String,
+        /// Each mark at most once.
+        marks: Vec<TextMark>,
+        /// The sender's link target, only when `links::checked` in the core
+        /// accepts it. The page asks the core to open it (ADR-0024).
+        link: Option<String>,
+    },
+    /// A line break. A struct variant, so that an extra field is refused.
+    Break {},
+}
+
+/// One item of a formatted list.
+#[derive(Clone, Debug, Deserialize, Serialize, TS, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct TextListItem {
+    pub blocks: Vec<TextBlock>,
+}
+
+/// One block of formatted message text, parsed by the core from the
+/// message's Markdown `body` (ADR-0075). No HTML is read or kept.
+#[derive(Clone, Debug, Deserialize, Serialize, TS, PartialEq, Eq)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum TextBlock {
+    Paragraph {
+        spans: Vec<TextSpan>,
+    },
+    /// A heading, levels 1 to 6. The page styles it; it is not a page
+    /// heading.
+    Heading {
+        level: u8,
+        spans: Vec<TextSpan>,
+    },
+    /// A code block, shown as written.
+    Code {
+        text: String,
+    },
+    Quote {
+        blocks: Vec<TextBlock>,
+    },
+    /// Numbered from `start`, or bullets when it is none.
+    List {
+        start: Option<u32>,
+        items: Vec<TextListItem>,
+    },
+    /// A thematic break. A struct variant, as `TextSpan::Break`.
+    Rule {},
+}
+
 /// Serde's internally tagged wire representation is mirrored by ts-rs serde compatibility.
 #[derive(Clone, Debug, Deserialize, Serialize, TS)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
@@ -222,6 +291,10 @@ pub enum TimelineItem {
         sender: String,
         /// The text, without a reply's quoted fallback.
         body: String,
+        /// `body` parsed as Markdown (ADR-0075), when the sender marked the
+        /// message as formatted and it fits the core's limits. Otherwise
+        /// none, and the page shows `body` as plain text.
+        formatted: Option<Vec<TextBlock>>,
         /// When the sender's homeserver says it received the event
         /// (`origin_server_ts`). That server sets it and nothing checks it,
         /// so it can be wrong. `None` when the event has no usable time.
@@ -290,6 +363,8 @@ pub enum TimelineItem {
         origin_server_ts: Option<UnixMillis>,
         replaces: String,
         body: String,
+        /// As for messages, from the edit's new content.
+        formatted: Option<Vec<TextBlock>>,
     },
     /// A reaction (`m.reaction`) to the event `reacts_to`: `key`, usually an
     /// emoji, projected like a name. Not shown as a line of its own; the
@@ -3225,7 +3300,22 @@ pub fn sample_timeline_page() -> TimelinePage {
             TimelineItem::Message {
                 event_id: "$event".into(),
                 sender: "@alice:server.invalid".into(),
-                body: "hostile <img src=x onerror=alert(1)>".into(),
+                body: "**hostile** <img src=x onerror=alert(1)>".into(),
+                // ADR-0075: the HTML in the Markdown stays text.
+                formatted: Some(vec![TextBlock::Paragraph {
+                    spans: vec![
+                        TextSpan::Text {
+                            text: "hostile".into(),
+                            marks: vec![TextMark::Strong],
+                            link: None,
+                        },
+                        TextSpan::Text {
+                            text: " <img src=x onerror=alert(1)>".into(),
+                            marks: Vec::new(),
+                            link: None,
+                        },
+                    ],
+                }]),
                 origin_server_ts: UnixMillis::new(1_767_258_000_000),
                 reply_to: None,
             },
@@ -3461,6 +3551,10 @@ pub fn generated_typescript() -> String {
         format!("export {}", MembershipChange::decl(&config)),
         format!("export {}", StateChange::decl(&config)),
         format!("export {}", OtherEvent::decl(&config)),
+        format!("export {}", TextMark::decl(&config)),
+        format!("export {}", TextSpan::decl(&config)),
+        format!("export {}", TextListItem::decl(&config)),
+        format!("export {}", TextBlock::decl(&config)),
         format!("export {}", TimelineItem::decl(&config)),
         format!("export {}", SenderName::decl(&config)),
         format!("export {}", TimelinePage::decl(&config)),
@@ -3492,6 +3586,9 @@ pub fn generated_typescript() -> String {
     ));
     output.push_str(&format!(
         "\n/** The top of a call sound level meter. */\nexport const CALL_SOUND_LEVEL_MAX = {CALL_SOUND_LEVEL_MAX};\n"
+    ));
+    output.push_str(&format!(
+        "\n/** Most quotes and lists nested in formatted message text (ADR-0075). */\nexport const TEXT_DEPTH_MAX = {TEXT_DEPTH_MAX};\n"
     ));
     for (doc, name, value) in [
         (

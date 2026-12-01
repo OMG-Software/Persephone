@@ -22,6 +22,10 @@
 //!   homeserver and finds it is this account's own text message, itself not
 //!   an edit; otherwise it fails as `rejected` and nothing is sent. It
 //!   carries the new text in `m.new_content`, and a `* ` fallback body.
+//! * Text with Markdown formatting goes with an HTML `formatted_body` that
+//!   `markdown::html` writes (ADR-0075): the user's own HTML is escaped,
+//!   images and refused links become text, and `body` stays the Markdown
+//!   as typed. Plain text, and text too large with its HTML, goes plain.
 //! * A reaction goes through the same checks as a message, then is sent at
 //!   once (not through the outbox): it has no text to keep, and the user
 //!   can react again if it fails.
@@ -97,9 +101,12 @@ async fn checked_room(
 }
 
 /// The content of a text message with `body`, related to an event by
-/// `relation`.
+/// `relation`: formatted when the Markdown in `body` has formatting.
 pub fn text_content(body: &str, relation: Option<&Relation>) -> RoomMessageEventContent {
-    let mut content = RoomMessageEventContent::text_plain(body);
+    let mut content = match crate::markdown::html(body) {
+        Some(html) => RoomMessageEventContent::text_html(body, html),
+        None => RoomMessageEventContent::text_plain(body),
+    };
     match relation {
         None => content,
         Some(Relation::Reply(event_id)) => {
@@ -397,5 +404,32 @@ mod tests {
 
         let plain = serde_json::to_value(text_content("hi", None)).unwrap();
         assert!(plain.get("m.relates_to").is_none());
+    }
+
+    /// GIVEN Markdown WHEN a message and an edit are built THEN `body` is
+    /// the text as typed with an HTML formatted body, and the edit carries
+    /// both in `m.new_content` with a `* ` fallback (ADR-0075).
+    #[test]
+    fn given_markdown_then_the_content_is_formatted() {
+        let content = serde_json::to_value(text_content("**hi** <b>x</b>", None)).unwrap();
+        assert_eq!(content["msgtype"], "m.text");
+        assert_eq!(content["body"], "**hi** <b>x</b>");
+        assert_eq!(content["format"], "org.matrix.custom.html");
+        assert_eq!(
+            content["formatted_body"],
+            "<p><strong>hi</strong> &lt;b&gt;x&lt;/b&gt;</p>"
+        );
+
+        let event_id = OwnedEventId::try_from("$original:example.org").unwrap();
+        let edit = serde_json::to_value(text_content("_new_", Some(&Relation::Replace(event_id))))
+            .unwrap();
+        assert_eq!(edit["body"], "* _new_");
+        assert_eq!(edit["formatted_body"], "* <p><em>new</em></p>");
+        assert_eq!(edit["m.new_content"]["body"], "_new_");
+        assert_eq!(
+            edit["m.new_content"]["formatted_body"],
+            "<p><em>new</em></p>"
+        );
+        assert_eq!(edit["m.relates_to"]["rel_type"], "m.replace");
     }
 }
