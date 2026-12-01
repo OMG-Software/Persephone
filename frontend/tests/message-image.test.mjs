@@ -400,7 +400,7 @@ async function paintCalls(
   define('NodeFilter', { SHOW_TEXT: 4 });
   define('devicePixelRatio', deviceScale);
   try {
-    return { calls, blob: await png(root) };
+    return { calls, canvas, blob: await png(root) };
   } finally {
     for (const [name, descriptor] of saved) {
       if (descriptor) {
@@ -647,7 +647,7 @@ test('GIVEN a rect that is not a round multiple WHEN the layout zoom is found TH
   assert.equal(layoutZoom(100.0004, { boxSizing: 'border-box', width: '75px' }), 1.333);
 });
 
-test('GIVEN a message at UI zoom 2 WHEN painted THEN lengths from style are doubled and positions stay', async () => {
+test('GIVEN a message at UI zoom 2 WHEN painted THEN lengths from style and the padding are doubled', async () => {
   const body = node('DIV', {
     rect: { left: 0, top: 0, width: 200, height: 100 },
     children: [text('hi', { left: 40, top: 30 })],
@@ -659,10 +659,12 @@ test('GIVEN a message at UI zoom 2 WHEN painted THEN lengths from style are doub
       ...borders('1px', 'solid', 'rgb(5, 5, 5)')
     }
   });
-  const { calls } = await paintCalls(body);
+  const { calls, canvas } = await paintCalls(body);
+  assert.deepEqual([canvas.width, canvas.height], [200 + 4 * PAD, 100 + 4 * PAD]);
   const run = drawn(calls, 'fillText')[0];
   assert.equal(run.font, 'normal 400 32px Arial');
-  assert.deepEqual([run.x, run.y], [PAD + 40, PAD + 30 + 12]);
+  // The rect positions are already zoomed; only the padding before them doubles.
+  assert.deepEqual([run.x, run.y], [2 * PAD + 40, 2 * PAD + 30 + 12]);
   const stroke = drawn(calls, 'stroke')[0];
   assert.equal(stroke.lineWidth, 2);
   // The radius 8 less half the border width.
@@ -674,9 +676,24 @@ test('GIVEN no zoom WHEN painted THEN the font and border keep their computed si
     children: [text('hi')],
     style: { width: '100px', boxSizing: 'border-box', ...borders('1px', 'solid', 'rgb(5, 5, 5)') }
   });
-  const { calls } = await paintCalls(body);
+  const { calls, canvas } = await paintCalls(body);
+  assert.deepEqual([canvas.width, canvas.height], [100 + 2 * PAD, 50 + 2 * PAD]);
   assert.equal(drawn(calls, 'fillText')[0].font, 'normal 400 16px Arial');
   assert.equal(drawn(calls, 'stroke')[0].lineWidth, 1);
+});
+
+test('GIVEN a line-through at UI zoom 2 WHEN painted THEN the line is two pixels thick', async () => {
+  const struck = node('DEL', {
+    style: { display: 'inline', textDecorationLine: 'line-through' },
+    children: [text('out', { left: 0, top: 0 })]
+  });
+  const root = node('DIV', {
+    rect: { left: 0, top: 0, width: 200, height: 100 },
+    style: { width: '100px', boxSizing: 'border-box' },
+    children: [struck]
+  });
+  const { calls } = await paintCalls(root);
+  assert.deepEqual(boxes(calls, 'fillRect'), [[2 * PAD, 2 * PAD + LINE * 0.55, 3 * CHAR, 2]]);
 });
 
 test('GIVEN an inline element over two lines WHEN painted THEN each fragment gets its own box', async () => {

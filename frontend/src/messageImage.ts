@@ -14,7 +14,7 @@
 export const MAX_CANVAS_SIDE = 8192;
 export const MAX_CANVAS_AREA = 4096 * 4096;
 export const MAX_TEXT_RUNS = 50_000;
-/** Space around the message, in CSS pixels. */
+/** Space around the message, in CSS pixels; the paint multiplies it by the layout zoom. */
 export const CAPTURE_PADDING = 12;
 const MAX_SCALE = 2;
 const MIN_SCALE = 0.5;
@@ -131,8 +131,11 @@ function paint(element: HTMLElement): HTMLCanvasElement {
   if (!(box.width > 0) || !(box.height > 0)) {
     throw new Error('The message has no visible area.');
   }
-  const width = box.width + 2 * CAPTURE_PADDING;
-  const height = box.height + 2 * CAPTURE_PADDING;
+  // The rect is in zoomed pixels, so the padding is zoomed too.
+  const zoom = layoutZoom(box.width, getComputedStyle(element));
+  const padding = CAPTURE_PADDING * zoom;
+  const width = box.width + 2 * padding;
+  const height = box.height + 2 * padding;
   const scale = captureScale(width, height, globalThis.devicePixelRatio ?? 1);
   if (scale === null) {
     throw new Error('The message is too large to copy as an image.');
@@ -153,11 +156,7 @@ function paint(element: HTMLElement): HTMLCanvasElement {
   paintElement(
     context,
     element,
-    {
-      x: box.left - CAPTURE_PADDING,
-      y: box.top - CAPTURE_PADDING,
-      zoom: layoutZoom(box.width, getComputedStyle(element))
-    },
+    { x: box.left - padding, y: box.top - padding, zoom },
     { runs: MAX_TEXT_RUNS },
     false
   );
@@ -573,6 +572,7 @@ function paintRun(
   const y = rect.top - origin.y;
   context.fillText(run, x, y + ascent);
   if (strike) {
-    context.fillRect(x, y + rect.height * 0.55, rect.width, 1);
+    // One CSS pixel thick, as the padding and borders are.
+    context.fillRect(x, y + rect.height * 0.55, rect.width, origin.zoom);
   }
 }
