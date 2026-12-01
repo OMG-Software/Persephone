@@ -511,35 +511,45 @@ pub fn html(body: &str) -> Option<String> {
     // link title written for each use, escaped quotes) is never built.
     let mut out = Capped {
         out: String::new(),
+        newlines: 0,
         limit: MAX_SENT_TEXT_BYTES.checked_sub(body.len())?,
     };
     pulldown_cmark::html::write_html_fmt(&mut out, events.into_iter()).ok()?;
-    let mut out = out.out;
-    out.truncate(out.trim_end_matches('\n').len());
+    // The newlines still held back end the HTML, so they are left out.
+    let out = out.out;
     // Text that is only link reference definitions writes no HTML.
     (!out.trim().is_empty()).then_some(out)
 }
 
-/// A writer that refuses to grow past `limit` bytes. Newlines at the end
-/// count only once text follows them, because [`html`] trims them (the
-/// writer ends with the newline after the last block).
+/// A writer whose text never grows past `limit` bytes. Newlines at the end
+/// of a write are held back as a count and written, and counted, only when
+/// text follows them, so the newline after the last block never takes the
+/// budget and a run of blank lines never grows the text past it.
 struct Capped {
     out: String,
+    newlines: usize,
     limit: usize,
 }
 
 impl fmt::Write for Capped {
     fn write_str(&mut self, s: &str) -> fmt::Result {
         let text = s.trim_end_matches('\n');
-        let kept = if text.is_empty() {
-            self.out.trim_end_matches('\n').len()
-        } else {
-            self.out.len().saturating_add(text.len())
-        };
-        if kept > self.limit {
-            return Err(fmt::Error);
+        if !text.is_empty() {
+            let grown = self
+                .out
+                .len()
+                .saturating_add(self.newlines)
+                .saturating_add(text.len());
+            if grown > self.limit {
+                return Err(fmt::Error);
+            }
+            self.out.extend(std::iter::repeat_n(
+                '\n',
+                std::mem::take(&mut self.newlines),
+            ));
+            self.out.push_str(text);
         }
-        self.out.push_str(s);
+        self.newlines = self.newlines.saturating_add(s.len() - text.len());
         Ok(())
     }
 }
@@ -1148,18 +1158,42 @@ mod tests {
     }
 
     /// GIVEN a writer with room for a few bytes WHEN text and newlines are
-    /// written THEN newlines at the end count only once text follows them,
-    /// and a write past the room is refused before it is stored.
+    /// written THEN newlines at the end are held back and counted only once
+    /// text follows them, the stored text never passes the limit, and a
+    /// write past the room is refused before anything of it is stored.
     #[test]
-    fn given_a_capped_writer_then_it_stops_at_its_limit() {
-        let mut out = Capped {
+    fn given_a_capped_writer_then_its_text_never_passes_its_limit() {
+        let capped = |limit| Capped {
             out: String::new(),
-            limit: 6,
+            newlines: 0,
+            limit,
         };
+        let mut out = capped(6);
         assert!(fmt::Write::write_str(&mut out, "<p>ab").is_ok());
-        assert!(fmt::Write::write_str(&mut out, "\n\n").is_ok());
+        for _ in 0..1000 {
+            assert!(fmt::Write::write_str(&mut out, "\n").is_ok());
+        }
+        assert_eq!(out.out, "<p>ab");
         assert!(fmt::Write::write_str(&mut out, "c").is_err());
-        assert_eq!(out.out, "<p>ab\n\n");
+        assert_eq!(out.out, "<p>ab");
+
+        let mut out = capped(8);
+        for part in ["<p>ab", "\n\n", "c\n"] {
+            assert!(fmt::Write::write_str(&mut out, part).is_ok());
+        }
+        assert_eq!(out.out, "<p>ab\n\nc");
+        assert!(fmt::Write::write_str(&mut out, "d").is_err());
+    }
+
+    /// GIVEN a fenced code block of many blank lines WHEN sent THEN the
+    /// lines count against the budget: a block that fits is sent with all
+    /// of them, and one that does not goes plain.
+    #[test]
+    fn given_many_blank_lines_in_code_then_they_count_against_the_budget() {
+        let code = |lines: usize| format!("```\nx{}y\n```", "\n".repeat(lines));
+        let sent = html(&code(1000)).unwrap();
+        assert_eq!(sent.matches('\n').count(), 1001, "{sent:?}");
+        assert_eq!(html(&code(MAX_SENT_TEXT_BYTES / 2)), None);
     }
 
     /// GIVEN HTML that grows far past the budget (one long link title
