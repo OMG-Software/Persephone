@@ -134,8 +134,10 @@ The rule keeps the buttons consistent with the user's capture choice.
 * Bidirectional controls and invisible characters are copied as received,
   as a selection with the pointer already copies them.
 * The node tests run without a browser engine. They cover the text rules,
-  the capture rule, the clipboard calls with stubs, and the painter's size
-  limits. On 1 December 2026 the buttons were also tried by hand in a
+  the capture rule, the clipboard calls with stubs, the painter's size
+  limits, and its walk and drawing on a hand-made layout with a recording
+  canvas. They do not show that a real browser lays out the message the
+  same way. On 1 December 2026 the buttons were also tried by hand in a
   Chromium browser pane, on a preview page that mounts `Message.svelte`
   with a recording clipboard in place of the real one: the blocked message,
   the text and Markdown copies, and images of a plain, a formatted and a

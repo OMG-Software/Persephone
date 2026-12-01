@@ -7,8 +7,9 @@
 // Not painted: shadows, gradients, images, outlines, underlines, text ellipses.
 //
 // Tests cover the exported helpers (size limits, colours, the skip rule, list markers and
-// their place) and messagePng's failures. The DOM walk and the drawing need a browser engine,
-// so ADR-0076 records them as checked by hand only.
+// their place), messagePng's failures, and the DOM walk and drawing on a fake layout with a
+// recording canvas. Only a browser engine shows that real layout and glyphs match, so
+// ADR-0076 records the painted result as checked by hand.
 
 export const MAX_CANVAS_SIDE = 8192;
 export const MAX_CANVAS_AREA = 4096 * 4096;
