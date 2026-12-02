@@ -94,8 +94,9 @@
         <span class="edited">(edited)</span>
       {/if}
       <!-- One group, so a design can float the bars above a message
-           bubble (style.css); elsewhere it is not a box of its own. -->
-      <div class="message-tools">
+           bubble (style.css); elsewhere it is not a box of its own. Its
+           frame stays out of a copied image, as its bars do. -->
+      <div class="message-tools" data-capture="skip">
         <MessageCopy sender={label} {body} {formatted} element={article} blocked={captureBlocked} />
         <MessageActions
           sender={label}

@@ -56,7 +56,7 @@ const resolvedChrome = (theme) => ({ ...resolved(theme), ...chromeBlock(theme) }
 // chrome block sets: the selected room's row, drawn as a tab in the room's
 // colours.
 const CHROME_THEMES = ['two_tone_dark', 'two_tone_light'];
-const TAB_TOKENS = ['--tab', '--tab-ink', '--tab-ink3'];
+const TAB_TOKENS = ['--tab', '--tab-ink', '--tab-ink3', '--tab-focus'];
 
 function luminance(hex) {
   const match = /^#([0-9a-f]{6})$/i.exec(hex);
@@ -113,7 +113,9 @@ const TAB_PAIRS = [
   ['tab-ink', 'tab', 4.5],
   ['tab-ink3', 'tab', 4.5],
   ['danger', 'tab', 3],
-  ['secure', 'tab', 3]
+  ['secure', 'tab', 3],
+  // The selected row's focus ring, on the tab and on the chrome around it.
+  ...['tab', 'panel', 'hover', 'sel'].map((surface) => ['tab-focus', surface, 3])
 ];
 
 const failuresOf = (tokens, pairs) =>
@@ -220,6 +222,22 @@ for (const theme of CHROME_THEMES) {
     assert.equal(chromeBlock(theme)['--tab-ink'], themeBlock(theme)['--ink']);
   });
 }
+
+test('GIVEN the selected room row in Two-tone WHEN it takes the tab colours THEN its focus ring takes the tab focus colour', () => {
+  const selected = rules.filter((rule) =>
+    rule.selectors.some((selector) => selector.includes(".room-item:has(> .room-row[aria-current='true'])"))
+  );
+  assert.equal(selected.length, 1);
+  assert.deepEqual(
+    selected[0].declarations.filter(([name]) => name.startsWith('--')),
+    [
+      ['--ink', 'var(--tab-ink)'],
+      ['--ink2', 'var(--tab-ink3)'],
+      ['--ink3', 'var(--tab-ink3)'],
+      ['--focus', 'var(--tab-focus)']
+    ]
+  );
+});
 
 test('GIVEN the design layout rules WHEN read THEN each names a design this build has, and every design has rules', () => {
   const named = new Set(

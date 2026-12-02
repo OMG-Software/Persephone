@@ -309,6 +309,9 @@
   --tab: #f3f0eb;
   --tab-ink: #151515;
   --tab-ink3: #5f5a53;
+  /* The selected row's focus ring crosses the light tab and the charcoal
+     around it: 3:1 or more on both. */
+  --tab-focus: #d35400;
 }
 
 /* Two-tone's chrome beside the dark room: darker than the room. */
@@ -345,6 +348,7 @@
   --tab: #1c1c1c;
   --tab-ink: #f4f2ee;
   --tab-ink3: #a39e96;
+  --tab-focus: #ff8a3d;
 }
 
 ::selection {
@@ -5110,6 +5114,7 @@ mark {
   --ink: var(--tab-ink);
   --ink2: var(--tab-ink3);
   --ink3: var(--tab-ink3);
+  --focus: var(--tab-focus);
   margin-right: 0;
   padding-right: 10px;
   border-radius: 10px 0 0 10px;
