@@ -1661,7 +1661,7 @@ pub struct AccountSettings {
     pub capture_protection: bool,
     /// Which kinds of room changes the timeline shows. All on by default.
     pub timeline_events: TimelineEvents,
-    /// The colours of the interface. Grey and orange by default.
+    /// The colours and layout of the interface. Knob, dark by default.
     pub theme: Theme,
     /// Tell the homeserver this account's presence. On by default. When
     /// off, no request of this account changes its presence (ADR-0057).
@@ -1709,31 +1709,54 @@ impl<'de> Deserialize<'de> for PresenceStatus {
     }
 }
 
-/// The colour themes of the interface, all dark. Only the page reads the
-/// choice: it changes no other behaviour. Read only from one of the three
-/// names (see the `Deserialize` impl).
+/// The themes of the interface: three designs in the OMG Software colours
+/// (Switch orange and charcoal), each light or dark. Only the page reads the
+/// choice: it sets the colours and the layout, and changes no other
+/// behaviour. Read only from one of the six names (see the `Deserialize`
+/// impl); the names of older builds (`orange`, `red`, `blue`) are not among
+/// them, so a stored one reads as the default.
 #[derive(Clone, Copy, Debug, Default, Serialize, TS, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum Theme {
-    /// Dark grey surfaces with an orange accent.
+    /// Knob, dark: charcoal surfaces, an action rail and a pill-shaped
+    /// composer with a round send button.
     #[default]
-    Orange,
-    /// Nearly black surfaces with a red accent.
-    Red,
-    /// Nearly black surfaces with a blue accent.
-    Blue,
+    KnobDark,
+    /// Knob, light.
+    KnobLight,
+    /// Paper, dark: the room list and the room as two cards on a dark
+    /// ground, with messages in a centred reading column.
+    PaperDark,
+    /// Paper, light: the cards on warm off-white paper.
+    PaperLight,
+    /// Two-tone, dark: a charcoal top bar and room list beside a dark grey
+    /// room, with messages as bubbles.
+    TwoToneDark,
+    /// Two-tone, light: the charcoal top bar and room list beside a room on
+    /// warm off-white paper.
+    TwoToneLight,
 }
 
-/// A theme is a string: one of the three names. A derived enum would also
-/// accept the object form, such as `{"red":null}`, from `serde_json`.
+/// A theme is a string: one of the six names. A derived enum would also
+/// accept the object form, such as `{"knob_dark":null}`, from `serde_json`.
 impl<'de> Deserialize<'de> for Theme {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        const NAMES: &[&str] = &["orange", "red", "blue"];
+        const NAMES: &[&str] = &[
+            "knob_dark",
+            "knob_light",
+            "paper_dark",
+            "paper_light",
+            "two_tone_dark",
+            "two_tone_light",
+        ];
         let name = std::borrow::Cow::<'de, str>::deserialize(deserializer)?;
         match name.as_ref() {
-            "orange" => Ok(Self::Orange),
-            "red" => Ok(Self::Red),
-            "blue" => Ok(Self::Blue),
+            "knob_dark" => Ok(Self::KnobDark),
+            "knob_light" => Ok(Self::KnobLight),
+            "paper_dark" => Ok(Self::PaperDark),
+            "paper_light" => Ok(Self::PaperLight),
+            "two_tone_dark" => Ok(Self::TwoToneDark),
+            "two_tone_light" => Ok(Self::TwoToneLight),
             other => Err(serde::de::Error::unknown_variant(other, NAMES)),
         }
     }
@@ -1866,7 +1889,7 @@ impl Default for AccountSettings {
             load_room_pictures: false,
             capture_protection: true,
             timeline_events: TimelineEvents::default(),
-            theme: Theme::Orange,
+            theme: Theme::KnobDark,
             share_presence: true,
             presence: PresenceStatus::Online,
             flash_taskbar: true,

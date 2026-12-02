@@ -77,7 +77,7 @@ test('GIVEN an account whose settings have not loaded THEN Enter sends, sizes ar
       otherEvents: true,
       deletedMessages: true
     },
-    theme: 'orange',
+    theme: 'knob_dark',
     sharePresence: true,
     presence: 'online',
     flashTaskbar: true,
@@ -147,31 +147,31 @@ test('GIVEN a theme chosen WHEN the save is still in flight THEN it shows at onc
   const shown = [];
   const first = new preferences.SettingsKeeper(core, (settings) => shown.push(settings.theme));
   await first.load();
-  const choosing = first.change({ theme: 'red' });
-  assert.equal(shown.at(-1), 'red', 'shown before the save finishes');
+  const choosing = first.change({ theme: 'paper_light' });
+  assert.equal(shown.at(-1), 'paper_light', 'shown before the save finishes');
   await choosing;
-  assert.equal(profile.theme, 'red');
+  assert.equal(profile.theme, 'paper_light');
   assert.equal(profile.chatTextPercent, DEFAULT_SETTINGS.chatTextPercent, 'the other settings are kept');
 
   // A restart: a new page and keeper, the same profile.
   const reopened = [];
   const second = new preferences.SettingsKeeper(core, (settings) => reopened.push(settings.theme));
   await second.load();
-  assert.equal(reopened.at(-1), 'red');
+  assert.equal(reopened.at(-1), 'paper_light');
 });
 
 test('GIVEN a theme change WHEN the core cannot save it THEN the stored theme comes back with a failure', async () => {
   const { kept, waiting, shown } = keeper();
   const loading = kept.load();
-  waiting.load[0].resolve({ ...DEFAULT_SETTINGS, theme: 'blue' });
+  waiting.load[0].resolve({ ...DEFAULT_SETTINGS, theme: 'two_tone_dark' });
   await loading;
-  const changing = kept.change({ theme: 'red' });
-  assert.equal(shown.settings.theme, 'red');
+  const changing = kept.change({ theme: 'paper_light' });
+  assert.equal(shown.settings.theme, 'paper_light');
   await tick();
-  assert.equal(waiting.save[0].settings.theme, 'red');
+  assert.equal(waiting.save[0].settings.theme, 'paper_light');
   waiting.save[0].reject('core_unavailable');
   await changing;
-  assert.equal(shown.settings.theme, 'blue');
+  assert.equal(shown.settings.theme, 'two_tone_dark');
   assert.equal(shown.failure, preferences.SAVE_FAILED);
 });
 

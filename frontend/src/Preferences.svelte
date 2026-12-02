@@ -13,7 +13,7 @@
     idleLockText,
     type SettingsPatch
   } from './preferences';
-  import { DEFAULT_THEME, THEMES, themeOf } from './themes.ts';
+  import { DEFAULT_THEME, DESIGNS, MODES, designOf, modeOf, themeFor } from './themes.ts';
   import { PRESENCE_CHOICES, PRESENCE_REFUSED, presenceOf } from './presence.ts';
 
   // This account's preferences. The settings are kept in its encrypted
@@ -180,20 +180,46 @@
   </div>
   <div class="panel">
     <h3>Theme</h3>
-    <label for="theme">Colours</label>
-    <select
-      id="theme"
-      class="field"
-      value={themeOf(settings.theme)}
-      onchange={(event) => onchange({ theme: themeOf(event.currentTarget.value) })}
-    >
-      {#each THEMES as theme (theme.value)}
-        <option value={theme.value}>{theme.label}{theme.value === DEFAULT_THEME ? ' (default)' : ''}</option>
+    <fieldset class="choices theme-designs">
+      <legend>Design</legend>
+      {#each DESIGNS as design (design.value)}
+        <label class="choice theme-choice">
+          <input
+            type="radio"
+            name="theme-design"
+            value={design.value}
+            checked={designOf(settings.theme) === design.value}
+            onchange={() => onchange({ theme: themeFor(design.value, modeOf(settings.theme)) })}
+          />
+          <span class="choice-name"
+            >{design.label}{design.value === designOf(DEFAULT_THEME) ? ' (default)' : ''}</span
+          >
+          <span class="choice-text">{design.description}</span>
+        </label>
       {/each}
-    </select>
+    </fieldset>
+    <fieldset class="choices theme-modes">
+      <legend>Mode</legend>
+      <div class="theme-mode-row">
+        {#each MODES as mode (mode.value)}
+          <label class="choice theme-choice">
+            <input
+              type="radio"
+              name="theme-mode"
+              value={mode.value}
+              checked={modeOf(settings.theme) === mode.value}
+              onchange={() => onchange({ theme: themeFor(designOf(settings.theme), mode.value) })}
+            />
+            <span class="choice-name"
+              >{mode.label}{mode.value === modeOf(DEFAULT_THEME) ? ' (default)' : ''}</span
+            >
+          </label>
+        {/each}
+      </div>
+    </fieldset>
     <p class="note">
-      All themes are dark. The theme changes at once and belongs to this account; before you sign
-      in or while Persephone is locked, the default theme shows.
+      The theme changes at once and belongs to this account; before you sign in or while
+      Persephone is locked, the default theme (Knob, dark) shows.
     </p>
   </div>
   <div class="panel">

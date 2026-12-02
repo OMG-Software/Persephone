@@ -52,6 +52,9 @@ test('a text message has three copy buttons named with an isolated sender', () =
     assert.match(html, new RegExp(`${action}[^<]*(?:<!--[^>]*-->\\s*)*from <bdi>`));
   }
   assert.match(html, /<span class="message-actions" data-capture="skip">/);
+  // The group around both bars is left out too: Two-tone draws it as a
+  // floating frame, which a copied image must not show.
+  assert.match(html, /<div class="message-tools" data-capture="skip">/);
   // An empty status region is in place before any copy, so a success is announced.
   assert.match(html, /<p class="visually-hidden" role="status"><\/p>/);
   // In the header, after the sender, and before React and Reply.

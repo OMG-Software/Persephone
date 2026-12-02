@@ -560,37 +560,45 @@ fn room_account_and_profile_replies_keep_their_documented_shape() {
             ..defaults
         })
         .unwrap(),
-        r#"{"enterSends":false,"chatTextPercent":100,"interfaceTextPercent":100,"desktopNotifications":false,"sendTyping":false,"sendReadReceipts":false,"idleLockMinutes":0,"notificationNames":true,"loadRoomPictures":false,"captureProtection":true,"timelineEvents":{"joins":true,"leaves":true,"invitations":true,"removals":true,"joinRequests":true,"displayNames":true,"profilePictures":true,"roomName":true,"topic":true,"roomPicture":true,"encryption":true,"joinRule":true,"historyVisibility":true,"permissions":true,"addresses":true,"pinnedMessages":true,"guestAccess":true,"serverAccess":true,"creation":true,"upgrades":true,"verification":true,"calls":true,"callSignalling":true,"polls":true,"stickers":true,"locations":true,"spaces":true,"widgets":true,"otherEvents":true,"deletedMessages":true},"theme":"orange","sharePresence":true,"presence":"online","flashTaskbar":true,"ringSound":true,"callTones":true}"#
+        r#"{"enterSends":false,"chatTextPercent":100,"interfaceTextPercent":100,"desktopNotifications":false,"sendTyping":false,"sendReadReceipts":false,"idleLockMinutes":0,"notificationNames":true,"loadRoomPictures":false,"captureProtection":true,"timelineEvents":{"joins":true,"leaves":true,"invitations":true,"removals":true,"joinRequests":true,"displayNames":true,"profilePictures":true,"roomName":true,"topic":true,"roomPicture":true,"encryption":true,"joinRule":true,"historyVisibility":true,"permissions":true,"addresses":true,"pinnedMessages":true,"guestAccess":true,"serverAccess":true,"creation":true,"upgrades":true,"verification":true,"calls":true,"callSignalling":true,"polls":true,"stickers":true,"locations":true,"spaces":true,"widgets":true,"otherEvents":true,"deletedMessages":true},"theme":"knob_dark","sharePresence":true,"presence":"online","flashTaskbar":true,"ringSound":true,"callTones":true}"#
     );
     // Every kind of room change shows by default.
     assert_eq!(defaults.timeline_events, TimelineEvents::default());
     assert!(defaults.timeline_events.leaves && defaults.timeline_events.room_picture);
     // GIVEN each theme WHEN it crosses THEN it keeps its snake_case name,
-    // and grey and orange is the default.
-    assert_eq!(defaults.theme, Theme::Orange);
+    // and Knob, dark is the default.
+    assert_eq!(defaults.theme, Theme::KnobDark);
     for (theme, name) in [
-        (Theme::Orange, r#""orange""#),
-        (Theme::Red, r#""red""#),
-        (Theme::Blue, r#""blue""#),
+        (Theme::KnobDark, r#""knob_dark""#),
+        (Theme::KnobLight, r#""knob_light""#),
+        (Theme::PaperDark, r#""paper_dark""#),
+        (Theme::PaperLight, r#""paper_light""#),
+        (Theme::TwoToneDark, r#""two_tone_dark""#),
+        (Theme::TwoToneLight, r#""two_tone_light""#),
     ] {
         assert_eq!(serde_json::to_string(&theme).unwrap(), name);
         assert_eq!(serde_json::from_str::<Theme>(name).unwrap(), theme);
     }
-    // GIVEN settings from the page WHEN the theme is missing, unknown, not
-    // a name, or in another case THEN the wire form refuses them: only the
-    // stored form is lenient.
+    // GIVEN settings from the page WHEN the theme is missing, unknown, an
+    // older build's name, not a name, or in another case THEN the wire form
+    // refuses them: only the stored form is lenient.
     let complete = serde_json::to_string(&defaults).unwrap();
-    let without_theme = complete.replace(r#","theme":"orange""#, "");
+    let without_theme = complete.replace(r#","theme":"knob_dark""#, "");
     assert_ne!(without_theme, complete);
     for theme in [
         r#""green""#,
+        r#""orange""#,
+        r#""red""#,
+        r#""blue""#,
+        r#""knob""#,
         "null",
         "1",
-        r#""Orange""#,
-        r#"{"orange":true}"#,
-        r#"{"red":null}"#,
+        r#""Knob_Dark""#,
+        r#""knob-dark""#,
+        r#"{"knob_dark":true}"#,
+        r#"{"paper_light":null}"#,
     ] {
-        let sent = complete.replace(r#""theme":"orange""#, &format!(r#""theme":{theme}"#));
+        let sent = complete.replace(r#""theme":"knob_dark""#, &format!(r#""theme":{theme}"#));
         assert!(
             serde_json::from_str::<AccountSettings>(&sent).is_err(),
             "{sent}"

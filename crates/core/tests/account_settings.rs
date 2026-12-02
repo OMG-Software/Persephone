@@ -879,8 +879,15 @@ fn given_a_saved_theme_then_the_profile_reads_it_back() {
     let dir = TempDir::new().unwrap();
     let core = signed_in(&server, dir.path(), Answers::new());
     let read = |core: &Core| value::<AccountSettings>(call(core, Call::AccountSettings {}));
-    assert_eq!(read(&core).theme, Theme::Orange);
-    for theme in [Theme::Red, Theme::Blue] {
+    assert_eq!(read(&core).theme, Theme::KnobDark);
+    for theme in [
+        Theme::KnobLight,
+        Theme::PaperDark,
+        Theme::PaperLight,
+        Theme::TwoToneDark,
+        Theme::TwoToneLight,
+        Theme::KnobDark,
+    ] {
         let settings = AccountSettings {
             theme,
             ..AccountSettings::default()
