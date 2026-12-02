@@ -4944,8 +4944,9 @@ mark {
   overflow: hidden;
 }
 
-/* The gap between the cards is the resize handle. */
-:root[data-design='paper'] .resize-handle {
+/* The gap between the cards is the room list's resize handle (a child of
+   the shell); the member list's handle inside the room keeps its size. */
+:root[data-design='paper'] .shell > .resize-handle {
   width: 10px;
   margin: 0;
   border-radius: 5px;
@@ -4969,7 +4970,9 @@ mark {
   font-size: 14.5px;
 }
 
-:root[data-design='paper'] .room-picture {
+/* The room list's pictures only: the room header's large picture keeps its
+   size. */
+:root[data-design='paper'] .room-row .room-picture {
   width: 26px;
   height: 26px;
 }

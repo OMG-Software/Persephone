@@ -206,3 +206,23 @@ test('GIVEN the room list top WHEN it renders THEN the menu is at the left, then
   assert.deepEqual(order, [...order].sort((a, b) => a - b));  // Settings and Lock are in the main menu, not in the account footer.
   assert.doesNotMatch(html.slice(html.indexOf('class="account-footer"')), /<button/);
 });
+
+test('GIVEN the room list WHEN the design puts the search in the top bar THEN the list has no search of its own, and is chrome in every design', () => {
+  const props = {
+    rooms: { rooms: [], truncated: false },
+    selected: null,
+    userId: null,
+    shortcut: 'Ctrl K',
+    onselect() {},
+    onsearch() {}
+  };
+  // Knob and Paper: the search is at the top of the list (the default).
+  const own = shown(render(Sidebar, { props }).body);
+  assert.equal((own.match(/class="search-trigger"/g) ?? []).length, 1);
+  // Two-tone: App.svelte draws the search in the top bar, so one shows.
+  const topBar = shown(render(Sidebar, { props: { ...props, search: false } }).body);
+  assert.doesNotMatch(topBar, /search-trigger|Search or jump to/);
+  // The chrome class carries Two-tone's charcoal tokens; other designs
+  // set no chrome colours, so it is always present.
+  for (const html of [own, topBar]) assert.match(html, /<aside class="sidebar chrome"/);
+});

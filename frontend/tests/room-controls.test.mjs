@@ -226,6 +226,33 @@ test('GIVEN images, files and notices WHEN pin and report are offered THEN they 
   assert.doesNotMatch(html, /Report message from <bdi>@me:s/, 'own events cannot be reported');
 });
 
+test('GIVEN this account and others in a room WHEN the timeline renders THEN only this account\'s items are marked own', () => {
+  // Two-tone draws `own` items as bubbles on the right, without a name or
+  // picture (style.css), so the mark must follow the sender exactly.
+  const items = [
+    { kind: 'message', event_id: '$mine', sender: '@me:s', body: 'mine', origin_server_ts: 0, reply_to: null },
+    { kind: 'message', event_id: '$theirs', sender: '@b:s', body: 'theirs', origin_server_ts: 1, reply_to: null },
+    { kind: 'message', event_id: '$near', sender: '@me:s2', body: 'near', origin_server_ts: 2, reply_to: null },
+    { kind: 'notice', event_id: '$note', sender: '@me:s', notice: 'undecryptable', origin_server_ts: 3 }
+  ];
+  const marks = (ownUserId) => {
+    const html = shown(
+      render(Timeline, {
+        props: { title: 'Room', roomId: '!r:s', items, hasOlder: false, loading: false, error: null, onolder() {}, ownUserId }
+      }).body
+    );
+    return Object.fromEntries(
+      [...html.matchAll(/<li data-event-id="([^"]+)"([^>]*)>/g)].map(([, id, attributes]) => [
+        id,
+        /\bclass="[^"]*\bown\b/.test(attributes)
+      ])
+    );
+  };
+  assert.deepEqual(marks('@me:s'), { $mine: true, $theirs: false, $near: false, $note: true });
+  // Before the account's ID is known, nothing is own.
+  assert.deepEqual(marks(null), { $mine: false, $theirs: false, $near: false, $note: false });
+});
+
 test('GIVEN a favourite change is saving WHEN the header star and the room-group dialog show THEN both wait for it', () => {
   const header = render(Timeline, {
     props: { title: 'Room', items: [], hasOlder: false, loading: false, error: null, onolder() {}, onfavourite() {}, favouriteBusy: true }
