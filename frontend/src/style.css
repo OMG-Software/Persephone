@@ -1,24 +1,37 @@
-/* Persephone design tokens. Type, corner radii and the default palette
-   follow the OMG Software project page (omg-software.org/projects/persephone):
-   warm dark grey surfaces, warm off-white text and an orange accent. The CSP
-   allows no font downloads, so only installed fonts are used.
+/* Persephone design tokens, in the OMG Software brand colours: Switch
+   orange (#ff761f) and charcoal (#151515), with the warm off-white of the
+   brand guide's light page. The CSP allows no font downloads, so only
+   installed fonts are used: each system's interface font.
 
-   Every colour in this file and in the components is a token. There are
-   three themes, all dark, chosen by `data-theme` on the root element
-   (themes.ts); without one, or with a name this build does not know, the
-   default (grey and orange) shows. Each theme block sets the same tokens,
-   and tests/themes.test.mjs checks that and the contrast of each pair below
-   against WCAG 2.2 AA:
+   Every colour in this file and in the components is a token. There are six
+   themes: three designs (Knob, Paper and Two-tone), each dark and light,
+   chosen by `data-theme` on the root element (themes.ts), which also sets
+   `data-design` and `data-mode` for the layout rules near the end of this
+   file. Without a theme, or with a name this build does not know, the
+   default (Knob, dark) shows. Each theme block sets the same tokens.
+   Two-tone also draws its top bar and room list in charcoal in both modes:
+   a `.chrome` element takes a block of its own, which sets the same tokens
+   and three more for the selected room's tab. tests/themes.test.mjs checks
+   the token sets and the contrast of each pair below against WCAG 2.2 AA:
    - Text tokens (--ink, --ink2, --ink3, --accent, --accent-hover,
      --danger-text, --warn-ink, --enc-fg) are 4.5:1 or more on every surface
      (--rail, --bg, --panel, --card, --hover, --sel).
-   - --accent-ink is 4.5:1 or more on --accent and --accent-hover; --ink and
+   - --accent-ink is 4.5:1 or more on --accent and --accent-hover, and
+     --brand-ink on --brand and --brand-hover; --ink, --ink2, --ink3 and
      --accent are 4.5:1 or more on --accent-soft; --ink on --line (badges).
    - --focus and --line-strong (control borders) are 3:1 or more on every
      surface they sit on.
-   - Surfaces step up in lightness: rail, bg, panel, card, hover, sel.
-   Disabled colours (--disabled-bg, --disabled-ink) are exempt from contrast
-   minimums and are kept clearly dimmer than enabled text. */
+   - In a dark theme, surfaces step up in lightness: rail, bg, panel, card,
+     hover, sel. In a light one, hover and sel step down from the resting
+     surfaces (bg, panel, card), and the rail is darker than the panel.
+   --brand is Switch orange for the main actions (Send, New conversation,
+   primary buttons) in every theme. --accent is the orange of text and
+   marks: Switch orange on dark surfaces, a darker orange on light ones,
+   where Switch orange is too light to read. Disabled colours (--disabled-bg,
+   --disabled-ink) are exempt from contrast minimums and are kept clearly
+   dimmer than enabled text. --frame is the ground around the room list
+   and the room where a design shows one (Paper's paper, Two-tone's
+   charcoal corner). */
 :root {
   /* Colours shared by every theme: status colours, solid icon fills and
      avatars, each with a white glyph or text on it. */
@@ -46,14 +59,11 @@
   /* A full screen picture: black with white text in every theme. */
   --stage: #000000;
   --stage-ink: #ffffff;
-  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.35);
-  --shadow-modal: 0 24px 80px rgba(0, 0, 0, 0.6);
-  --radius: 4px;
-  --font: Arial, Helvetica, 'Liberation Sans', sans-serif;
-  --mono: Consolas, 'Cascadia Mono', 'SF Mono', 'Liberation Mono', 'Courier New', monospace;
+  --radius: 8px;
+  --font: 'Segoe UI Variable Text', 'Segoe UI', system-ui, -apple-system, BlinkMacSystemFont, 'Helvetica Neue',
+    Cantarell, 'Noto Sans', 'Liberation Sans', Arial, sans-serif;
+  --mono: 'Cascadia Mono', Consolas, 'SF Mono', Menlo, 'Liberation Mono', 'Courier New', monospace;
 
-  /* Native controls (check boxes, drop-down lists, scroll bars) draw dark. */
-  color-scheme: dark;
   accent-color: var(--accent);
   color: var(--ink);
   background: var(--bg);
@@ -64,84 +74,277 @@
   -webkit-font-smoothing: antialiased;
 }
 
-/* Grey and orange, the default: warm dark grey surfaces, orange accent. */
+/* Knob, dark, the default: charcoal surfaces and Switch orange. */
 :root,
-:root[data-theme='orange'] {
-  --rail: #111211;
-  --bg: #161716;
-  --panel: #1b1c1b;
-  --card: #20211f;
-  --hover: #272826;
-  --sel: #2e2f2c;
-  --line: #383a35;
-  --line-strong: #71746b;
-  --ink: #f1f0ea;
-  --ink2: #b6b8af;
-  --ink3: #a1a498;
-  --accent: #ff8954;
-  --accent-hover: #ffa37a;
-  --accent-ink: #1a1109;
-  --accent-soft: #3b2a20;
-  --focus: #ff9a6b;
+:root[data-theme='knob_dark'] {
+  color-scheme: dark;
+  --rail: #0e0e0e;
+  --frame: #0e0e0e;
+  --bg: #151515;
+  --panel: #1b1b1b;
+  --card: #202020;
+  --hover: #262626;
+  --sel: #2c2c2c;
+  --line: #2e2e2e;
+  --line-strong: #7a756d;
+  --ink: #f4f2ee;
+  --ink2: #bdb8b0;
+  --ink3: #a39e96;
+  --accent: #ff761f;
+  --accent-hover: #ff9a5c;
+  --accent-ink: #151515;
+  --accent-soft: #3a2416;
+  --focus: #ff8a3d;
+  --brand: #ff761f;
+  --brand-hover: #ff9a5c;
+  --brand-ink: #151515;
   --danger-text: #ff7b6e;
   --warn-bg: #3d1c19;
   --warn-ink: #ffb8af;
   --enc-fg: #5fd3a5;
-  --disabled-bg: #262725;
-  --disabled-ink: #73766d;
+  --disabled-bg: #262626;
+  --disabled-ink: #75716b;
+  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.35);
+  --shadow-modal: 0 24px 80px rgba(0, 0, 0, 0.6);
 }
 
-/* Black and red: nearly black neutral surfaces, a crimson accent. Errors
-   and warnings lean to orange-red, so they do not read as the accent. */
-:root[data-theme='red'] {
-  --rail: #060606;
-  --bg: #0a0a0a;
-  --panel: #0f0f0f;
-  --card: #141414;
-  --hover: #1b1a1a;
-  --sel: #242222;
-  --line: #2e2b2b;
-  --line-strong: #706969;
-  --ink: #f3eeee;
-  --ink2: #bcb3b3;
-  --ink3: #a59c9c;
-  --accent: #ff5468;
-  --accent-hover: #ff7584;
-  --accent-ink: #1c0306;
-  --accent-soft: #3a1219;
-  --focus: #ff6b7c;
-  --danger-text: #ff8a70;
-  --warn-bg: #3d1a12;
-  --warn-ink: #ffbca6;
-  --enc-fg: #5fd3a5;
-  --disabled-bg: #1c1b1b;
-  --disabled-ink: #6f6868;
+/* Knob, light: warm white surfaces, charcoal text. */
+:root[data-theme='knob_light'] {
+  color-scheme: light;
+  --rail: #e9e4dc;
+  --frame: #e9e4dc;
+  --bg: #fbfaf8;
+  --panel: #f3f0eb;
+  --card: #ffffff;
+  --hover: #ebe6df;
+  --sel: #e2dcd3;
+  --line: #e0dad1;
+  --line-strong: #7e786f;
+  --ink: #151515;
+  --ink2: #45413b;
+  --ink3: #5f5a53;
+  --accent: #a34000;
+  --accent-hover: #843400;
+  --accent-ink: #ffffff;
+  --accent-soft: #ffe8d6;
+  --focus: #a34000;
+  --brand: #ff761f;
+  --brand-hover: #ff8a3d;
+  --brand-ink: #151515;
+  --danger-text: #b42318;
+  --warn-bg: #fdecea;
+  --warn-ink: #912018;
+  --enc-fg: #146b42;
+  --disabled-bg: #ece8e2;
+  --disabled-ink: #9a958d;
+  --shadow-card: 0 1px 2px rgba(21, 21, 21, 0.06);
+  --shadow-modal: 0 24px 80px rgba(21, 21, 21, 0.22);
 }
 
-/* Black and blue: nearly black, slightly cool surfaces, a blue accent. */
-:root[data-theme='blue'] {
-  --rail: #060709;
-  --bg: #0a0b0e;
-  --panel: #0f1115;
-  --card: #14171c;
-  --hover: #1b1f26;
-  --sel: #232832;
-  --line: #2c323c;
-  --line-strong: #666f7d;
-  --ink: #eef2f7;
-  --ink2: #b0b8c5;
-  --ink3: #99a2b0;
-  --accent: #5ca0ff;
-  --accent-hover: #80b6ff;
-  --accent-ink: #050d1a;
-  --accent-soft: #142640;
-  --focus: #6fadff;
+/* Paper, dark: two charcoal cards on a nearly black ground. */
+:root[data-theme='paper_dark'] {
+  color-scheme: dark;
+  --rail: #0b0b0b;
+  --frame: #0b0b0b;
+  --bg: #171717;
+  --panel: #191919;
+  --card: #202020;
+  --hover: #262626;
+  --sel: #2c2c2c;
+  --line: #2e2e2e;
+  --line-strong: #7a756d;
+  --ink: #f4f2ee;
+  --ink2: #bdb8b0;
+  --ink3: #a39e96;
+  --accent: #ff761f;
+  --accent-hover: #ff9a5c;
+  --accent-ink: #151515;
+  --accent-soft: #3a2416;
+  --focus: #ff8a3d;
+  --brand: #ff761f;
+  --brand-hover: #ff9a5c;
+  --brand-ink: #151515;
   --danger-text: #ff7b6e;
   --warn-bg: #3d1c19;
   --warn-ink: #ffb8af;
   --enc-fg: #5fd3a5;
-  --disabled-bg: #1a1d23;
-  --disabled-ink: #686f7b;
+  --disabled-bg: #262626;
+  --disabled-ink: #75716b;
+  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.35);
+  --shadow-modal: 0 24px 80px rgba(0, 0, 0, 0.6);
+}
+
+/* Paper, light: white cards on the warm off-white paper of the brand. */
+:root[data-theme='paper_light'] {
+  color-scheme: light;
+  --rail: #f0ece6;
+  --frame: #ebe6de;
+  --bg: #ffffff;
+  --panel: #ffffff;
+  --card: #faf8f5;
+  --hover: #f2eee8;
+  --sel: #e9e3da;
+  --line: #e6e1d9;
+  --line-strong: #7e786f;
+  --ink: #151515;
+  --ink2: #45413b;
+  --ink3: #5f5a53;
+  --accent: #a34000;
+  --accent-hover: #843400;
+  --accent-ink: #ffffff;
+  --accent-soft: #ffe8d6;
+  --focus: #a34000;
+  --brand: #ff761f;
+  --brand-hover: #ff8a3d;
+  --brand-ink: #151515;
+  --danger-text: #b42318;
+  --warn-bg: #fdecea;
+  --warn-ink: #912018;
+  --enc-fg: #146b42;
+  --disabled-bg: #efebe5;
+  --disabled-ink: #9a958d;
+  --shadow-card: 0 1px 2px rgba(21, 21, 21, 0.06);
+  --shadow-modal: 0 24px 80px rgba(21, 21, 21, 0.22);
+}
+
+/* Two-tone, dark: a dark grey room beside the charcoal chrome. */
+:root[data-theme='two_tone_dark'] {
+  color-scheme: dark;
+  --rail: #0b0b0b;
+  --frame: #101010;
+  --bg: #1c1c1c;
+  --panel: #1f1f1f;
+  --card: #252525;
+  --hover: #292929;
+  --sel: #2d2d2d;
+  --line: #333333;
+  --line-strong: #7a756d;
+  --ink: #f4f2ee;
+  --ink2: #bdb8b0;
+  --ink3: #a39e96;
+  --accent: #ff761f;
+  --accent-hover: #ff9a5c;
+  --accent-ink: #151515;
+  --accent-soft: #3a2416;
+  --focus: #ff8a3d;
+  --brand: #ff761f;
+  --brand-hover: #ff9a5c;
+  --brand-ink: #151515;
+  --danger-text: #ff7b6e;
+  --warn-bg: #3d1c19;
+  --warn-ink: #ffb8af;
+  --enc-fg: #5fd3a5;
+  --disabled-bg: #292929;
+  --disabled-ink: #75716b;
+  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.35);
+  --shadow-modal: 0 24px 80px rgba(0, 0, 0, 0.6);
+}
+
+/* Two-tone, light: the room on warm off-white paper. */
+:root[data-theme='two_tone_light'] {
+  color-scheme: light;
+  --rail: #e6e0d7;
+  --frame: #151515;
+  --bg: #f3f0eb;
+  --panel: #f8f6f2;
+  --card: #ffffff;
+  --hover: #ece7e0;
+  --sel: #e4ded5;
+  --line: #e0d9cf;
+  --line-strong: #7e786f;
+  --ink: #151515;
+  --ink2: #45413b;
+  --ink3: #5f5a53;
+  --accent: #a34000;
+  --accent-hover: #843400;
+  --accent-ink: #ffffff;
+  --accent-soft: #ffe8d6;
+  --focus: #a34000;
+  --brand: #ff761f;
+  --brand-hover: #ff8a3d;
+  --brand-ink: #151515;
+  --danger-text: #b42318;
+  --warn-bg: #fdecea;
+  --warn-ink: #912018;
+  --enc-fg: #146b42;
+  --disabled-bg: #e8e3db;
+  --disabled-ink: #9a958d;
+  --shadow-card: 0 1px 2px rgba(21, 21, 21, 0.06);
+  --shadow-modal: 0 24px 80px rgba(21, 21, 21, 0.22);
+}
+
+/* Two-tone's chrome (the top bar and the room list) beside the light room:
+   charcoal, as in the dark theme. --tab is the room's own colour, for the
+   selected room's row, which joins the room like a tab. */
+:root[data-theme='two_tone_light'] .chrome {
+  color-scheme: dark;
+  --rail: #0e0e0e;
+  --frame: #151515;
+  --bg: #262626;
+  --panel: #151515;
+  --card: #212121;
+  --hover: #262626;
+  --sel: #2c2c2c;
+  --line: #2e2e2e;
+  --line-strong: #7a756d;
+  --ink: #f4f2ee;
+  --ink2: #bdb8b0;
+  --ink3: #a39e96;
+  --accent: #ff761f;
+  --accent-hover: #ff9a5c;
+  --accent-ink: #151515;
+  --accent-soft: #3a2416;
+  --focus: #ff8a3d;
+  --brand: #ff761f;
+  --brand-hover: #ff9a5c;
+  --brand-ink: #151515;
+  --danger-text: #ff7b6e;
+  --warn-bg: #3d1c19;
+  --warn-ink: #ffb8af;
+  --enc-fg: #5fd3a5;
+  --disabled-bg: #262626;
+  --disabled-ink: #75716b;
+  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.35);
+  --shadow-modal: 0 24px 80px rgba(0, 0, 0, 0.6);
+  --tab: #f3f0eb;
+  --tab-ink: #151515;
+  --tab-ink3: #5f5a53;
+}
+
+/* Two-tone's chrome beside the dark room: darker than the room. */
+:root[data-theme='two_tone_dark'] .chrome {
+  color-scheme: dark;
+  --rail: #070707;
+  --frame: #101010;
+  --bg: #1f1f1f;
+  --panel: #101010;
+  --card: #1c1c1c;
+  --hover: #222222;
+  --sel: #2a2a2a;
+  --line: #2a2a2a;
+  --line-strong: #7a756d;
+  --ink: #f4f2ee;
+  --ink2: #bdb8b0;
+  --ink3: #a39e96;
+  --accent: #ff761f;
+  --accent-hover: #ff9a5c;
+  --accent-ink: #151515;
+  --accent-soft: #3a2416;
+  --focus: #ff8a3d;
+  --brand: #ff761f;
+  --brand-hover: #ff9a5c;
+  --brand-ink: #151515;
+  --danger-text: #ff7b6e;
+  --warn-bg: #3d1c19;
+  --warn-ink: #ffb8af;
+  --enc-fg: #5fd3a5;
+  --disabled-bg: #222222;
+  --disabled-ink: #75716b;
+  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.35);
+  --shadow-modal: 0 24px 80px rgba(0, 0, 0, 0.6);
+  --tab: #1c1c1c;
+  --tab-ink: #f4f2ee;
+  --tab-ink3: #a39e96;
 }
 
 ::selection {
@@ -272,8 +475,8 @@ button:disabled {
 }
 
 .primary {
-  background: var(--accent);
-  color: var(--accent-ink);
+  background: var(--brand);
+  color: var(--brand-ink);
 }
 
 .secondary {
@@ -289,7 +492,7 @@ button:disabled {
 }
 
 .primary:hover:not(:disabled, [aria-disabled='true']) {
-  background: var(--accent-hover);
+  background: var(--brand-hover);
 }
 
 .secondary:hover:not(:disabled, [aria-disabled='true']),
@@ -606,6 +809,12 @@ kbd {
   color: var(--ink3);
   font-size: 13.5px;
   text-align: start;
+}
+
+/* In the room list's column the trigger keeps its height: a flex basis of
+   0 would shrink it to its text. */
+.sidebar-top .search-trigger {
+  flex: none;
 }
 
 .search-trigger .icon {
@@ -1690,8 +1899,8 @@ kbd {
   padding: 0;
   border: 0;
   border-radius: var(--radius);
-  background: var(--accent);
-  color: var(--accent-ink);
+  background: var(--brand);
+  color: var(--brand-ink);
 }
 
 .send .icon {
@@ -1701,7 +1910,7 @@ kbd {
 }
 
 .send:hover:not(:disabled) {
-  background: var(--accent-hover);
+  background: var(--brand-hover);
 }
 
 .send:disabled {
@@ -3136,6 +3345,22 @@ mark {
   font-weight: 600;
 }
 
+/* The theme chooser: names in the interface font, and the two modes side
+   by side under the designs. */
+.theme-choice .choice-name {
+  font-family: inherit;
+}
+
+.theme-modes {
+  margin-top: 14px;
+}
+
+.theme-mode-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
 .add-address {
   display: flex;
   flex-direction: column;
@@ -4541,4 +4766,483 @@ mark {
 .call-stats-table td {
   font-variant-numeric: tabular-nums;
   text-align: right;
+}
+
+/* Designs (themes.ts). Each theme is one of three designs, chosen by
+   `data-design` on the root element; the rules above are their shared
+   base, and these change the layout. Colours stay tokens. */
+
+/* A message's copy bar and actions: one group that is not a box of its
+   own, except where a design floats it (Two-tone). */
+.message-tools {
+  display: contents;
+}
+
+/* Only Two-tone shows the top bar (App.svelte). */
+.topbar {
+  display: none;
+}
+
+/* Badges are pills in every design. */
+.badge {
+  border-radius: 9px;
+}
+
+/* Knob: an action rail at the left of the room list, rounded rows and a
+   pill-shaped message box with a round send button, after the brand's
+   toggle and its knob. */
+:root[data-design='knob'] .sidebar {
+  display: grid;
+  grid-template-columns: 60px minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr) auto auto;
+}
+
+:root[data-design='knob'] .sidebar-top {
+  display: contents;
+}
+
+:root[data-design='knob'] .sidebar-actions {
+  grid-row: 1 / -1;
+  grid-column: 1;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 0;
+  border-right: 1px solid var(--line);
+  background: var(--rail);
+}
+
+:root[data-design='knob'] .sidebar-spacer {
+  display: none;
+}
+
+:root[data-design='knob'] .sidebar-actions .icon-button {
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+}
+
+:root[data-design='knob'] .sidebar-actions .new-conversation {
+  background: var(--brand);
+  color: var(--brand-ink);
+}
+
+:root[data-design='knob'] .sidebar-actions .new-conversation:hover:not(:disabled) {
+  background: var(--brand-hover);
+  color: var(--brand-ink);
+}
+
+:root[data-design='knob'] .sidebar-top .search-trigger {
+  grid-row: 1;
+  grid-column: 2;
+  margin: 12px 12px 6px;
+  border-color: var(--line-strong);
+  border-radius: 18px;
+}
+
+:root[data-design='knob'] .sidebar-scroll,
+:root[data-design='knob'] .sidebar > .device-notice,
+:root[data-design='knob'] .account-footer {
+  grid-column: 2;
+}
+
+:root[data-design='knob'] .sidebar-scroll {
+  grid-row: 2;
+}
+
+:root[data-design='knob'] .section-label {
+  color: var(--ink3);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+:root[data-design='knob'] .room-row {
+  height: 34px;
+  padding: 0 10px;
+  border-radius: 17px;
+}
+
+:root[data-design='knob'] .chat-header {
+  height: 60px;
+}
+
+:root[data-design='knob'] .chat-header .icon-button,
+:root[data-design='knob'] .members-rail .icon-button {
+  border-radius: 50%;
+}
+
+:root[data-design='knob'] .message {
+  border-radius: 12px;
+}
+
+:root[data-design='knob'] .composer-area {
+  padding: 0 24px 20px;
+}
+
+:root[data-design='knob'] .composer-box {
+  align-items: center;
+  min-height: 56px;
+  padding: 5px 5px 5px 8px;
+  border: 2px solid var(--line-strong);
+  border-radius: 28px;
+  background: var(--bg);
+  box-shadow: none;
+}
+
+:root[data-design='knob'] .composer-box:focus-within {
+  border-color: var(--focus);
+}
+
+:root[data-design='knob'] .composer.plain .composer-box {
+  border-radius: 0 0 20px 20px;
+}
+
+:root[data-design='knob'] .plain-warning {
+  border-radius: 20px 20px 0 0;
+}
+
+:root[data-design='knob'] .attach {
+  border-radius: 50%;
+}
+
+:root[data-design='knob'] .send {
+  width: 42px;
+  height: 42px;
+  border-radius: 50%;
+}
+
+:root[data-design='knob'] .send .icon {
+  width: 19px;
+  height: 19px;
+  stroke-width: 2.4;
+}
+
+/* Paper: the room list and the room as two cards on the paper, with the
+   messages and the message box in a centred reading column. */
+:root[data-design='paper'] .shell {
+  padding: 10px;
+  background: var(--frame);
+}
+
+:root[data-design='paper'] .sidebar,
+:root[data-design='paper'] .pane {
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  box-shadow: var(--shadow-card);
+}
+
+:root[data-design='paper'] .sidebar {
+  overflow: hidden;
+}
+
+:root[data-design='paper'] .pane {
+  overflow: hidden;
+}
+
+/* The gap between the cards is the resize handle. */
+:root[data-design='paper'] .resize-handle {
+  width: 10px;
+  margin: 0;
+  border-radius: 5px;
+}
+
+:root[data-design='paper'] .search-trigger {
+  height: 40px;
+  border-color: var(--line-strong);
+  border-radius: 12px;
+  background: var(--card);
+}
+
+:root[data-design='paper'] .sidebar-top {
+  padding: 14px 14px 8px;
+}
+
+:root[data-design='paper'] .room-row {
+  height: 40px;
+  padding: 0 10px;
+  border-radius: 12px;
+  font-size: 14.5px;
+}
+
+:root[data-design='paper'] .room-picture {
+  width: 26px;
+  height: 26px;
+}
+
+:root[data-design='paper'] .chat-header {
+  height: 68px;
+  padding: 0 18px 0 22px;
+}
+
+:root[data-design='paper'] .chat-header h2 {
+  font-size: 17px;
+}
+
+:root[data-design='paper'] .chat-header .icon-button {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+
+:root[data-design='paper'] .stream,
+:root[data-design='paper'] .composer-area {
+  width: 100%;
+  max-width: 880px;
+  margin-inline: auto;
+}
+
+:root[data-design='paper'] .stream {
+  padding: 16px 24px 8px;
+}
+
+:root[data-design='paper'] .composer-area {
+  padding: 0 24px 20px;
+}
+
+:root[data-design='paper'] .message {
+  padding: 8px 10px;
+  border-radius: 14px;
+}
+
+:root[data-design='paper'] .day-divider span {
+  padding: 2px 12px;
+  border-radius: 12px;
+  background: var(--hover);
+  color: var(--ink2);
+  font-weight: 600;
+}
+
+:root[data-design='paper'] .composer-box {
+  min-height: 52px;
+  padding: 8px 8px 8px 14px;
+  border: 1.5px solid var(--line-strong);
+  border-radius: 16px;
+}
+
+:root[data-design='paper'] .composer-box:focus-within {
+  border-color: var(--focus);
+  box-shadow: 0 0 0 4px var(--accent-soft);
+}
+
+:root[data-design='paper'] .composer.plain .composer-box {
+  border-radius: 0 0 16px 16px;
+}
+
+:root[data-design='paper'] .plain-warning {
+  border-radius: 16px 16px 0 0;
+}
+
+:root[data-design='paper'] .send {
+  width: 36px;
+  height: 36px;
+  border-radius: 12px;
+}
+
+:root[data-design='paper'] .member-panel {
+  border-left-color: var(--line);
+}
+
+/* Two-tone: a charcoal top bar and room list (the .chrome tokens) around
+   the room, whose corner is rounded; the selected room's row takes the
+   room's colour and joins it like a tab; messages are bubbles, this
+   account's own on the right in the accent's soft colour. */
+:root[data-design='two_tone'] .shell {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  grid-template-columns: auto auto minmax(0, 1fr);
+  background: var(--frame);
+}
+
+:root[data-design='two_tone'] .topbar {
+  display: flex;
+  grid-column: 1 / -1;
+  align-items: center;
+  gap: 16px;
+  height: 54px;
+  padding: 0 16px;
+  background: var(--panel);
+  color: var(--ink);
+}
+
+.topbar-brand {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 10px;
+  width: 244px;
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.topbar-brand .brand-mark {
+  width: 26px;
+  height: 26px;
+}
+
+.topbar .search-trigger {
+  flex: 0 1 560px;
+  height: 36px;
+  border-color: var(--line-strong);
+  border-radius: 18px;
+  background: var(--bg);
+}
+
+/* A chrome sets its text colour again: text inherits the colour its parent
+   computed, not the token, so the chrome's own --ink would not apply. */
+.chrome {
+  color: var(--ink);
+}
+
+:root[data-design='two_tone'] .sidebar {
+  border-right: 0;
+}
+
+:root[data-design='two_tone'] .sidebar-scroll {
+  padding-right: 0;
+}
+
+:root[data-design='two_tone'] .room-item {
+  margin-right: 10px;
+  border-radius: 10px;
+}
+
+:root[data-design='two_tone'] .room-item:has(> .room-row[aria-current='true']) {
+  --ink: var(--tab-ink);
+  --ink2: var(--tab-ink3);
+  --ink3: var(--tab-ink3);
+  margin-right: 0;
+  padding-right: 10px;
+  border-radius: 10px 0 0 10px;
+  background: var(--tab);
+  color: var(--tab-ink);
+}
+
+:root[data-design='two_tone'] .room-row[aria-current='true'] {
+  background: transparent;
+}
+
+:root[data-design='two_tone'] .room-row[aria-current='true'] .badge {
+  background: var(--tab-ink);
+  color: var(--tab);
+}
+
+:root[data-design='two_tone'] .pane {
+  border-top-left-radius: 16px;
+}
+
+:root[data-design='two_tone'] .stream {
+  gap: 2px;
+  padding: 16px 20px 8px;
+}
+
+:root[data-design='two_tone'] .message {
+  position: relative;
+  padding: 4px 0;
+}
+
+:root[data-design='two_tone'] .message:hover {
+  background: transparent;
+}
+
+:root[data-design='two_tone'] .message .avatar {
+  width: 32px;
+  height: 32px;
+}
+
+:root[data-design='two_tone'] .message-body {
+  justify-self: start;
+  width: fit-content;
+  max-width: min(100%, 720px);
+  padding: 8px 14px 10px;
+  border-radius: 6px 18px 18px;
+  background: var(--card);
+  box-shadow: var(--shadow-card);
+}
+
+:root[data-design='two_tone'] .stream li.own .message {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+:root[data-design='two_tone'] .stream li.own .message > .avatar,
+:root[data-design='two_tone'] .stream li.own .sender {
+  display: none;
+}
+
+:root[data-design='two_tone'] .stream li.own .message-body {
+  justify-self: end;
+  border-radius: 18px 6px 18px 18px;
+  background: var(--accent-soft);
+}
+
+/* The copy bar and actions float above the bubble, so they do not widen
+   it. */
+:root[data-design='two_tone'] .message-tools {
+  position: absolute;
+  top: -10px;
+  right: 8px;
+  z-index: 2;
+  display: flex;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--card);
+  box-shadow: var(--shadow-card);
+  opacity: 0;
+  pointer-events: none;
+}
+
+:root[data-design='two_tone'] .message:hover .message-tools,
+:root[data-design='two_tone'] .message:focus-within .message-tools,
+:root[data-design='two_tone'] .message-tools:has(.showing) {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+:root[data-design='two_tone'] .message-tools .message-copy,
+:root[data-design='two_tone'] .message-tools .message-actions {
+  margin-left: 0;
+}
+
+:root[data-design='two_tone'] .stream .notice,
+:root[data-design='two_tone'] .stream .gap {
+  justify-content: center;
+  padding-left: 8px;
+}
+
+:root[data-design='two_tone'] .day-divider::before,
+:root[data-design='two_tone'] .day-divider::after {
+  display: none;
+}
+
+:root[data-design='two_tone'] .day-divider {
+  justify-content: center;
+  color: var(--ink2);
+  font-weight: 600;
+}
+
+:root[data-design='two_tone'] .composer-box {
+  align-items: center;
+  min-height: 52px;
+  padding: 5px 5px 5px 10px;
+  border-color: var(--line-strong);
+  border-radius: 26px;
+}
+
+:root[data-design='two_tone'] .composer.plain .composer-box {
+  border-radius: 0 0 20px 20px;
+}
+
+:root[data-design='two_tone'] .plain-warning {
+  border-radius: 20px 20px 0 0;
+}
+
+:root[data-design='two_tone'] .send {
+  width: 42px;
+  height: 42px;
+  border-radius: 50%;
+}
+
+:root[data-design='two_tone'] .attach {
+  border-radius: 50%;
 }

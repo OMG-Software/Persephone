@@ -107,7 +107,7 @@
     textScale,
     type SettingsPatch
   } from './preferences';
-  import { applyTheme } from './themes.ts';
+  import { applyTheme, designOf } from './themes.ts';
   import { presenceNotice } from './presence.ts';
   import { OwnNameKeeper } from './ownName';
   import { PASTE_UNSUPPORTED, attachErrorText, sendImageErrorText, type ImageDraft, type PastedImage } from './image';
@@ -730,6 +730,8 @@
   $effect(() => {
     applyTheme(document.documentElement, settings.theme);
   });
+  // Two-tone moves the search into a top bar above the room list and room.
+  const design = $derived(designOf(settings.theme));
 
   // The account's display name for its labels. With none set, or none read,
   // the labels show only the user ID.
@@ -3150,7 +3152,23 @@
     </Settings>
   {:else if shellOpen}
     <div class="shell">
+      {#if design === 'two_tone'}
+        <header class="topbar chrome">
+          <span class="topbar-brand"><BrandMark /><span>Persephone</span></span>
+          <button
+            type="button"
+            class="search-trigger"
+            aria-keyshortcuts={shortcut === '⌘K' ? 'Meta+K' : 'Control+K'}
+            onclick={() => (paletteOpen = rooms !== null)}
+          >
+            <Icon name="search" />
+            <span>Search or jump to…</span>
+            <kbd>{shortcut}</kbd>
+          </button>
+        </header>
+      {/if}
       <Sidebar
+        search={design !== 'two_tone'}
         {rooms}
         {selected}
         {preferences}

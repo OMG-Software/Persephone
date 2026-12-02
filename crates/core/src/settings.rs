@@ -209,7 +209,7 @@ mod tests {
                 room_picture: false,
                 ..TimelineEvents::default()
             },
-            theme: Theme::Blue,
+            theme: Theme::PaperLight,
             share_presence: false,
             presence: PresenceStatus::Unavailable,
             flash_taskbar: false,
@@ -258,21 +258,27 @@ mod tests {
     }
 
     /// GIVEN a stored theme WHEN read THEN a known theme keeps its value,
-    /// and an unknown, damaged or missing one reads as the default theme
-    /// while the other settings are kept.
+    /// and an unknown, damaged or missing one, or an older build's theme,
+    /// reads as the default theme while the other settings are kept.
     #[test]
     fn given_an_unknown_or_damaged_stored_theme_then_it_reads_as_the_default() {
         for (record, expected) in [
-            (&br#"{"theme":"red"}"#[..], Theme::Red),
-            (br#"{"theme":"blue"}"#, Theme::Blue),
-            (br#"{"theme":"orange"}"#, Theme::Orange),
-            (br#"{}"#, Theme::Orange),
+            (&br#"{"theme":"knob_light"}"#[..], Theme::KnobLight),
+            (br#"{"theme":"paper_dark"}"#, Theme::PaperDark),
+            (br#"{"theme":"paper_light"}"#, Theme::PaperLight),
+            (br#"{"theme":"two_tone_dark"}"#, Theme::TwoToneDark),
+            (br#"{"theme":"two_tone_light"}"#, Theme::TwoToneLight),
+            (br#"{"theme":"knob_dark"}"#, Theme::KnobDark),
+            (br#"{}"#, Theme::KnobDark),
         ] {
             assert_eq!(decode(record).theme, expected);
         }
         for value in [
+            r#""orange""#,
+            r#""red""#,
+            r#""blue""#,
             r#""green""#,
-            r#""Red""#,
+            r#""Knob_Dark""#,
             "null",
             "7",
             r#"["red"]"#,
@@ -317,13 +323,13 @@ mod tests {
     /// other settings keep their values, and each newer switch is on.
     #[test]
     fn given_a_record_from_before_the_other_event_switches_then_it_reads_with_them_on() {
-        let record = br#"{"enter_sends":false,"theme":"blue","timeline_events":{"joins":true,"leaves":false,"invitations":true,"removals":true,"joinRequests":true,"displayNames":true,"profilePictures":true,"roomName":true,"topic":true,"roomPicture":false,"encryption":true,"joinRule":true,"historyVisibility":true,"permissions":true,"addresses":true,"pinnedMessages":true,"guestAccess":true,"serverAccess":true,"creation":true,"upgrades":true}}"#;
+        let record = br#"{"enter_sends":false,"theme":"two_tone_light","timeline_events":{"joins":true,"leaves":false,"invitations":true,"removals":true,"joinRequests":true,"displayNames":true,"profilePictures":true,"roomName":true,"topic":true,"roomPicture":false,"encryption":true,"joinRule":true,"historyVisibility":true,"permissions":true,"addresses":true,"pinnedMessages":true,"guestAccess":true,"serverAccess":true,"creation":true,"upgrades":true}}"#;
         let read = decode(record);
         assert_eq!(
             read,
             AccountSettings {
                 enter_sends: false,
-                theme: Theme::Blue,
+                theme: Theme::TwoToneLight,
                 timeline_events: TimelineEvents {
                     leaves: false,
                     room_picture: false,

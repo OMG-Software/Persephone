@@ -93,17 +93,21 @@
       {#if edited}
         <span class="edited">(edited)</span>
       {/if}
-      <MessageCopy sender={label} {body} {formatted} element={article} blocked={captureBlocked} />
-      <MessageActions
-        sender={label}
-        reacting={picking}
-        onreact={onreact && (() => (picking = !picking))}
-        {onreply}
-        {onedit}
-        {ondelete}
-        {onpin}
-        {onreport}
-      />
+      <!-- One group, so a design can float the bars above a message
+           bubble (style.css); elsewhere it is not a box of its own. -->
+      <div class="message-tools">
+        <MessageCopy sender={label} {body} {formatted} element={article} blocked={captureBlocked} />
+        <MessageActions
+          sender={label}
+          reacting={picking}
+          onreact={onreact && (() => (picking = !picking))}
+          {onreply}
+          {onedit}
+          {ondelete}
+          {onpin}
+          {onreport}
+        />
+      </div>
     </div>
     {#if quote === 'missing'}
       <p class="reply-quote">In reply to an earlier message</p>

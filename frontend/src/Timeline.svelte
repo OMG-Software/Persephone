@@ -272,7 +272,8 @@
         {#each shown as item, index (key(item, index))}
           <li data-event-id={item.kind === 'gap' ? undefined : item.event_id}
             tabindex="-1"
-            class:search-selected={focusEvent !== null && item.kind !== 'gap' && item.event_id === focusEvent}>
+            class:search-selected={focusEvent !== null && item.kind !== 'gap' && item.event_id === focusEvent}
+            class:own={ownUserId !== null && item.kind !== 'gap' && item.sender === ownUserId}>
             {#if dividers[index]}
               <p class="day-divider"><span>{dividers[index]}</span></p>
             {/if}

@@ -531,7 +531,7 @@ impl CoreTransport for FakeCore {
                 "idleLockMinutes": 0, "notificationNames": true, "loadRoomPictures": false,
                 "captureProtection": self.capture_protection.load(Ordering::SeqCst),
                 "timelineEvents": all_timeline_events(),
-                "theme": "red", "sharePresence": true, "presence": "online", "flashTaskbar": true, "ringSound": true, "callTones": true
+                "theme": "paper_dark", "sharePresence": true, "presence": "online", "flashTaskbar": true, "ringSound": true, "callTones": true
             })),
             Call::SetAccountSettings { settings } => match settings.enter_sends {
                 true => Ok(serde_json::Value::Null),
@@ -3106,18 +3106,25 @@ fn given_room_account_and_profile_commands_then_bounded_arguments_cross() {
             "notificationNames": true, "loadRoomPictures": false, "captureProtection": true, "timelineEvents": all_timeline_events(),
             "theme": theme, "sharePresence": true, "presence": "online", "flashTaskbar": true, "ringSound": true, "callTones": true}})
     };
-    let settings = |enter_sends: bool| settings_with(enter_sends, "orange");
+    let settings = |enter_sends: bool| settings_with(enter_sends, "knob_dark");
     assert_eq!(
         invoke("account_settings", serde_json::json!({})).unwrap()["theme"],
-        "red"
+        "paper_dark"
     );
     assert!(invoke("set_account_settings", settings(true)).is_ok());
-    // GIVEN each known theme WHEN saved THEN it crosses; an unknown theme
-    // or one in another case does not reach the core.
-    for theme in ["red", "blue"] {
+    // GIVEN each known theme WHEN saved THEN it crosses; an unknown theme,
+    // an older build's or one in another case does not reach the core.
+    for theme in [
+        "knob_dark",
+        "knob_light",
+        "paper_dark",
+        "paper_light",
+        "two_tone_dark",
+        "two_tone_light",
+    ] {
         assert!(invoke("set_account_settings", settings_with(true, theme)).is_ok());
     }
-    for theme in ["green", "Red", ""] {
+    for theme in ["green", "orange", "red", "blue", "knob", "Knob_Dark", ""] {
         assert!(
             invoke("set_account_settings", settings_with(true, theme)).is_err(),
             "{theme}"
@@ -4689,7 +4696,7 @@ fn given_account_settings_then_capture_protection_follows_only_successful_calls(
             "notificationNames": true, "loadRoomPictures": false,
             "captureProtection": capture_protection,
             "timelineEvents": all_timeline_events(),
-            "theme": "orange", "sharePresence": true, "presence": "online", "flashTaskbar": true, "ringSound": true, "callTones": true}})
+            "theme": "knob_dark", "sharePresence": true, "presence": "online", "flashTaskbar": true, "ringSound": true, "callTones": true}})
     };
     assert!(invoke("set_account_settings", saved(true, false)).is_ok());
     assert!(!capture.wanted());

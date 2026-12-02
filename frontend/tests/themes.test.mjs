@@ -1,7 +1,17 @@
 import assert from 'node:assert/strict';
 import { readdir, readFile } from 'node:fs/promises';
 import { test } from 'node:test';
-import { DEFAULT_THEME, THEMES, applyTheme, themeOf } from '../src/themes.ts';
+import {
+  DEFAULT_THEME,
+  DESIGNS,
+  MODES,
+  THEMES,
+  applyTheme,
+  designOf,
+  modeOf,
+  themeFor,
+  themeOf
+} from '../src/themes.ts';
 
 const source = new URL('../src/', import.meta.url);
 const css = (await readFile(new URL('style.css', source), 'utf8')).replace(/\/\*[^]*?\*\//g, '');
@@ -16,22 +26,37 @@ const rules = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map(([, selector, body]
   ])
 }));
 
-const tokenRule = (rule) => rule.selectors.some((selector) => selector.startsWith(':root'));
+// A token block: the shared `:root` block, a theme's block, or the block of
+// a theme's chrome (Two-tone's charcoal top bar and room list). Only these
+// may write colours; the layout rules of the designs, which also start with
+// `:root`, may not.
+const TOKEN_SELECTOR = /^:root(?:\[data-theme='[a-z_]+'\](?: \.chrome)?)?$/;
+const tokenRule = (rule) => rule.selectors.every((selector) => TOKEN_SELECTOR.test(selector));
 const tokensOf = (rule) =>
   Object.fromEntries(rule.declarations.filter(([name]) => name.startsWith('--')));
 
-// The tokens one theme block sets, and the tokens every theme shares: the
-// plain `:root` blocks, which include the default theme's block.
-const themeBlock = (theme) => {
-  const blocks = rules.filter((rule) => rule.selectors.includes(`:root[data-theme='${theme}']`));
-  assert.equal(blocks.length, 1, `one block for the ${theme} theme`);
-  return tokensOf(blocks[0]);
+// The tokens one block sets, and the tokens every theme shares: the plain
+// `:root` blocks, which include the default theme's block.
+const block = (selector) => {
+  const blocks = rules.filter((rule) => rule.selectors.includes(selector));
+  assert.equal(blocks.length, 1, `one block for ${selector}`);
+  return blocks[0];
 };
+const themeBlock = (theme) => tokensOf(block(`:root[data-theme='${theme}']`));
+const chromeBlock = (theme) => tokensOf(block(`:root[data-theme='${theme}'] .chrome`));
 const shared = Object.assign(
   {},
   ...rules.filter((rule) => rule.selectors.includes(':root')).map(tokensOf)
 );
 const resolved = (theme) => ({ ...shared, ...themeBlock(theme) });
+// Inside a chrome element, its block's tokens win over the theme's.
+const resolvedChrome = (theme) => ({ ...resolved(theme), ...chromeBlock(theme) });
+
+// The themes whose chrome has colours of its own, and the tokens only a
+// chrome block sets: the selected room's row, drawn as a tab in the room's
+// colours.
+const CHROME_THEMES = ['two_tone_dark', 'two_tone_light'];
+const TAB_TOKENS = ['--tab', '--tab-ink', '--tab-ink3'];
 
 function luminance(hex) {
   const match = /^#([0-9a-f]{6})$/i.exec(hex);
@@ -57,7 +82,14 @@ const PAIRS = [
   ...TEXT.flatMap((text) => SURFACES.map((surface) => [text, surface, 4.5])),
   ['accent-ink', 'accent', 4.5],
   ['accent-ink', 'accent-hover', 4.5],
+  // The brand orange as a fill (primary and send buttons), in every mode.
+  ['brand-ink', 'brand', 4.5],
+  ['brand-ink', 'brand-hover', 4.5],
+  // Two-tone draws this account's own messages on --accent-soft, with every
+  // text colour a message uses.
   ['ink', 'accent-soft', 4.5],
+  ['ink2', 'accent-soft', 4.5],
+  ['ink3', 'accent-soft', 4.5],
   ['accent', 'accent-soft', 4.5],
   ['warn-ink', 'warn-bg', 4.5],
   ['ink', 'line', 4.5],
@@ -75,52 +107,133 @@ const PAIRS = [
   ['ink3', 'line', 3]
 ];
 
-test('GIVEN the themes offered WHEN listed THEN there are exactly three, each with its own colour block', () => {
+// The selected room's tab: its name, its details and its icons on the tab,
+// and its badge, which is drawn in reverse (tab on tab-ink).
+const TAB_PAIRS = [
+  ['tab-ink', 'tab', 4.5],
+  ['tab-ink3', 'tab', 4.5],
+  ['danger', 'tab', 3],
+  ['secure', 'tab', 3]
+];
+
+const failuresOf = (tokens, pairs) =>
+  pairs.flatMap(([fg, bg, minimum]) => {
+    assert.ok(tokens[`--${fg}`] && tokens[`--${bg}`], `sets --${fg} and --${bg}`);
+    const ratio = contrast(tokens[`--${fg}`], tokens[`--${bg}`]);
+    return ratio >= minimum ? [] : [`--${fg} on --${bg}: ${ratio.toFixed(2)} < ${minimum}`];
+  });
+
+test('GIVEN the themes offered WHEN listed THEN there are six, each design in each mode', () => {
   assert.deepEqual(
     THEMES.map((theme) => theme.value),
-    ['orange', 'red', 'blue']
+    ['knob_dark', 'knob_light', 'paper_dark', 'paper_light', 'two_tone_dark', 'two_tone_light']
   );
-  assert.equal(new Set(THEMES.map((theme) => theme.label)).size, 3);
-  assert.equal(DEFAULT_THEME, 'orange');
+  assert.deepEqual(
+    DESIGNS.map((design) => design.value),
+    ['knob', 'paper', 'two_tone']
+  );
+  assert.deepEqual(
+    MODES.map((mode) => mode.value),
+    ['dark', 'light']
+  );
+  assert.equal(new Set(DESIGNS.map((design) => design.label)).size, DESIGNS.length);
+  for (const design of DESIGNS) {
+    assert.ok(design.description.length > 20, design.value);
+    for (const mode of MODES) {
+      const theme = themeFor(design.value, mode.value);
+      assert.equal(theme, `${design.value}_${mode.value}`);
+      assert.equal(designOf(theme), design.value);
+      assert.equal(modeOf(theme), mode.value);
+    }
+  }
+  assert.equal(DEFAULT_THEME, 'knob_dark');
   // The default block also styles a root with no theme or an unknown one.
   assert.ok(
     rules.some(
-      (rule) => rule.selectors.includes(':root') && rule.selectors.includes(":root[data-theme='orange']")
+      (rule) => rule.selectors.includes(':root') && rule.selectors.includes(":root[data-theme='knob_dark']")
     )
   );
 });
 
 test('GIVEN each theme WHEN its tokens are read THEN it sets every token the default theme sets, and no other', () => {
   const names = Object.keys(themeBlock(DEFAULT_THEME)).sort();
-  assert.ok(names.length >= 20);
+  assert.ok(names.length >= 25);
   for (const { value } of THEMES) {
     assert.deepEqual(Object.keys(themeBlock(value)).sort(), names, value);
   }
 });
 
-for (const { value: theme } of THEMES) {
+test('GIVEN the chrome blocks WHEN read THEN only Two-tone has them, each setting the theme tokens and the tab tokens', () => {
+  const names = [...Object.keys(themeBlock(DEFAULT_THEME)), ...TAB_TOKENS].sort();
+  for (const theme of CHROME_THEMES) {
+    assert.deepEqual(Object.keys(chromeBlock(theme)).sort(), names, theme);
+  }
+  const chromes = rules.flatMap((rule) => rule.selectors.filter((selector) => selector.endsWith(' .chrome')));
+  assert.deepEqual(
+    chromes.sort(),
+    CHROME_THEMES.map((theme) => `:root[data-theme='${theme}'] .chrome`)
+  );
+  // Inherited text keeps the colour the parent computed, so a chrome must
+  // set its own, or text in it stays the room's ink (dark on charcoal).
+  assert.ok(
+    rules.some(
+      (rule) =>
+        rule.selectors.includes('.chrome') &&
+        rule.declarations.some(([name, value]) => name === 'color' && value === 'var(--ink)')
+    )
+  );
+});
+
+for (const { value: theme, mode } of THEMES) {
   test(`GIVEN the ${theme} theme WHEN its colour pairs are measured THEN text and focus indicators meet WCAG AA`, () => {
-    const tokens = resolved(theme);
-    const failures = PAIRS.flatMap(([fg, bg, minimum]) => {
-      assert.ok(tokens[`--${fg}`] && tokens[`--${bg}`], `${theme} sets --${fg} and --${bg}`);
-      const ratio = contrast(tokens[`--${fg}`], tokens[`--${bg}`]);
-      return ratio >= minimum ? [] : [`--${fg} on --${bg}: ${ratio.toFixed(2)} < ${minimum}`];
-    });
-    assert.deepEqual(failures, []);
+    assert.deepEqual(failuresOf(resolved(theme), PAIRS), []);
   });
 
-  test(`GIVEN the ${theme} theme WHEN its surfaces are compared THEN each layer is lighter than the one below`, () => {
+  test(`GIVEN the ${theme} theme WHEN its surfaces are compared THEN hover and selection stand apart, in its mode`, () => {
     const tokens = resolved(theme);
-    const levels = SURFACES.map((surface) => luminance(tokens[`--${surface}`]));
-    for (let i = 1; i < levels.length; i += 1) {
-      assert.ok(levels[i] > levels[i - 1], `--${SURFACES[i]} is lighter than --${SURFACES[i - 1]}`);
+    const level = Object.fromEntries(SURFACES.map((surface) => [surface, luminance(tokens[`--${surface}`])]));
+    if (mode === 'dark') {
+      // Each layer is lighter than the one below.
+      for (let i = 1; i < SURFACES.length; i += 1) {
+        const [above, below] = [SURFACES[i], SURFACES[i - 1]];
+        assert.ok(level[above] > level[below], `--${above} is lighter than --${below}`);
+      }
+    } else {
+      // Hover and selection darken the resting surfaces under them.
+      for (const surface of ['bg', 'panel', 'card']) {
+        assert.ok(level.hover < level[surface], `--hover is darker than --${surface}`);
+      }
+      assert.ok(level.sel < level.hover, '--sel is darker than --hover');
+      assert.ok(level.rail < level.panel, '--rail is darker than --panel');
     }
-    // Nearly black: the red and blue backgrounds are darker than the default's.
-    if (theme !== DEFAULT_THEME) {
-      assert.ok(luminance(tokens['--bg']) < luminance(resolved(DEFAULT_THEME)['--bg']));
-    }
+    // The page's own controls (scroll bars, inputs) draw in the theme's mode.
+    const declared = block(`:root[data-theme='${theme}']`).declarations;
+    assert.ok(declared.some(([name, value]) => name === 'color-scheme' && value === mode), theme);
   });
 }
+
+for (const theme of CHROME_THEMES) {
+  test(`GIVEN the ${theme} theme's chrome WHEN its colour pairs are measured THEN they and the tab meet WCAG AA`, () => {
+    assert.deepEqual(failuresOf(resolvedChrome(theme), [...PAIRS, ...TAB_PAIRS]), []);
+    // The tab is the room's own colour, so the selected row joins the room.
+    assert.equal(chromeBlock(theme)['--tab'], themeBlock(theme)['--bg']);
+    assert.equal(chromeBlock(theme)['--tab-ink'], themeBlock(theme)['--ink']);
+  });
+}
+
+test('GIVEN the design layout rules WHEN read THEN each names a design this build has, and every design has rules', () => {
+  const named = new Set(
+    rules.flatMap((rule) =>
+      rule.selectors.flatMap((selector) =>
+        [...selector.matchAll(/data-design='([a-z_]+)'/g)].map(([, design]) => design)
+      )
+    )
+  );
+  assert.deepEqual(
+    [...named].sort(),
+    DESIGNS.map((design) => design.value).sort()
+  );
+});
 
 // A colour written as a hex value, a colour function or a common name.
 const COLOUR = /#[0-9a-f]{3,8}\b|\b(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\(|(?<![\w-])(?:white|black|red|green|blue|orange|gr[ae]y|yellow|purple|pink|silver|navy|maroon)(?![\w-])/i;
@@ -150,20 +263,42 @@ test('GIVEN a stored theme WHEN it names a known theme THEN it is kept', () => {
   for (const { value } of THEMES) assert.equal(themeOf(value), value);
 });
 
-test('GIVEN a stored theme WHEN it is unknown or not a theme name THEN the default theme is used', () => {
-  for (const value of ['green', 'Red', 'BLUE', ' orange', '', 'light', null, undefined, 0, 1, true, {}, ['red']]) {
-    assert.equal(themeOf(value), DEFAULT_THEME, JSON.stringify(value) ?? 'undefined');
+test("GIVEN a stored theme WHEN it is unknown, an older build's or not a theme name THEN the default theme is used", () => {
+  const values = [
+    'orange',
+    'red',
+    'blue',
+    'green',
+    'Knob_Dark',
+    ' knob_dark',
+    'knob',
+    'two-tone_dark',
+    '',
+    'light',
+    null,
+    undefined,
+    0,
+    1,
+    true,
+    {},
+    ['paper_light']
+  ];
+  for (const value of values) {
+    const label = JSON.stringify(value) ?? 'undefined';
+    assert.equal(themeOf(value), DEFAULT_THEME, label);
+    assert.equal(designOf(value), 'knob', label);
+    assert.equal(modeOf(value), 'dark', label);
   }
 });
 
-test('GIVEN the root element WHEN a theme is applied THEN it carries that theme, or the default for an unknown one', () => {
+test('GIVEN the root element WHEN a theme is applied THEN it carries the theme, its design and its mode, or the default', () => {
   const root = { dataset: {} };
-  assert.equal(applyTheme(root, 'blue'), 'blue');
-  assert.equal(root.dataset.theme, 'blue');
-  assert.equal(applyTheme(root, 'red'), 'red');
-  assert.equal(root.dataset.theme, 'red');
+  assert.equal(applyTheme(root, 'paper_light'), 'paper_light');
+  assert.deepEqual({ ...root.dataset }, { theme: 'paper_light', design: 'paper', mode: 'light' });
+  assert.equal(applyTheme(root, 'two_tone_dark'), 'two_tone_dark');
+  assert.deepEqual({ ...root.dataset }, { theme: 'two_tone_dark', design: 'two_tone', mode: 'dark' });
   assert.equal(applyTheme(root, 'sepia'), DEFAULT_THEME);
-  assert.equal(root.dataset.theme, DEFAULT_THEME);
+  assert.deepEqual({ ...root.dataset }, { theme: 'knob_dark', design: 'knob', mode: 'dark' });
   assert.equal(applyTheme(root, undefined), DEFAULT_THEME);
-  assert.equal(root.dataset.theme, DEFAULT_THEME);
+  assert.deepEqual({ ...root.dataset }, { theme: 'knob_dark', design: 'knob', mode: 'dark' });
 });

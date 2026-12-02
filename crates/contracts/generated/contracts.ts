@@ -703,7 +703,7 @@ otherEvents: boolean,
  */
 deletedMessages: boolean, };
 
-export type Theme = "orange" | "red" | "blue";
+export type Theme = "knob_dark" | "knob_light" | "paper_dark" | "paper_light" | "two_tone_dark" | "two_tone_light";
 
 export type PresenceStatus = "online" | "unavailable" | "offline";
 
@@ -771,7 +771,7 @@ captureProtection: boolean,
  */
 timelineEvents: TimelineEvents, 
 /**
- * The colours of the interface. Grey and orange by default.
+ * The colours and layout of the interface. Knob, dark by default.
  */
 theme: Theme, 
 /**

@@ -34,6 +34,7 @@
     favouriteBusy = false,
     pictures = null,
     width,
+    search = true,
     menu,
     notice
   }: {
@@ -76,6 +77,9 @@
     pictures?: RoomPictures | null;
     // The width in CSS pixels, set by the resize handle.
     width?: number;
+    // Shows the search button; off where the page shows it elsewhere (the
+    // Two-tone design's top bar).
+    search?: boolean;
     // The main menu, at the top left; the other actions are at the right.
     menu?: Snippet;
     // Shown above the account footer, such as a prompt to verify this device.
@@ -86,7 +90,7 @@
   const presenceItems = $derived(presence && onpresence ? presenceMenu(presence, onpresence) : []);
 </script>
 
-<aside class="sidebar" aria-label="Navigation" style:width={width === undefined ? undefined : width + 'px'}>
+<aside class="sidebar chrome" aria-label="Navigation" style:width={width === undefined ? undefined : width + 'px'}>
   <div class="sidebar-top">
     <div class="sidebar-actions">
       {@render menu?.()}
@@ -94,7 +98,7 @@
       {#if onnewconversation}
         <button
           type="button"
-          class="icon-button"
+          class="icon-button new-conversation"
           aria-label="New conversation"
           title="New conversation"
           onclick={onnewconversation}
@@ -119,16 +123,18 @@
         </button>
       {/if}
     </div>
-    <button
-      type="button"
-      class="search-trigger"
-      aria-keyshortcuts={shortcut === '⌘K' ? 'Meta+K' : 'Control+K'}
-      onclick={onsearch}
-    >
-      <Icon name="search" />
-      <span>Search or jump to…</span>
-      <kbd>{shortcut}</kbd>
-    </button>
+    {#if search}
+      <button
+        type="button"
+        class="search-trigger"
+        aria-keyshortcuts={shortcut === '⌘K' ? 'Meta+K' : 'Control+K'}
+        onclick={onsearch}
+      >
+        <Icon name="search" />
+        <span>Search or jump to…</span>
+        <kbd>{shortcut}</kbd>
+      </button>
+    {/if}
   </div>
   <div class="sidebar-scroll">
     {#if invites && invites.invites.length > 0}

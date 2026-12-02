@@ -1234,7 +1234,7 @@ test('GIVEN the preferences WHEN they show THEN the sizes, the level and desktop
     loadRoomPictures: false,
     captureProtection: true,
     timelineEvents: Object.fromEntries(ALL_KEYS.map((key) => [key, key !== 'leaves'])),
-    theme: 'orange',
+    theme: 'knob_dark',
     sharePresence: true,
     presence: 'online',
     flashTaskbar: true,
@@ -1367,7 +1367,7 @@ test('GIVEN the capture setting WHEN it shows THEN the switch is labelled, follo
   assert.match(linux('unknown'), /cannot tell whether/);
 });
 
-test('GIVEN the preferences WHEN they show THEN a theme drop-down offers the three dark themes with the saved one chosen', () => {
+test('GIVEN the preferences WHEN they show THEN the theme is a choice of design and of mode, with the saved theme chosen', () => {
   const page = (theme) =>
     render(Preferences, {
       props: {
@@ -1378,19 +1378,31 @@ test('GIVEN the preferences WHEN they show THEN a theme drop-down offers the thr
         onchange: () => {}
       }
     }).body;
-  const chosen = (html) => {
-    const list = html.slice(html.indexOf('id="theme"'), html.indexOf('</select>', html.indexOf('id="theme"')));
-    return [...list.matchAll(/<option value="(\w+)"( selected(?:="")?)?/g)].map(([, value, on]) => [value, Boolean(on)]);
-  };
-  const html = page('red');
-  assert.match(html, /<label for="theme">Colours<\/label>/);
-  assert.match(html, />Dark grey and orange \(default\)<\/option>/);
-  assert.match(html, />Black and red<\/option>/);
-  assert.match(html, />Black and blue<\/option>/);
-  assert.deepEqual(chosen(html), [['orange', false], ['red', true], ['blue', false]]);
-  assert.deepEqual(chosen(page('blue')), [['orange', false], ['red', false], ['blue', true]]);
-  // A stored value this build does not know shows as the default theme.
-  assert.deepEqual(chosen(page('sepia')), [['orange', true], ['red', false], ['blue', false]]);
+  // The radio buttons of one group, each as [value, checked].
+  const chosen = (html, name) =>
+    [...html.matchAll(new RegExp(`<input type="radio" name="${name}" value="(\\w+)"( checked(?:="")?)?`, 'g'))].map(
+      ([, value, on]) => [value, Boolean(on)]
+    );
+  const html = page('paper_light');
+  assert.match(html, /<legend>Design<\/legend>/);
+  assert.match(html, /<legend>Mode<\/legend>/);
+  assert.match(html, /<span class="choice-name">Knob \(default\)<\/span>/);
+  assert.match(html, /<span class="choice-name">Paper<\/span>/);
+  assert.match(html, /<span class="choice-name">Two-tone<\/span>/);
+  assert.match(html, /<span class="choice-name">Dark \(default\)<\/span>/);
+  assert.match(html, /<span class="choice-name">Light<\/span>/);
+  assert.deepEqual(chosen(html, 'theme-design'), [['knob', false], ['paper', true], ['two_tone', false]]);
+  assert.deepEqual(chosen(html, 'theme-mode'), [['dark', false], ['light', true]]);
+  const twoTone = page('two_tone_dark');
+  assert.deepEqual(chosen(twoTone, 'theme-design'), [['knob', false], ['paper', false], ['two_tone', true]]);
+  assert.deepEqual(chosen(twoTone, 'theme-mode'), [['dark', true], ['light', false]]);
+  // A stored value this build does not know, such as an older build's
+  // theme, shows as the default theme.
+  for (const unknown of ['orange', 'sepia']) {
+    const old = page(unknown);
+    assert.deepEqual(chosen(old, 'theme-design'), [['knob', true], ['paper', false], ['two_tone', false]], unknown);
+    assert.deepEqual(chosen(old, 'theme-mode'), [['dark', true], ['light', false]], unknown);
+  }
 });
 
 test('GIVEN the preferences WHEN they show THEN each kind of room change has its own switch, set as saved', () => {
@@ -1407,7 +1419,7 @@ test('GIVEN the preferences WHEN they show THEN each kind of room change has its
         idleLockMinutes: 0,
         notificationNames: true,
         timelineEvents: events,
-        theme: 'orange'
+        theme: 'knob_dark'
       },
       failure: null,
       mac: false,
