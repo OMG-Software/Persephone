@@ -53,6 +53,7 @@ mod stats_probe;
 
 use crate::camera::{self, CapturedFrame, Format};
 use crate::containment;
+use crate::ducking;
 use crate::effects::{self, CameraEffects, Planes, SharedEffect};
 use crate::mapping::{
     AudioRoster, ConnectFault, LevelMeters, Levels, Microphone, Playout, RoomChange, Slot, Slots,
@@ -216,6 +217,12 @@ pub async fn run(first: ToWorker, input: &mut Receiver<Input>, output: &Output) 
         &sound_devices,
         (recording_device.is_some(), playout_device.is_some()),
     );
+    // Windows: the call's speaker session is exempt from ducking before the
+    // sound starts, and so are the defaults libwebrtc may fall back to.
+    note_ducking(ducking::opt_out(
+        sound_devices.playout.as_deref(),
+        media_defaults.playout.as_deref(),
+    ));
     // Linux stage 2 (ADR-0049): after the sound server connection and before
     // anything goes to the SFU. A failure ends the call.
     if !containment::apply_stage2() && !cfg!(feature = "dev-uncontained") {
@@ -1050,6 +1057,8 @@ fn switch_devices(
     }
     if let Some(id) = &next.playout {
         playout_id(audio, id)?;
+        // The new speaker's session is exempt from ducking before it starts.
+        note_ducking(ducking::opt_out_speaker(id));
     }
     apply_switch(current, next, &mut LiveAudio(audio))
 }
@@ -4704,6 +4713,17 @@ fn note_audio(level: u8, args: std::fmt::Arguments<'_>) {
         "persephone::call_worker::audio",
         &bounded_text(args),
     );
+}
+
+/// Notes a failed ducking opt-out, while the log is on: a fixed text and
+/// the HRESULT, never a device name or ID. The call goes on without it.
+fn note_ducking(failure: Option<i32>) {
+    if let Some(code) = failure {
+        note_audio(
+            crate::diagnostics::INFO,
+            format_args!("ducking opt-out failed: {code:#010x}"),
+        );
+    }
 }
 
 /// How a device was chosen, for the log: by the user, by the system default

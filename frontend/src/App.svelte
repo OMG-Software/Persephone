@@ -1034,7 +1034,16 @@
   // on its own, within 0.3 seconds.
   const callSounds = new CallSounds();
   $effect(() => {
-    if (ringWanted(rings.length, settingsRead, settings.ringSound, callState.deafened)) {
+    const room = rings.filter((ring) => ring.kind === 'room').length;
+    if (
+      ringWanted(
+        { direct: rings.length - room, room },
+        settingsRead,
+        settings.ringSound,
+        settings.roomCallRing,
+        callState.deafened
+      )
+    ) {
       callSounds.startRing();
     } else {
       callSounds.stopRing();
@@ -2235,7 +2244,9 @@
       error =
         String(reason) === 'invalid_argument'
           ? 'Persephone opens only web links (http and https) without a name or password in them.'
-          : describe(reason);
+          : String(reason) === 'limit_exceeded'
+            ? 'Wait a moment before opening another link.'
+            : describe(reason);
     }
   }
 
@@ -2270,6 +2281,8 @@
     editingMessage = null;
   }
 
+  let composer: { focus: () => void } | undefined = $state();
+
   /** Attach a reply to loaded context and leave event-edit mode before saving the draft. */
   function replyToMessage(eventId: string) {
     const quote = quoteOf(applyRelations(items, status?.account.userId ?? null), eventId);
@@ -2277,6 +2290,8 @@
     endEdit();
     replyingTo = { eventId, quote };
     changeDraft();
+    // Wait for the reply banner to render, then let the user type at once.
+    void tick().then(() => composer?.focus());
   }
 
   // Sends the draft as a new version of the message being edited. In a room
@@ -3503,6 +3518,7 @@
               </div>
             {/if}
             <Composer
+              bind:this={composer}
               pending={visiblePending}
               blocked={leavingRoom ? LEAVING_TEXT : draftReady ? sendBlocked : 'Loading the saved draft…'}
               roomId={selectedRoom.roomId}

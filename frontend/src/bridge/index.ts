@@ -1227,7 +1227,10 @@ export function setAccountSettings(settings: AccountSettings): Promise<void> {
       presence: settings.presence,
       flashTaskbar: settings.flashTaskbar,
       ringSound: settings.ringSound,
-      callTones: settings.callTones
+      callTones: settings.callTones,
+      confirmLinks: settings.confirmLinks,
+      roomCallToast: settings.roomCallToast,
+      roomCallRing: settings.roomCallRing
     }
   });
 }

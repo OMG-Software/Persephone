@@ -1,6 +1,7 @@
 <script lang="ts">
   import {
     RING_TITLE,
+    ROOM_RING_TITLE,
     ringButtons,
     ringsAnnouncement,
     ringsKey,
@@ -31,22 +32,36 @@
     ondecline: (roomId: string) => void;
   } = $props();
 
-  const buttons = $derived(ringButtons(camera));
+  // The camera decides the video button; the kind decides the labels.
+  const buttonsOf = (kind: ShownRing['kind']) => ringButtons(camera, kind);
 </script>
 
 <div class="visually-hidden" aria-live="assertive" aria-atomic="true">
   {#key ringsKey(rings)}<span>{ringsAnnouncement(rings)}</span>{/key}
 </div>
 {#if rings.length > 0}
-  <section class="ring-prompt" aria-label={RING_TITLE}>
+  <section class="ring-prompt" aria-label={ringsAnnouncement(rings)}>
     {#each rings as ring (ring.roomId)}
-      <div class="ring-row" role="group" aria-label={RING_TITLE}>
+      {@const buttons = buttonsOf(ring.kind)}
+      <div
+        class="ring-row"
+        role="group"
+        aria-label={ring.kind === 'room' ? ROOM_RING_TITLE : RING_TITLE}
+      >
         <Icon name="phone" />
-        <p class="ring-text">
-          <span class="ring-title">{RING_TITLE}</span>
-          <span class="ring-caller"><PersonName userId={ring.caller} /></span>
-          <span class="note">in <bdi>{roomNames.get(ring.roomId) ?? ring.roomId}</bdi></span>
-        </p>
+        {#if ring.kind === 'room'}
+          <p class="ring-text">
+            <span class="ring-caller"><PersonName userId={ring.caller} /></span>
+            <span class="ring-title">started a call in</span>
+            <bdi>{roomNames.get(ring.roomId) ?? ring.roomId}</bdi>
+          </p>
+        {:else}
+          <p class="ring-text">
+            <span class="ring-title">{RING_TITLE}</span>
+            <span class="ring-caller"><PersonName userId={ring.caller} /></span>
+            <span class="note">in <bdi>{roomNames.get(ring.roomId) ?? ring.roomId}</bdi></span>
+          </p>
+        {/if}
         <span class="call-controls">
           <button
             type="button"

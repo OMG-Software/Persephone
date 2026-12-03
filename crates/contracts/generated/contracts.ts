@@ -313,12 +313,14 @@ strongNoise: boolean, };
 
 export type CallIntent = "audio" | "video";
 
+export type CallRingKind = "direct" | "room";
+
 export type CallRing = { 
 /**
  * A number the core gives each ring, so a new ring with the same room
  * and caller can be told apart. It names nothing in Matrix.
  */
-ringId: number, roomId: string, caller: string, intent: CallIntent, secondsLeft: number, };
+ringId: number, roomId: string, caller: string, kind: CallRingKind, intent: CallIntent, secondsLeft: number, };
 
 export type CallRings = { rings: Array<CallRing>, };
 
@@ -794,15 +796,33 @@ presence: PresenceStatus,
  */
 flashTaskbar: boolean, 
 /**
- * Play a ringtone in the main window while an incoming call rings. On
- * by default (ADR-0073).
+ * Play a ringtone in the main window while a direct call rings. On by
+ * default (ADR-0073). A room ring follows `room_call_ring` instead.
  */
 ringSound: boolean, 
 /**
  * Play a short tone when another device joins or leaves the call. On
  * by default (ADR-0073).
  */
-callTones: boolean, };
+callTones: boolean, 
+/**
+ * Ask in the core's own window before a link in a message opens in the
+ * browser. Off by default: the core still accepts only checked `http`
+ * and `https` links (ADR-0024 amendment of 2026-12-03).
+ */
+confirmLinks: boolean, 
+/**
+ * Show a desktop notification (a toast) when another member starts a
+ * call in a room: a call `notification`, not a direct `ring`. On by
+ * default (ADR-0052 amendment of 2026-12-03).
+ */
+roomCallToast: boolean, 
+/**
+ * Ring in the main window when another member starts a call in a room:
+ * the ring prompt and the ringtone. On by default (ADR-0052 amendment
+ * of 2026-12-03).
+ */
+roomCallRing: boolean, };
 
 export type RoomActivity = { typing: Array<string>, readBy: Array<string>, truncated: boolean, };
 

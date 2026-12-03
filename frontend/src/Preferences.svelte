@@ -268,7 +268,7 @@
         type="checkbox"
         role="switch"
         checked={settings.notificationNames}
-        disabled={!settings.desktopNotifications}
+        disabled={!settings.desktopNotifications && !settings.roomCallToast}
         onchange={(event) => onchange({ notificationNames: event.currentTarget.checked })}
       />
       <span>Show who wrote and in which room</span>
@@ -312,6 +312,24 @@
         onchange={(event) => onchange({ callTones: event.currentTarget.checked })}
       />
       <span>Play a tone when someone joins or leaves the call</span>
+    </label>
+    <label class="switch-row">
+      <input
+        type="checkbox"
+        role="switch"
+        checked={settings.roomCallToast}
+        onchange={(event) => onchange({ roomCallToast: event.currentTarget.checked })}
+      />
+      <span>Show a notification when a call starts in a room</span>
+    </label>
+    <label class="switch-row">
+      <input
+        type="checkbox"
+        role="switch"
+        checked={settings.roomCallRing}
+        onchange={(event) => onchange({ roomCallRing: event.currentTarget.checked })}
+      />
+      <span>Ring when a call starts in a room</span>
     </label>
     <p class="note">
       These sounds play on your system's default speaker, not on the speaker chosen for calls. They
@@ -392,6 +410,16 @@
       picture tells your homeserver, and the server that holds the picture, that you looked at it.
       Persephone decodes pictures in its contained image decoder.
     </p>
+    <label class="switch-row">
+      <input
+        type="checkbox"
+        role="switch"
+        checked={settings.confirmLinks}
+        onchange={(event) => onchange({ confirmLinks: event.currentTarget.checked })}
+      />
+      <span>Ask before opening links</span>
+    </label>
+    <p class="note">Shows the full address and asks before your browser opens it.</p>
     {#if profilePassphrase}
       <label for="idle-lock">Lock Persephone when this computer is not used</label>
       <!-- Only Windows reads the computer's idle time yet (ADR-0025); elsewhere

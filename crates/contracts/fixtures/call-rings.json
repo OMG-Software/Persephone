@@ -4,6 +4,7 @@
       "ringId": 3,
       "roomId": "!example:server.invalid",
       "caller": "@alice:server.invalid",
+      "kind": "direct",
       "intent": "video",
       "secondsLeft": 87
     }

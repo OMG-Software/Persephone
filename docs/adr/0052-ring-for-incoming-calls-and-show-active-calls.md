@@ -189,6 +189,45 @@ check stops rings that no call supports.
 * Bad, because the owner asked for ringing, and a user who is not looking at
   the room misses the call.
 
+## Amendment of 2026-12-03: ring and notify when a call starts in a room
+
+Status of this amendment: proposed. The owner asked on 3 December 2026 for
+a desktop notification and a ring when a call starts in a room, each as its
+own setting, both on by default.
+
+* An `org.matrix.msc4075.rtc.notification` with `notification_type`
+  `notification` is now accepted as a ring of kind `room`; one with `ring`
+  is a ring of kind `direct`. Every check under "Receiving a ring" applies
+  to both kinds, with the same expiry and bounds.
+* A room that the user muted (a user-defined room rule of mode mute, read
+  from the synced push rules) gives no room ring and no notification. The
+  SDK reads that rule locally and reports no read error, so a room without
+  a readable mute rule counts as not muted.
+* Until the account's settings are loaded after an unlock, both switches
+  read as off, so no room ring or notification shows.
+* `AccountSettings.room_call_ring`, on by default: the page shows the ring
+  prompt and plays the ringtone for a room ring. Off: the core does not keep
+  the ring, so there is no prompt and no ringtone. `ring_sound` still applies
+  to direct rings only.
+* `AccountSettings.room_call_toast`, on by default: one desktop notification
+  that says a call started, with the room and caller names only when
+  `notification_names` allows them. It does not depend on
+  `desktop_notifications`. The taskbar flash follows `flash_taskbar`, as for
+  a direct ring.
+* When both are off, the core drops a room ring before any lookup.
+* The prompt for a room ring offers Join, Join with video and Dismiss.
+  Dismiss ends the ring on this device only and sends nothing: an MSC4310
+  decline would go to everybody in the room.
+* The sender side is unchanged.
+
+Consequences:
+
+* A member who starts calls often can ring the room at most once every
+  30 seconds; the existing sender bound applies.
+* Clients that start a call without a `notification` event still give no
+  ring; a membership event alone still does not ring (see "Ring from call
+  membership events alone").
+
 ## Links
 
 * [ADR-0022](0022-notify-through-push-rules-and-content-free-desktop-notifications.md)

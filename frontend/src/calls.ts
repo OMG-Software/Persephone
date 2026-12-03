@@ -840,6 +840,12 @@ export const RING_ANSWER_LABEL = 'Answer';
 export const RING_ANSWER_VIDEO_LABEL = 'Answer with video';
 export const RING_DECLINE_LABEL = 'Decline';
 export const RING_DECLINED_TEXT = 'Declined';
+// A call that started in a room (`kind: 'room'`): the core keeps it on this
+// device only. Dismissing it ends the prompt and tells nobody.
+export const ROOM_RING_TITLE = 'Call started';
+export const ROOM_RING_JOIN_LABEL = 'Join';
+export const ROOM_RING_JOIN_VIDEO_LABEL = 'Join with video';
+export const ROOM_RING_DISMISS_LABEL = 'Dismiss';
 
 /** A ring and the time, in milliseconds since the epoch, at which it ends. */
 export type ShownRing = CallRing & { endsAt: number };
@@ -884,8 +890,18 @@ export type RingButtons = {
   decline: string;
 };
 
-/** The buttons of a ring's prompt. Answering with video needs a camera. */
-export function ringButtons(camera: boolean): RingButtons {
+/**
+ * The buttons of a ring's prompt. Answering with video needs a camera. A room
+ * ring joins or is dismissed; a direct ring is answered or declined.
+ */
+export function ringButtons(camera: boolean, kind: CallRing['kind'] = 'direct'): RingButtons {
+  if (kind === 'room') {
+    return {
+      answer: ROOM_RING_JOIN_LABEL,
+      video: camera ? ROOM_RING_JOIN_VIDEO_LABEL : null,
+      decline: ROOM_RING_DISMISS_LABEL
+    };
+  }
   return {
     answer: RING_ANSWER_LABEL,
     video: camera ? RING_ANSWER_VIDEO_LABEL : null,
@@ -895,7 +911,8 @@ export function ringButtons(camera: boolean): RingButtons {
 
 /** What a screen reader hears when the rings change; empty for none. */
 export function ringsAnnouncement(rings: readonly ShownRing[]): string {
-  return rings.length === 0 ? '' : RING_TITLE;
+  if (rings.length === 0) return '';
+  return rings.every((ring) => ring.kind === 'room') ? ROOM_RING_TITLE : RING_TITLE;
 }
 
 /**

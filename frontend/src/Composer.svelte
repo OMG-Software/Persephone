@@ -14,6 +14,16 @@
   import type { Quote } from './timeline';
   import { byteLength, MAX_DRAFT_BYTES } from './drafts';
 
+  let textarea: HTMLTextAreaElement | undefined;
+
+  /** Move keyboard focus to the text box, with the caret after the draft. A disabled box keeps no focus. */
+  export function focus() {
+    if (!textarea || textarea.disabled) return;
+    textarea.focus();
+    const end = textarea.value.length;
+    textarea.setSelectionRange(end, end);
+  }
+
   let {
     pending,
     blocked,
@@ -310,6 +320,7 @@
       >
       <textarea
         id="composer-text"
+        bind:this={textarea}
         rows="1"
         maxlength={MAX_DRAFT}
         placeholder={'Message #' + isolate(roomName)}

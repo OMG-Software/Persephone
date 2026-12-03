@@ -66,6 +66,41 @@ Proposed option: "the page asks the core, which checks, asks and opens".
 * The Windows prompt and opener are untested by automated tests (a fake
   source tests the decision); no packaged or hand check is recorded.
 
+## Amendment of 2026-12-03: the question is a setting, off by default
+
+Status of this amendment: proposed. The owner asked for it on 3 December
+2026: the question did not come to the front, and it should be optional and
+off by default.
+
+* `AccountSettings.confirm_links`, off by default, kept in the encrypted
+  profile like the other settings. A record from before it reads as off. The
+  settings page offers "Ask before opening links".
+* On: the core asks in its own window, as above.
+* Off: the core opens the link without the question. Every check above still
+  runs, in the core and again in the platform opener. Without the question
+  the core opens at most one link each second; a sooner request opens
+  nothing and is refused.
+* When the core cannot read the setting, it asks.
+* On Windows the UI process calls `AllowSetForegroundWindow` with the core's
+  process ID, and only that ID, just before it relays `open_link`. The UI
+  process owns the window that the user clicked, so it may grant the right,
+  and the core's question (and the browser it starts) can come to the front.
+  The core's process ID comes from the server end of the UI process's
+  standard input pipe (`GetNamedPipeServerProcessId`). A refused grant
+  changes nothing else.
+
+Consequences:
+
+* With the default, a compromised page can open any checked `http` or
+  `https` link in the browser without a question, at most one each second.
+  The browser then learns the IP address, as the question warned. The
+  "Positive Consequences" above hold only while the setting is on.
+* A compromised page can also turn the setting off, as it can change any
+  setting. The question no longer protects against a compromised page; it
+  protects against a misleading link.
+* The foreground grant is not covered by automated tests; no hand check on
+  a desktop is recorded yet.
+
 ## Links
 
 * Refines [ADR-0004](0004-separate-the-key-holding-core-from-the-web-view-process.md).

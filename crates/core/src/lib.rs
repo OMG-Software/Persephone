@@ -539,6 +539,8 @@ pub struct Core {
     discovery: conversations::Busy,
     /// One link question at a time.
     link: conversations::Busy,
+    /// When a link last opened without a question.
+    link_spacing: links::Spacing,
     /// Reading or setting the display name, one at a time.
     display_name: conversations::Busy,
     /// The audio call (ADR-0043): at most one controller; readiness, join
@@ -838,6 +840,7 @@ impl Core {
             read_marker: conversations::Busy::default(),
             discovery: conversations::Busy::default(),
             link: conversations::Busy::default(),
+            link_spacing: links::Spacing::default(),
             display_name: conversations::Busy::default(),
             calls,
             call_readiness: conversations::Busy::default(),
@@ -1086,6 +1089,15 @@ impl Core {
             Ok(Some((lease, client))) => Source::Matrix(lease, client),
             Ok(None) => Source::SignedOut,
             Err(_) => Source::Locked,
+        }
+    }
+
+    /// Whether a link opens only after the question (ADR-0024). An unreadable
+    /// setting, a locked profile or no session counts as yes.
+    fn confirm_links(&self) -> bool {
+        match self.session.account_settings() {
+            Ok(Some(settings)) => settings.confirm_links,
+            Ok(None) | Err(_) => true,
         }
     }
 
@@ -2274,8 +2286,22 @@ impl Core {
                     .map(|()| serde_json::Value::Null)
                 }
                 // No lease is held while the question is open.
+                // The question is skipped only when the settings read says so;
+                // any read error asks (fail closed).
                 Work::OpenLink(url) => {
-                    links::open(&*self.credentials, url).map(serde_json::Value::Bool)
+                    let confirm = if self.confirm_links() {
+                        links::Confirm::Ask
+                    } else {
+                        links::Confirm::Skip
+                    };
+                    links::open(
+                        &*self.credentials,
+                        url,
+                        confirm,
+                        &self.link_spacing,
+                        Instant::now(),
+                    )
+                    .map(serde_json::Value::Bool)
                 }
                 // Refused, not dropped, while the setting is off: the page
                 // never asks then, so an ask is a mistake to see.
@@ -3411,7 +3437,7 @@ impl Core {
 
     /// The incoming rings now running, newest first, as the page shows them.
     fn ring_list(&self) -> persephone_contracts::CallRings {
-        use persephone_contracts::{CALL_RINGS_MAX, CallIntent, CallRing, CallRings};
+        use persephone_contracts::{CALL_RINGS_MAX, CallIntent, CallRing, CallRingKind, CallRings};
         let now = calls::controller::now_ms();
         CallRings {
             rings: self
@@ -3424,6 +3450,10 @@ impl Core {
                     ring_id: ring.id,
                     room_id: ring.room_id.to_string(),
                     caller: ring.sender.to_string(),
+                    kind: match ring.kind {
+                        calls::rings::RingKind::Direct => CallRingKind::Direct,
+                        calls::rings::RingKind::Room => CallRingKind::Room,
+                    },
                     intent: match ring.intent {
                         calls::rings::Intent::Audio => CallIntent::Audio,
                         calls::rings::Intent::Video => CallIntent::Video,
@@ -3442,19 +3472,23 @@ impl Core {
         &self,
         room_id: &matrix_sdk::ruma::RoomId,
     ) -> Result<persephone_contracts::CallRings, ErrorCode> {
-        let Some((event_id, _caller)) = self.hub.rings.target(room_id, calls::controller::now_ms())
+        let Some((event_id, _caller, kind)) =
+            self.hub.rings.target(room_id, calls::controller::now_ms())
         else {
             return Ok(self.ring_list());
         };
-        let (lease, client) = self.call_lease()?;
-        let _ = lease.stores().block_on(calls::ring_events::send_decline(
-            &client, room_id, &event_id,
-        ));
-        {
-            let _context = lease.stores().runtime().enter();
-            drop(client);
+        // A room ring ends here only: a decline event would tell the room.
+        if kind.sends_decline() {
+            let (lease, client) = self.call_lease()?;
+            let _ = lease.stores().block_on(calls::ring_events::send_decline(
+                &client, room_id, &event_id,
+            ));
+            {
+                let _context = lease.stores().runtime().enter();
+                drop(client);
+            }
+            drop(lease);
         }
-        drop(lease);
         // Only the declined ring ends: a newer ring in the room stays.
         if self.hub.rings.retain(|ring| ring.event_id != event_id) {
             self.hub.mark_rings_changed();
@@ -4338,6 +4372,7 @@ impl Core {
                     call,
                     toast: alert.toast,
                     flash: alert.flash,
+                    room_call: call && alert.room,
                 }
             }
         };
@@ -4815,6 +4850,7 @@ mod tests {
             room_id: matrix_sdk::ruma::OwnedRoomId::try_from(room).unwrap(),
             event_id: matrix_sdk::ruma::OwnedEventId::try_from("$n:example.org").unwrap(),
             sender: matrix_sdk::ruma::OwnedUserId::try_from(sender).unwrap(),
+            kind: calls::rings::RingKind::Direct,
             intent: calls::rings::Intent::Video,
             ends_ms,
         }
@@ -4851,6 +4887,7 @@ mod tests {
                 call: true,
                 toast: false,
                 flash: true,
+                room_call: false,
             }])
         );
         SessionListener::notify_call(&*core.hub, "Earlier", "Ann", shown);
@@ -4866,6 +4903,7 @@ mod tests {
                     call: false,
                     toast: true,
                     flash: false,
+                    room_call: false,
                 },
                 Event::Notification {
                     room: String::new(),
@@ -4873,6 +4911,7 @@ mod tests {
                     call: true,
                     toast: false,
                     flash: true,
+                    room_call: false,
                 },
             ])
         );
@@ -4883,6 +4922,64 @@ mod tests {
     /// GIVEN rings WHEN the UI asks for them THEN each has its room, caller,
     /// intent and whole seconds left, newest first, and expired ones are
     /// absent.
+    /// GIVEN a room ring and a direct ring WHEN the page declines them THEN
+    /// the list says which is which, the room ring ends with no decline sent
+    /// (no session is needed, so none is used), and a direct ring needs the
+    /// session to send its decline.
+    #[test]
+    fn given_a_room_ring_when_declined_then_it_ends_locally_and_sends_nothing() {
+        let core = Core::default();
+        let now = calls::controller::now_ms();
+        let mut room = test_ring("!room:s", "@a:s", now + 60_000);
+        room.kind = calls::rings::RingKind::Room;
+        core.hub.rings.admit(room, now).unwrap();
+        let list = core.ring_list();
+        assert_eq!(list.rings[0].kind, persephone_contracts::CallRingKind::Room);
+        let room_id = matrix_sdk::ruma::room_id!("!room:s");
+        let left = core.finish_call_decline(room_id).unwrap();
+        assert!(left.rings.is_empty());
+        let direct = test_ring("!dm:s", "@b:s", now + 60_000);
+        core.hub.rings.admit(direct, now).unwrap();
+        assert_eq!(
+            core.ring_list().rings[0].kind,
+            persephone_contracts::CallRingKind::Direct
+        );
+        // With no open session the send cannot start, so the decline fails
+        // and the ring stays.
+        assert!(
+            core.finish_call_decline(matrix_sdk::ruma::room_id!("!dm:s"))
+                .is_err()
+        );
+        assert_eq!(core.ring_list().rings.len(), 1);
+    }
+
+    /// GIVEN a room call alert WHEN the hub makes the event THEN it carries
+    /// `room_call`, and a call to this user does not.
+    #[test]
+    fn given_a_room_call_alert_then_the_event_is_marked_as_a_room_call() {
+        let core = Core::default();
+        let room = notifications::RoomCallSettings {
+            ring: true,
+            toast: true,
+            names: true,
+            flash: false,
+        }
+        .alert()
+        .unwrap();
+        SessionListener::notify_call(&*core.hub, "Plans", "Bob", room);
+        assert_eq!(
+            core.take_events(),
+            Some(vec![Event::Notification {
+                room: "Plans".into(),
+                sender: "Bob".into(),
+                call: true,
+                toast: true,
+                flash: false,
+                room_call: true,
+            }])
+        );
+    }
+
     #[test]
     fn given_rings_then_the_list_shows_whole_seconds_and_drops_expired_rings() {
         let core = Core::default();

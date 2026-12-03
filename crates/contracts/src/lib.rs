@@ -1676,12 +1676,24 @@ pub struct AccountSettings {
     /// for an incoming call. Nothing leaves the computer. On by default
     /// (ADR-0073).
     pub flash_taskbar: bool,
-    /// Play a ringtone in the main window while an incoming call rings. On
-    /// by default (ADR-0073).
+    /// Play a ringtone in the main window while a direct call rings. On by
+    /// default (ADR-0073). A room ring follows `room_call_ring` instead.
     pub ring_sound: bool,
     /// Play a short tone when another device joins or leaves the call. On
     /// by default (ADR-0073).
     pub call_tones: bool,
+    /// Ask in the core's own window before a link in a message opens in the
+    /// browser. Off by default: the core still accepts only checked `http`
+    /// and `https` links (ADR-0024 amendment of 2026-12-03).
+    pub confirm_links: bool,
+    /// Show a desktop notification (a toast) when another member starts a
+    /// call in a room: a call `notification`, not a direct `ring`. On by
+    /// default (ADR-0052 amendment of 2026-12-03).
+    pub room_call_toast: bool,
+    /// Ring in the main window when another member starts a call in a room:
+    /// the ring prompt and the ringtone. On by default (ADR-0052 amendment
+    /// of 2026-12-03).
+    pub room_call_ring: bool,
 }
 
 /// A Matrix presence state (`m.presence`). Read only from one of the three
@@ -1895,6 +1907,9 @@ impl Default for AccountSettings {
             flash_taskbar: true,
             ring_sound: true,
             call_tones: true,
+            confirm_links: false,
+            room_call_toast: true,
+            room_call_ring: true,
         }
     }
 }
@@ -3255,6 +3270,16 @@ pub enum CallIntent {
     Video,
 }
 
+/// What a ring is: a call to this user in a direct chat, or a call that
+/// started in a room. A room ring is a notice with no decline: dismissing it
+/// sends nothing.
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, TS, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum CallRingKind {
+    Direct,
+    Room,
+}
+
 /// One incoming call ring (ADR-0052). `caller` is a validated user ID; the
 /// page shows it as inert text. `seconds_left` is whole seconds until the
 /// ring ends, at least 1 and at most 120.
@@ -3266,6 +3291,7 @@ pub struct CallRing {
     pub ring_id: u32,
     pub room_id: String,
     pub caller: String,
+    pub kind: CallRingKind,
     pub intent: CallIntent,
     pub seconds_left: u32,
 }
@@ -3483,6 +3509,7 @@ pub fn generated_typescript() -> String {
         format!("export {}", CallDeviceChange::decl(&config)),
         format!("export {}", CallStatus::decl(&config)),
         format!("export {}", CallIntent::decl(&config)),
+        format!("export {}", CallRingKind::decl(&config)),
         format!("export {}", CallRing::decl(&config)),
         format!("export {}", CallRings::decl(&config)),
         format!("export {}", CallDevice::decl(&config)),
@@ -3956,12 +3983,16 @@ mod personal_contract_tests {
     #[test]
     fn ring_contracts_refuse_unknown_fields_and_intents() {
         for wire in [
-            r#"{"rings":[{"ringId":1,"roomId":"!r:s","caller":"@a:s","intent":"video","secondsLeft":5,"name":"x"}]}"#,
-            r#"{"rings":[{"ringId":1,"roomId":"!r:s","caller":"@a:s","intent":"hologram","secondsLeft":5}]}"#,
-            r#"{"rings":[{"ringId":1,"roomId":"!r:s","caller":"@a:s","intent":"audio","secondsLeft":-1}]}"#,
-            r#"{"rings":[{"ringId":-1,"roomId":"!r:s","caller":"@a:s","intent":"audio","secondsLeft":5}]}"#,
-            r#"{"rings":[{"roomId":"!r:s","caller":"@a:s","intent":"audio","secondsLeft":5}]}"#,
-            r#"{"rings":[{"ringId":1,"roomId":"!r:s","caller":"@a:s","intent":"audio"}]}"#,
+            r#"{"rings":[{"ringId":1,"roomId":"!r:s","caller":"@a:s","kind":"direct","intent":"video","secondsLeft":5,"name":"x"}]}"#,
+            r#"{"rings":[{"ringId":1,"roomId":"!r:s","caller":"@a:s","kind":"direct","intent":"hologram","secondsLeft":5}]}"#,
+            r#"{"rings":[{"ringId":1,"roomId":"!r:s","caller":"@a:s","kind":"direct","intent":"audio","secondsLeft":-1}]}"#,
+            r#"{"rings":[{"ringId":-1,"roomId":"!r:s","caller":"@a:s","kind":"direct","intent":"audio","secondsLeft":5}]}"#,
+            r#"{"rings":[{"roomId":"!r:s","caller":"@a:s","kind":"direct","intent":"audio","secondsLeft":5}]}"#,
+            r#"{"rings":[{"ringId":1,"roomId":"!r:s","caller":"@a:s","kind":"direct","intent":"audio"}]}"#,
+            // The kind is closed and required.
+            r#"{"rings":[{"ringId":1,"roomId":"!r:s","caller":"@a:s","kind":"group","intent":"audio","secondsLeft":5}]}"#,
+            r#"{"rings":[{"ringId":1,"roomId":"!r:s","caller":"@a:s","kind":null,"intent":"audio","secondsLeft":5}]}"#,
+            r#"{"rings":[{"ringId":1,"roomId":"!r:s","caller":"@a:s","intent":"audio","secondsLeft":5}]}"#,
             r#"{"rings":[],"token":"x"}"#,
         ] {
             assert!(serde_json::from_str::<CallRings>(wire).is_err(), "{wire}");
