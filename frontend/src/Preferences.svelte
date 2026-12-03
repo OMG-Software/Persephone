@@ -268,7 +268,7 @@
         type="checkbox"
         role="switch"
         checked={settings.notificationNames}
-        disabled={!settings.desktopNotifications}
+        disabled={!settings.desktopNotifications && !settings.roomCallToast}
         onchange={(event) => onchange({ notificationNames: event.currentTarget.checked })}
       />
       <span>Show who wrote and in which room</span>

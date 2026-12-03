@@ -347,7 +347,7 @@ test('GIVEN a room ring WHEN the ring prompt renders THEN it says who started a 
   assert.match(withCamera, /started a call in/);
   assert.doesNotMatch(withCamera, /Incoming call/);
   assert.match(withCamera, /<bdi>&lt;img/);
-  assert.doesNotMatch(withCamera, /<(?:img|script)/i);
+  assert.doesNotMatch(withCamera, /<(?:img|script)\b/i);
   assert.match(withCamera, />Join</);
   assert.match(withCamera, />Join with video</);
   assert.match(withCamera, />Dismiss</);

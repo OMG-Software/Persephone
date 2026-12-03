@@ -1221,6 +1221,24 @@ test('GIVEN a display name WHEN the account label shows THEN the name is escaped
   assert.doesNotMatch(html, /<img/);
 });
 
+test('GIVEN either kind of desktop notification on WHEN the preferences show THEN the names switch can be changed', () => {
+  const namesSwitch = (desktopNotifications, roomCallToast) =>
+    render(Preferences, {
+      props: {
+        settings: { ...DEFAULT_PREFERENCES, desktopNotifications, roomCallToast },
+        failure: null,
+        mac: false,
+        profilePassphrase: true,
+        onchange: () => {}
+      }
+    }).body.match(/<input[^>]*>\s*<span>Show who wrote and in which room<\/span>/)?.[0];
+  // The room-call notification names the room and caller too, so its switch
+  // alone keeps the names switch usable (ADR-0052 amendment of 2026-12-03).
+  assert.doesNotMatch(namesSwitch(false, true), /disabled/);
+  assert.doesNotMatch(namesSwitch(true, false), /disabled/);
+  assert.match(namesSwitch(false, false), /disabled/);
+});
+
 test('GIVEN the preferences WHEN they show THEN the sizes, the level and desktop notifications are offered, with no message text', () => {
   const settings = {
     enterSends: true,
