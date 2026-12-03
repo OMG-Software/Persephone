@@ -137,6 +137,30 @@ commands.
   window does not have the permission. The page only scales the picture it
   already has; it never asks for a larger one.
 
+### Amendment of 3 December 2026 (proposed, needs owner approval)
+
+* On 3 December 2026 the owner reported that the received-image viewer
+  (PR #122) filled only the window, and on Linux not even that, and asked
+  for full screen. The viewer never asked for full screen on any platform:
+  it was a modal `<dialog>` sized to the window. In WebKitGTK 2.52 under a
+  headless Weston on Linux Mint 22.3, the viewer filled the 1000×700 web
+  view of a 1280×800 output, and nothing requested full screen. The report
+  that it did not fill the window on Linux was not reproduced there.
+* The viewer now opens in full screen with the DOM Fullscreen API, as the
+  screen share does. The full-screen element is a frame inside the dialog,
+  because the Fullscreen API refuses a dialog element. Escape and the bar's
+  button leave full screen and keep the viewer open in the window; closing
+  the viewer leaves full screen. Where full screen is refused, the viewer
+  fills the window as before.
+* For Windows, the capability `main` also lets the main window call
+  `set_main_fullscreen { on }`, with the same rules as `set_call_fullscreen`:
+  host-only, never relayed to the core, the main window addressed by its
+  fixed label, Windows only, and refused for the call window. The main page
+  sends it on each `fullscreenchange` event. A compromised main page can
+  turn its own window full screen on Windows without a click; it can already
+  draw anything inside the window, and the call window already has the same
+  command.
+
 ### Positive Consequences
 
 * Calls with video no longer take space from the timeline.

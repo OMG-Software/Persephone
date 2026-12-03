@@ -4,11 +4,12 @@
   import MessageCopy from './MessageCopy.svelte';
   import MessageText from './MessageText.svelte';
   import PersonName from './PersonName.svelte';
+  import Reactions from './Reactions.svelte';
   import { avatarColour, initials, personText, shownName } from './people';
   import { clockTime, fullTime, toDate } from './time';
   import { bodyParts } from './links';
   import { shownText } from './formatted';
-  import { QUICK_REACTIONS, type Quote, type ReactionCount } from './timeline';
+  import type { Quote, ReactionCount } from './timeline';
 
   let {
     name,
@@ -133,38 +134,6 @@
               >{:else}{part.text}{/if}{/each}{:else}{body}{/if}
       </p>
     {/if}
-    {#if picking && onreact}
-      <div class="quick-reactions" role="group" aria-label="Quick reactions" data-capture="skip">
-        {#each QUICK_REACTIONS as key (key)}
-          <button
-            type="button"
-            class="reaction"
-            aria-label={'React with ' + key}
-            onclick={() => {
-              picking = false;
-              onreact(key);
-            }}>{key}</button
-          >
-        {/each}
-      </div>
-    {/if}
-    {#if reactions.length > 0}
-      <div class="reactions" role="group" aria-label="Reactions" data-capture="skip">
-        {#each reactions as reaction (reaction.key)}
-          <button
-            type="button"
-            class="reaction"
-            class:mine={reaction.mine !== null}
-            aria-pressed={reaction.mine !== null}
-            disabled={reaction.mine !== null ? !onunreact : !onreact}
-            onclick={() =>
-              reaction.mine !== null ? onunreact?.(reaction.mine) : onreact?.(reaction.key)}
-          >
-            <bdi>{reaction.key}</bdi>
-            <span class="count">{reaction.count}</span>
-          </button>
-        {/each}
-      </div>
-    {/if}
+    <Reactions {reactions} {picking} {onreact} {onunreact} onpicked={() => (picking = false)} />
   </div>
 </article>

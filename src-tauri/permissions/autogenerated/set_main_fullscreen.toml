@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-set-main-fullscreen"
+description = "Enables the set_main_fullscreen command without any pre-configured scope."
+commands.allow = ["set_main_fullscreen"]
+
+[[permission]]
+identifier = "deny-set-main-fullscreen"
+description = "Denies the set_main_fullscreen command without any pre-configured scope."
+commands.deny = ["set_main_fullscreen"]

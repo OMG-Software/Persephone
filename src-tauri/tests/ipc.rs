@@ -1155,6 +1155,7 @@ fn given_shell_config_then_security_settings_are_restrictive() {
             "allow-switch-profile",
             "allow-exit-app",
             "allow-minimise-to-tray",
+            "allow-set-main-fullscreen",
         ])
     );
     assert!(capability.get("remote").is_none(), "no remote origins");
@@ -1211,6 +1212,7 @@ fn given_the_call_window_then_only_call_commands_are_allowed() {
         ("open_call_window", serde_json::json!({})),
         ("minimise_to_tray", serde_json::json!({})),
         ("exit_app", serde_json::json!({})),
+        ("set_main_fullscreen", serde_json::json!({"on": true})),
         (
             "call_device_test",
             serde_json::json!({"test": "microphone", "device": null}),
@@ -1309,6 +1311,62 @@ fn given_the_call_window_then_it_sets_full_screen_in_the_host_only() {
         )
         .is_err(),
         "the main window has no permission"
+    );
+    assert_eq!(core.calls.load(Ordering::SeqCst), before, "nothing relayed");
+}
+
+/// GIVEN the main window WHEN its image viewer asks for full screen THEN the
+/// host takes it and relays nothing to the core (ADR-0060 amendment of
+/// 3 December 2026); WHEN `on` is missing or not a bool THEN it is refused;
+/// WHEN the call window or a remote origin asks THEN it is refused.
+#[test]
+fn given_the_main_window_then_it_sets_full_screen_in_the_host_only() {
+    let core = FakeCore::new(true);
+    let app = app_with(core.clone());
+    let main = create_main_window(&app).unwrap();
+    let call = create_call_window(&app).unwrap();
+    let before = core.calls.load(Ordering::SeqCst);
+    for on in [true, false] {
+        assert_eq!(
+            invoke_on(
+                &main,
+                "set_main_fullscreen",
+                app_origin(),
+                serde_json::json!({"on": on})
+            ),
+            Ok(serde_json::Value::Null)
+        );
+    }
+    for args in [
+        serde_json::json!({}),
+        serde_json::json!({"on": "true"}),
+        serde_json::json!({"on": 1}),
+        serde_json::json!({"on": null}),
+    ] {
+        assert!(
+            invoke_on(&main, "set_main_fullscreen", app_origin(), args.clone()).is_err(),
+            "{args} refused"
+        );
+    }
+    assert!(
+        invoke_on(
+            &call,
+            "set_main_fullscreen",
+            app_origin(),
+            serde_json::json!({"on": true})
+        )
+        .is_err(),
+        "the call window has no permission"
+    );
+    assert!(
+        invoke_on(
+            &main,
+            "set_main_fullscreen",
+            "https://evil.invalid",
+            serde_json::json!({"on": true})
+        )
+        .is_err(),
+        "a remote origin is refused"
     );
     assert_eq!(core.calls.load(Ordering::SeqCst), before, "nothing relayed");
 }

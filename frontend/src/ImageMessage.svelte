@@ -7,19 +7,41 @@
   import ImageViewer from './ImageViewer.svelte';
   import { canRetryLoad, declaredText, loadErrorText, shownImages } from './image';
   import PersonName from './PersonName.svelte';
+  import Reactions from './Reactions.svelte';
   import { avatarColour, initials, isolate, personText, shownName } from './people';
   import { clockTime, fullTime, toDate } from './time';
+  import type { ReactionCount } from './timeline';
 
   type ImageItem = Extract<TimelineItem, { kind: 'image' }>;
 
   // A received image (ADR-0009). Nothing is fetched until the user chooses
   // "Load image". Every field is the sender's: the name is inert, isolated
-  // text, and the declared size and dimensions are shown as text only.
+  // text, and the declared size and dimensions are shown as text only. Its
+  // actions are in the timeline's bar; its reactions show under it.
   let {
     roomId,
     item,
-    names = new Map()
-  }: { roomId: string; item: ImageItem; names?: ReadonlyMap<string, string> } = $props();
+    names = new Map(),
+    reactions = [],
+    picking = false,
+    onreact,
+    onunreact,
+    onpicked
+  }: {
+    roomId: string;
+    item: ImageItem;
+    names?: ReadonlyMap<string, string>;
+    // The reactions to the image, the most used first.
+    reactions?: ReactionCount[];
+    // Whether the quick reactions are open (the bar's React action).
+    picking?: boolean;
+    // Reacts with a key, or takes back this account's reaction; absent where
+    // reacting is not offered.
+    onreact?: (key: string) => void;
+    onunreact?: (reactionEventId: string) => void;
+    // A quick reaction was chosen: the owner closes them.
+    onpicked?: () => void;
+  } = $props();
 
   // idle: placeholder. loading: waiting for the core to decode. drawing: the
   // bands are being fetched. shown: drawn, and the core's copy released.
@@ -157,6 +179,7 @@
         <p class="error" role="alert">{failure}</p>
       {/if}
     {/if}
+    <Reactions {reactions} {picking} {onreact} {onunreact} {onpicked} />
   </div>
 </article>
 {#if viewing && drawnCanvas && phase === 'shown'}

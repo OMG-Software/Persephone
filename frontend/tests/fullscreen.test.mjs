@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { isFullscreen, FullscreenReporter, toggleFullscreen } from '../src/fullscreen.ts';
+import { isFullscreen, FullscreenReporter, leaveFullscreen, toggleFullscreen } from '../src/fullscreen.ts';
 
 const fakeDocument = () => {
   const doc = {
@@ -158,4 +158,39 @@ test('GIVEN a host that refuses WHEN reported THEN nothing is thrown and the nex
   reporter.report();
   await flush();
   assert.deepEqual(sent, [false, true]);
+});
+
+test('GIVEN the element in full screen WHEN left THEN the document exits full screen and says so', async () => {
+  const doc = fakeDocument();
+  const element = fakeElement(doc);
+  await toggleFullscreen(doc, element);
+  assert.equal(leaveFullscreen(doc, element), true, 'a dialog stays open on this Escape');
+  await flush();
+  assert.equal(doc.exits, 1);
+  assert.equal(isFullscreen(doc, element), false);
+});
+
+test('GIVEN no full screen or another element in it WHEN left THEN nothing exits and it says so', async () => {
+  const doc = fakeDocument();
+  const element = fakeElement(doc);
+  assert.equal(leaveFullscreen(doc, element), false, 'Escape then closes the dialog');
+  assert.equal(leaveFullscreen(doc, null), false, 'a frame not drawn yet');
+  const other = fakeElement(doc);
+  await toggleFullscreen(doc, other);
+  assert.equal(leaveFullscreen(doc, element), false);
+  await flush();
+  assert.equal(doc.exits, 0);
+  assert.equal(isFullscreen(doc, other), true);
+});
+
+test('GIVEN a refused exit WHEN left THEN nothing is thrown, even later', async () => {
+  const element = {};
+  const doc = {
+    fullscreenElement: element,
+    exitFullscreen: async () => {
+      throw new TypeError('not full screen');
+    }
+  };
+  assert.equal(leaveFullscreen(doc, element), true);
+  await flush();
 });

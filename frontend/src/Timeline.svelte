@@ -161,6 +161,11 @@
   const timeOf = (item: ShownItem) => (item.kind === 'gap' ? null : item.origin_server_ts);
   const dividers = $derived(dayDividers(shown.map(timeOf), new Date()));
 
+  // The image whose quick reactions are open, from its bar's React action;
+  // one at a time. A text message keeps its own (Message.svelte).
+  let reactingTo = $state<string | null>(null);
+  const toggleReacting = (eventId: string) => (reactingTo = reactingTo === eventId ? null : eventId);
+
   // The timeline stays at the newest message while the reader is there; it
   // does not move when they have scrolled up to read older ones. Where the
   // reader is comes from scrolling, not from measuring during an update: by
@@ -309,7 +314,16 @@
                 captureBlocked={captureProtection}
               />
             {:else if item.kind === 'image'}
-              <ImageMessage {roomId} {item} {names} />
+              <ImageMessage
+                {roomId}
+                {item}
+                {names}
+                reactions={item.reactions ?? []}
+                picking={reactingTo === item.event_id}
+                onreact={onreact && ((key) => onreact(item.event_id, key))}
+                {onunreact}
+                onpicked={() => (reactingTo = null)}
+              />
             {:else if item.kind === 'file'}
               <FileMessage {roomId} {item} {names} />
             {:else if item.kind === 'notice'}
@@ -360,6 +374,8 @@
               <div class="item-actions">
                 <MessageActions
                   sender={personText(item.sender, names)}
+                  reacting={reactingTo === item.event_id}
+                  onreact={onreact && item.kind === 'image' ? () => toggleReacting(item.event_id) : undefined}
                   onreply={onreply && item.kind === 'image' ? () => onreply(item.event_id) : undefined}
                   onpin={onpin && item.kind !== 'notice' && item.kind !== 'other'
                     ? () => onpin(item.event_id)
