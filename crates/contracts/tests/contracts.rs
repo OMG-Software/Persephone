@@ -560,7 +560,7 @@ fn room_account_and_profile_replies_keep_their_documented_shape() {
             ..defaults
         })
         .unwrap(),
-        r#"{"enterSends":false,"chatTextPercent":100,"interfaceTextPercent":100,"desktopNotifications":false,"sendTyping":false,"sendReadReceipts":false,"idleLockMinutes":0,"notificationNames":true,"loadRoomPictures":false,"captureProtection":true,"timelineEvents":{"joins":true,"leaves":true,"invitations":true,"removals":true,"joinRequests":true,"displayNames":true,"profilePictures":true,"roomName":true,"topic":true,"roomPicture":true,"encryption":true,"joinRule":true,"historyVisibility":true,"permissions":true,"addresses":true,"pinnedMessages":true,"guestAccess":true,"serverAccess":true,"creation":true,"upgrades":true,"verification":true,"calls":true,"callSignalling":true,"polls":true,"stickers":true,"locations":true,"spaces":true,"widgets":true,"otherEvents":true,"deletedMessages":true},"theme":"knob_dark","sharePresence":true,"presence":"online","flashTaskbar":true,"ringSound":true,"callTones":true}"#
+        r#"{"enterSends":false,"chatTextPercent":100,"interfaceTextPercent":100,"desktopNotifications":false,"sendTyping":false,"sendReadReceipts":false,"idleLockMinutes":0,"notificationNames":true,"loadRoomPictures":false,"captureProtection":true,"timelineEvents":{"joins":true,"leaves":true,"invitations":true,"removals":true,"joinRequests":true,"displayNames":true,"profilePictures":true,"roomName":true,"topic":true,"roomPicture":true,"encryption":true,"joinRule":true,"historyVisibility":true,"permissions":true,"addresses":true,"pinnedMessages":true,"guestAccess":true,"serverAccess":true,"creation":true,"upgrades":true,"verification":true,"calls":true,"callSignalling":true,"polls":true,"stickers":true,"locations":true,"spaces":true,"widgets":true,"otherEvents":true,"deletedMessages":true},"theme":"knob_dark","sharePresence":true,"presence":"online","flashTaskbar":true,"ringSound":true,"callTones":true,"confirmLinks":false,"roomCallToast":true,"roomCallRing":true}"#
     );
     // Every kind of room change shows by default.
     assert_eq!(defaults.timeline_events, TimelineEvents::default());
@@ -645,6 +645,30 @@ fn room_account_and_profile_replies_keep_their_documented_shape() {
             .replace(&format!(r#""{field}":true,"#), "");
         let wrong = complete.replace(
             &format!(r#""{field}":true"#),
+            &format!(r#""{field}":"yes""#),
+        );
+        for sent in [missing, wrong] {
+            assert_ne!(sent, complete);
+            assert!(
+                serde_json::from_str::<AccountSettings>(&sent).is_err(),
+                "{sent}"
+            );
+        }
+    }
+    // GIVEN settings from the page WHEN the link question or a room call
+    // switch is missing or not true or false THEN they are refused: links
+    // open without the question by default, and room calls toast and ring.
+    assert!(!defaults.confirm_links && defaults.room_call_toast && defaults.room_call_ring);
+    for (field, value) in [
+        ("confirmLinks", "false"),
+        ("roomCallToast", "true"),
+        ("roomCallRing", "true"),
+    ] {
+        let missing = complete
+            .replace(&format!(r#","{field}":{value}"#), "")
+            .replace(&format!(r#""{field}":{value},"#), "");
+        let wrong = complete.replace(
+            &format!(r#""{field}":{value}"#),
             &format!(r#""{field}":"yes""#),
         );
         for sent in [missing, wrong] {

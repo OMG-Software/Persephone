@@ -10,8 +10,8 @@
 use super::controller::now_ms;
 use super::membership::{EVENT_TYPE as MEMBERSHIP_TYPE, read_members};
 use super::rings::{
-    DECLINE_TYPE, Early, Incoming, Late, MAX_EVENT_BYTES, NOTIFICATION_TYPE, Rings, confirm,
-    declined_event, screen,
+    DECLINE_TYPE, Early, Incoming, Late, MAX_EVENT_BYTES, NOTIFICATION_TYPE, RingKind, Rings,
+    confirm, declined_event, handling, screen,
 };
 use crate::session::SessionListener;
 use matrix_sdk::{
@@ -34,6 +34,9 @@ pub trait Env: Send + Sync {
     /// What the UI does for a notification, while desktop notifications or
     /// the taskbar flash are on (ADR-0022, ADR-0073); `None` otherwise.
     fn alert(&self) -> Option<crate::notifications::Alert>;
+    /// The settings for a call that starts in a room: the notification and
+    /// the ring each have their own switch. Takes no lock.
+    fn room_call_settings(&self) -> crate::notifications::RoomCallSettings;
     /// The generation of the open session, or `None` while it is not open.
     /// A lock advances it, so a ring handled across a lock is dropped.
     fn open_generation(&self) -> Option<u64>;
@@ -130,8 +133,22 @@ async fn ring_arrived(env: &dyn Env, room: &Room, event: Envelope) {
     let Ok(ring) = screen(&incoming, early, now) else {
         return;
     };
-    // The sender bound first, so a flood costs no lookups.
+    let kind = ring.kind;
+    // The settings gate, before any lookup: a room call that neither rings
+    // nor notifies is dropped.
+    let settings = env.room_call_settings();
+    let Some(handling) = handling(kind, settings.ring, settings.toast) else {
+        return;
+    };
+    // The sender bound next, so a flood costs no lookups.
     if rings.sender_allowed(&ring.sender, now).is_err() {
+        return;
+    }
+    // A room the user muted gives no room ring and no notification. A direct
+    // ring does not read the mode.
+    let muted =
+        kind == RingKind::Room && crate::notifications::room_muted(&client, room.room_id()).await;
+    if handling.unless_muted(muted).is_none() {
         return;
     }
     let late = Late {
@@ -153,7 +170,15 @@ async fn ring_arrived(env: &dyn Env, room: &Room, event: Envelope) {
     }
     let sender = ring.sender.clone();
     let event_id = ring.event_id.clone();
-    if rings.admit(ring, now_ms()).is_err() {
+    let ends_ms = ring.ends_ms;
+    // A room ring with `room_call_ring` off is not kept: no prompt and no
+    // ringtone. It still counts against the sender bound.
+    let admitted = if handling.admit {
+        rings.admit(ring, now_ms())
+    } else {
+        rings.note_unkept(room.room_id(), &sender, ends_ms, now_ms())
+    };
+    if admitted.is_err() {
         return;
     }
     // A lock between the check and the admission has cleared the rings
@@ -162,8 +187,23 @@ async fn ring_arrived(env: &dyn Env, room: &Room, event: Envelope) {
         rings.retain(|ring| ring.event_id != event_id);
         return;
     }
-    listener.rings_changed();
-    if let Some(alert) = env.alert() {
+    if handling.admit {
+        listener.rings_changed();
+    }
+    let alert_now = || match kind {
+        RingKind::Direct => env.alert(),
+        RingKind::Room => env.room_call_settings().alert(),
+    };
+    // Whether the ring is still wanted: a kept ring until it ends, an unkept
+    // one until it expires or this user joins a call in its room.
+    let wanted = || {
+        if handling.admit {
+            rings.is_live(&event_id, now_ms())
+        } else {
+            ends_ms > now_ms() && !rings.is_open_room(room.room_id())
+        }
+    };
+    if let Some(alert) = alert_now() {
         // Without names, none leaves the core. The lookup runs only when the
         // names are allowed.
         let (room_name, caller) = if alert.names {
@@ -177,10 +217,10 @@ async fn ring_arrived(env: &dyn Env, room: &Room, event: Envelope) {
         // ring may have been answered, declined, replaced or expired, and
         // the notifications or their names may have been turned off.
         env.while_open(generation, &mut || {
-            let Some(now) = env.alert() else {
+            let Some(now) = alert_now() else {
                 return;
             };
-            if !rings.is_live(&event_id, now_ms()) {
+            if !wanted() {
                 return;
             }
             let (room_name, caller) = super::rings::toast_names(
@@ -368,6 +408,8 @@ mod tests {
         /// The generations the session reports, one for each ask; the last
         /// one repeats. `None` is a locked session.
         generations: Mutex<Vec<Option<u64>>>,
+        /// The settings for a call that starts in a room.
+        room_call: crate::notifications::RoomCallSettings,
     }
 
     impl TestEnv {
@@ -386,6 +428,25 @@ mod tests {
                 flash_only: false,
                 generations: Mutex::new(generations),
                 before_notify: Mutex::new(None),
+                room_call: crate::notifications::RoomCallSettings {
+                    ring: true,
+                    toast: true,
+                    names: true,
+                    flash: false,
+                },
+            }
+        }
+
+        /// Sets the room call settings.
+        fn room_call(self, ring: bool, toast: bool, names: bool, flash: bool) -> Self {
+            Self {
+                room_call: crate::notifications::RoomCallSettings {
+                    ring,
+                    toast,
+                    names,
+                    flash,
+                },
+                ..self
             }
         }
 
@@ -427,6 +488,9 @@ mod tests {
                 toasts[0]
             };
             names.and_then(|names| crate::notifications::Alert::of(true, names, false))
+        }
+        fn room_call_settings(&self) -> crate::notifications::RoomCallSettings {
+            self.room_call
         }
         fn open_generation(&self) -> Option<u64> {
             let mut generations = self.generations.lock().unwrap();
@@ -624,6 +688,7 @@ mod tests {
             room_id: room_id!("!call:synthetic.test").to_owned(),
             event_id: OwnedEventId::try_from(event).unwrap(),
             sender: OwnedUserId::try_from(sender).unwrap(),
+            kind: RingKind::Direct,
             intent: Intent::Audio,
             ends_ms: now_ms() + 60_000,
         }
@@ -684,9 +749,128 @@ mod tests {
             vec![crate::notifications::Alert {
                 toast: false,
                 names: false,
-                flash: true
+                flash: true,
+                room: false
             }]
         );
+    }
+
+    fn room_ring_event(id: &str, sender: &str) -> Value {
+        let mut content = ring_content();
+        content["notification_type"] = json!("notification");
+        timeline_event(NOTIFICATION_TYPE, id, sender, content)
+    }
+
+    /// The account's push rules with a rule that mutes `ROOM`.
+    fn muting_rules() -> Value {
+        json!({ "type": "m.push_rules", "content": { "global": { "override": [{
+            "rule_id": ROOM, "default": false, "enabled": true, "actions": [],
+            "conditions": [{ "kind": "event_match", "key": "room_id", "pattern": ROOM }]
+        }]}}})
+    }
+
+    /// GIVEN a `notification` event from a member in the call WHEN it syncs
+    /// THEN it is a room ring and a "call started" notification, named only
+    /// when names are allowed, and it does not need desktop notifications.
+    #[tokio::test]
+    async fn given_a_room_call_then_it_is_a_room_ring_and_a_room_notification() {
+        let reply = sync_reply(
+            vec![in_call(CALLER, "BOB")],
+            vec![room_ring_event("$room", CALLER)],
+            &[],
+        );
+        let recorder = run_with(
+            reply,
+            None,
+            |_| {},
+            |listener, toast| TestEnv::new(listener, toast).room_call(true, true, true, false),
+        )
+        .await;
+        let rings = recorder.rings.live(now_ms());
+        assert_eq!(rings.len(), 1);
+        assert_eq!(rings[0].kind, RingKind::Room);
+        assert_eq!(
+            *recorder.toasts.lock().unwrap(),
+            vec![("Planning".to_owned(), "Bob".to_owned())]
+        );
+        assert_eq!(
+            *recorder.alerts.lock().unwrap(),
+            vec![crate::notifications::Alert {
+                toast: true,
+                names: true,
+                flash: false,
+                room: true
+            }]
+        );
+    }
+
+    /// GIVEN the room call settings WHEN a room call syncs THEN the ring and
+    /// the notification each follow their own switch, and both off drops it.
+    #[tokio::test]
+    async fn given_the_room_call_settings_then_ring_and_toast_follow_their_own_switch() {
+        for (ring, toast, rings, toasts) in [
+            (true, true, 1, 1),
+            (true, false, 1, 0),
+            (false, true, 0, 1),
+            (false, false, 0, 0),
+        ] {
+            let reply = sync_reply(
+                vec![in_call(CALLER, "BOB")],
+                vec![room_ring_event("$room", CALLER)],
+                &[],
+            );
+            let recorder = run_with(
+                reply,
+                None,
+                |_| {},
+                |listener, toast_env| {
+                    TestEnv::new(listener, toast_env).room_call(ring, toast, false, false)
+                },
+            )
+            .await;
+            assert_eq!(recorder.rings.live(now_ms()).len(), rings, "{ring} {toast}");
+            assert_eq!(
+                recorder.toasts.lock().unwrap().len(),
+                toasts,
+                "{ring} {toast}"
+            );
+            // The toast-only room call keeps nothing for the page.
+            assert_eq!(
+                recorder.rings_changed.load(Ordering::SeqCst) > 0,
+                rings == 1,
+                "{ring} {toast}"
+            );
+        }
+    }
+
+    /// GIVEN a muted room WHEN a room call syncs THEN no ring and no
+    /// notification result, but a direct ring in that room still rings.
+    #[tokio::test]
+    async fn given_a_muted_room_then_a_room_call_gives_nothing() {
+        let with_rules = |timeline: Vec<Value>| {
+            let mut reply = sync_reply(vec![in_call(CALLER, "BOB")], timeline, &[]);
+            reply["account_data"]["events"]
+                .as_array_mut()
+                .unwrap()
+                .push(muting_rules());
+            reply
+        };
+        let recorder = run_with(
+            with_rules(vec![room_ring_event("$room", CALLER)]),
+            None,
+            |_| {},
+            |listener, toast| TestEnv::new(listener, toast).room_call(true, true, true, true),
+        )
+        .await;
+        assert!(recorder.rings.live(now_ms()).is_empty());
+        assert!(recorder.toasts.lock().unwrap().is_empty());
+        let recorder = run(
+            with_rules(vec![ring_event("$ring", CALLER)]),
+            Some(true),
+            |_| {},
+        )
+        .await;
+        assert_eq!(recorder.rings.live(now_ms()).len(), 1);
     }
 
     /// GIVEN rings that fail a check WHEN they sync THEN none rings and no

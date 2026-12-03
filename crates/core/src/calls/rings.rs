@@ -53,13 +53,30 @@ pub const MAX_EVENT_BYTES: usize = 8 * 1024;
 /// Most rooms with a call flag. The page lists at most this many rooms.
 const MAX_FLAGS: usize = 4096;
 
-/// What a ring is for.
+/// The `notification_type` of a ring event.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
-    /// Ring the user.
+    /// A call to this user: `ring`, from a direct chat.
     Ring,
-    /// Show a visual notice only. This core does not ring for it.
+    /// A call started in a room: `notification`.
     Notification,
+}
+
+/// What an accepted ring is. `ring` is a direct call; `notification` is a
+/// call that started in a room. A room ring is local to this device: its
+/// decline sends nothing, because an MSC4310 decline would tell the room.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RingKind {
+    Direct,
+    Room,
+}
+
+impl RingKind {
+    /// Whether declining a ring of this kind sends a decline event. Only a
+    /// direct ring does; a room ring ends locally.
+    pub fn sends_decline(self) -> bool {
+        self == Self::Direct
+    }
 }
 
 /// A caller's soft hint for the camera. Absent or unknown is audio.
@@ -127,8 +144,6 @@ pub enum Refusal {
     OpenCall,
     /// The sender is this user.
     OwnSender,
-    /// The type is `notification`.
-    NotARing,
     /// The ring ended before it arrived.
     Expired,
     /// The sender is not a joined member.
@@ -181,12 +196,15 @@ pub struct Ring {
     pub room_id: OwnedRoomId,
     pub event_id: OwnedEventId,
     pub sender: OwnedUserId,
+    pub kind: RingKind,
     pub intent: Intent,
     /// Unix milliseconds.
     pub ends_ms: u64,
 }
 
-/// The checks that need no lookup: room, own sender, type and expiry.
+/// The checks that need no lookup: room, own sender, type and expiry. A
+/// `ring` is a direct ring and a `notification` is a room ring; every check
+/// applies to both.
 pub fn screen(event: &Incoming, early: Early, now_ms: u64) -> Result<Ring, Refusal> {
     if !early.room_joined {
         return Err(Refusal::NotJoined);
@@ -198,9 +216,10 @@ pub fn screen(event: &Incoming, early: Early, now_ms: u64) -> Result<Ring, Refus
         return Err(Refusal::OwnSender);
     }
     let notice = parse_notice(&event.content).ok_or(Refusal::Malformed)?;
-    if notice.kind != Kind::Ring {
-        return Err(Refusal::NotARing);
-    }
+    let kind = match notice.kind {
+        Kind::Ring => RingKind::Direct,
+        Kind::Notification => RingKind::Room,
+    };
     let ends_ms = ends_at(&notice, event.origin_server_ts, now_ms);
     if ends_ms <= now_ms {
         return Err(Refusal::Expired);
@@ -210,9 +229,49 @@ pub fn screen(event: &Incoming, early: Early, now_ms: u64) -> Result<Ring, Refus
         room_id: event.room_id.clone(),
         event_id: event.event_id.clone(),
         sender: event.sender.clone(),
+        kind,
         intent: notice.intent,
         ends_ms,
     })
+}
+
+/// What the core does with a screened ring, from the account's settings.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Handling {
+    /// Keep the ring, so the page shows the prompt and plays the ringtone.
+    pub admit: bool,
+    /// Show the call's desktop notification (and flash, as set).
+    pub toast: bool,
+    /// The room's notification mode still has to be read.
+    check_mute: bool,
+}
+
+/// The settings gate, applied before any lookup. A direct ring is always
+/// kept. A room ring is kept when `room_call_ring` is on and notifies when
+/// `room_call_toast` is on; with both off it is dropped (`None`).
+pub fn handling(kind: RingKind, room_call_ring: bool, room_call_toast: bool) -> Option<Handling> {
+    match kind {
+        RingKind::Direct => Some(Handling {
+            admit: true,
+            toast: true,
+            check_mute: false,
+        }),
+        RingKind::Room if room_call_ring || room_call_toast => Some(Handling {
+            admit: room_call_ring,
+            toast: room_call_toast,
+            check_mute: true,
+        }),
+        RingKind::Room => None,
+    }
+}
+
+impl Handling {
+    /// Applies the room's mute state: a muted room gives no room ring and no
+    /// notification. A caller that could not read the mode passes `true`, so
+    /// it fails closed.
+    pub fn unless_muted(self, muted: bool) -> Option<Self> {
+        (!(self.check_mute && muted)).then_some(self)
+    }
 }
 
 /// The checks that need a lookup.
@@ -241,6 +300,19 @@ struct RingState {
 }
 
 impl RingState {
+    /// Records a ring from `sender`, within the sender bounds.
+    fn note_sender(&mut self, sender: &UserId, now_ms: u64) -> Result<(), Refusal> {
+        self.forget_old_senders(now_ms);
+        if self.senders.iter().any(|(user, _)| user == sender) {
+            return Err(Refusal::TooSoon);
+        }
+        if self.senders.len() >= MAX_SENDERS {
+            return Err(Refusal::TooManySenders);
+        }
+        self.senders.push((sender.to_owned(), now_ms));
+        Ok(())
+    }
+
     fn forget_old_senders(&mut self, now_ms: u64) {
         self.senders
             .retain(|(_, at)| now_ms.saturating_sub(*at) < SENDER_GAP_MS || *at > now_ms);
@@ -272,6 +344,28 @@ impl Rings {
         }
     }
 
+    /// Counts a ring that is notified but not kept (`room_call_ring` off)
+    /// against the sender bound, so a flood of room calls makes no more
+    /// notifications than a flood of rings would. Fails like [`admit`].
+    ///
+    /// [`admit`]: Self::admit
+    pub fn note_unkept(
+        &self,
+        room: &RoomId,
+        sender: &UserId,
+        ends_ms: u64,
+        now_ms: u64,
+    ) -> Result<(), Refusal> {
+        if ends_ms <= now_ms {
+            return Err(Refusal::Expired);
+        }
+        let mut state = self.state();
+        if state.open_room.as_deref() == Some(room) {
+            return Err(Refusal::OpenCall);
+        }
+        state.note_sender(sender, now_ms)
+    }
+
     /// Keeps `ring` within the bounds: one for each room (the newer one
     /// replaces the older), at most [`MAX_RINGS`] (the oldest is dropped),
     /// and one for each sender in [`SENDER_GAP_MS`].
@@ -283,14 +377,7 @@ impl Rings {
         if state.open_room.as_ref() == Some(&ring.room_id) {
             return Err(Refusal::OpenCall);
         }
-        state.forget_old_senders(now_ms);
-        if state.senders.iter().any(|(user, _)| *user == ring.sender) {
-            return Err(Refusal::TooSoon);
-        }
-        if state.senders.len() >= MAX_SENDERS {
-            return Err(Refusal::TooManySenders);
-        }
-        state.senders.push((ring.sender.clone(), now_ms));
+        state.note_sender(&ring.sender, now_ms)?;
         state.last_id = state.last_id.wrapping_add(1);
         ring.id = state.last_id;
         // Expired rings go first, so they never push out a live one.
@@ -320,13 +407,18 @@ impl Rings {
             .any(|ring| ring.event_id == *event_id && ring.ends_ms > now_ms)
     }
 
-    /// The ring in `room` that has not expired: its event and its sender.
-    pub fn target(&self, room: &RoomId, now_ms: u64) -> Option<(OwnedEventId, OwnedUserId)> {
+    /// The ring in `room` that has not expired: its event, its sender and
+    /// its kind.
+    pub fn target(
+        &self,
+        room: &RoomId,
+        now_ms: u64,
+    ) -> Option<(OwnedEventId, OwnedUserId, RingKind)> {
         self.state()
             .rings
             .iter()
             .find(|ring| ring.room_id == room && ring.ends_ms > now_ms)
-            .map(|ring| (ring.event_id.clone(), ring.sender.clone()))
+            .map(|ring| (ring.event_id.clone(), ring.sender.clone(), ring.kind))
     }
 
     /// Ends the ring in `room`. Whether there was one.
@@ -599,6 +691,7 @@ mod tests {
             room_id: matrix_sdk::ruma::OwnedRoomId::try_from(room).unwrap(),
             event_id: event_id!("$n:example.org").to_owned(),
             sender: OwnedUserId::try_from(sender).unwrap(),
+            kind: RingKind::Direct,
             intent: Intent::Audio,
             ends_ms,
         }
@@ -611,6 +704,7 @@ mod tests {
         assert_eq!(ring.intent, Intent::Video);
         assert_eq!(ring.ends_ms, NOW + 90_000);
         assert_eq!(ring.sender, user_id!("@alice:example.org"));
+        assert_eq!(ring.kind, RingKind::Direct);
     }
 
     #[test]
@@ -627,9 +721,131 @@ mod tests {
     }
 
     #[test]
-    fn given_a_notification_type_then_the_ring_is_refused() {
+    fn given_a_notification_type_then_it_screens_as_a_room_ring() {
         let event = incoming(content("notification", NOW, 90_000), NOW);
-        assert_eq!(screen(&event, early(), NOW), Err(Refusal::NotARing));
+        let ring = screen(&event, early(), NOW + 1_000).unwrap();
+        assert_eq!(ring.kind, RingKind::Room);
+        assert_eq!(ring.ends_ms, NOW + 90_000);
+    }
+
+    #[test]
+    fn given_a_room_ring_then_every_screening_rule_still_applies() {
+        let event = incoming(content("notification", NOW, 90_000), NOW);
+        let refused = |early: Early, now: u64| screen(&event, early, now);
+        assert_eq!(
+            refused(
+                Early {
+                    room_joined: false,
+                    ..early()
+                },
+                NOW
+            ),
+            Err(Refusal::NotJoined)
+        );
+        assert_eq!(
+            refused(
+                Early {
+                    open_call_room: true,
+                    ..early()
+                },
+                NOW
+            ),
+            Err(Refusal::OpenCall)
+        );
+        assert_eq!(
+            refused(
+                Early {
+                    sender_is_self: true,
+                    ..early()
+                },
+                NOW
+            ),
+            Err(Refusal::OwnSender)
+        );
+        assert_eq!(refused(early(), NOW + 90_000), Err(Refusal::Expired));
+        // The lifetime cap and the skew rule hold for a room ring too.
+        let long = incoming(content("notification", NOW, 10_000_000), NOW);
+        assert_eq!(
+            screen(&long, early(), NOW).unwrap().ends_ms,
+            NOW + MAX_LIFE_MS
+        );
+        let skewed = incoming(content("notification", NOW + 60_000, 90_000), NOW);
+        assert_eq!(screen(&skewed, early(), NOW).unwrap().ends_ms, NOW + 90_000);
+    }
+
+    #[test]
+    fn given_room_rings_then_the_bounds_apply_to_them() {
+        let rings = Rings::default();
+        let room_ring = |room: &str, sender: &str| Ring {
+            kind: RingKind::Room,
+            ..ring(room, sender, NOW + 5_000)
+        };
+        rings.admit(room_ring("!a:s", "@a:s"), NOW).unwrap();
+        // One ring for each sender in 30 s.
+        assert_eq!(
+            rings.admit(room_ring("!b:s", "@a:s"), NOW + 1),
+            Err(Refusal::TooSoon)
+        );
+        // One ring for each room: a newer one replaces the older.
+        rings.admit(room_ring("!a:s", "@b:s"), NOW + 2).unwrap();
+        assert_eq!(rings.live(NOW + 3).len(), 1);
+        // At most four in all.
+        for (i, room) in ["!c:s", "!d:s", "!e:s", "!f:s"].into_iter().enumerate() {
+            rings
+                .admit(room_ring(room, &format!("@u{i}:s")), NOW + 4)
+                .unwrap();
+        }
+        assert_eq!(rings.live(NOW + 5).len(), MAX_RINGS);
+    }
+
+    #[test]
+    fn given_the_room_call_settings_then_a_room_ring_is_handled_as_set() {
+        let direct = handling(RingKind::Direct, false, false).unwrap();
+        assert!(direct.admit && direct.toast);
+        assert_eq!(handling(RingKind::Room, false, false), None);
+        let toast_only = handling(RingKind::Room, false, true).unwrap();
+        assert!(!toast_only.admit && toast_only.toast);
+        let ring_only = handling(RingKind::Room, true, false).unwrap();
+        assert!(ring_only.admit && !ring_only.toast);
+        let both = handling(RingKind::Room, true, true).unwrap();
+        assert!(both.admit && both.toast);
+    }
+
+    #[test]
+    fn given_a_muted_room_then_a_room_ring_gives_nothing_but_a_direct_ring_stays() {
+        let both = handling(RingKind::Room, true, true).unwrap();
+        assert_eq!(both.unless_muted(true), None);
+        assert_eq!(both.unless_muted(false), Some(both));
+        let direct = handling(RingKind::Direct, true, true).unwrap();
+        assert_eq!(direct.unless_muted(true), Some(direct));
+    }
+
+    #[test]
+    fn given_a_room_ring_when_declined_then_no_decline_event_is_sent() {
+        assert!(RingKind::Direct.sends_decline());
+        assert!(!RingKind::Room.sends_decline());
+    }
+
+    #[test]
+    fn given_an_unkept_room_ring_then_it_counts_against_the_sender_bound() {
+        let rings = Rings::default();
+        let (room, sender) = (room_id!("!r:s"), user_id!("@a:s"));
+        rings.note_unkept(room, sender, NOW + 5_000, NOW).unwrap();
+        assert_eq!(
+            rings.note_unkept(room, sender, NOW + 5_000, NOW + 1),
+            Err(Refusal::TooSoon)
+        );
+        assert_eq!(
+            rings.note_unkept(room, user_id!("@b:s"), NOW, NOW),
+            Err(Refusal::Expired)
+        );
+        rings.set_open_room(Some(room));
+        assert_eq!(
+            rings.note_unkept(room, user_id!("@c:s"), NOW + 5_000, NOW),
+            Err(Refusal::OpenCall)
+        );
+        // Nothing is kept for the page.
+        assert!(rings.live(NOW).is_empty());
     }
 
     #[test]
@@ -911,12 +1127,13 @@ mod tests {
     }
 
     #[test]
-    fn given_a_ring_then_its_decline_target_is_its_event_and_sender() {
+    fn given_a_ring_then_its_decline_target_is_its_event_sender_and_kind() {
         let rings = Rings::default();
         rings.admit(ring("!r:s", "@a:s", NOW + 5_000), NOW).unwrap();
-        let (event, sender) = rings.target(room_id!("!r:s"), NOW).unwrap();
+        let (event, sender, kind) = rings.target(room_id!("!r:s"), NOW).unwrap();
         assert_eq!(event, event_id!("$n:example.org"));
         assert_eq!(sender, user_id!("@a:s"));
+        assert_eq!(kind, RingKind::Direct);
         assert!(rings.target(room_id!("!other:s"), NOW).is_none());
     }
 

@@ -45,6 +45,9 @@ pub struct Alert {
     pub names: bool,
     /// Ask for attention: flash the taskbar.
     pub flash: bool,
+    /// The alert is for a call that started in a room, not a call to this
+    /// user: the text says "Call started", not "Incoming call".
+    pub room: bool,
 }
 
 impl Alert {
@@ -55,8 +58,47 @@ impl Alert {
             toast,
             names: toast && names,
             flash,
+            room: false,
         })
     }
+}
+
+/// The settings for a call that starts in a room (room-call notification
+/// and ring), read together from the account's settings.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RoomCallSettings {
+    /// `room_call_ring`: keep the ring, so the page shows it and rings.
+    pub ring: bool,
+    /// `room_call_toast`: show a desktop notification.
+    pub toast: bool,
+    /// `notification_names`: the names may leave the core.
+    pub names: bool,
+    /// `flash_taskbar`.
+    pub flash: bool,
+}
+
+impl RoomCallSettings {
+    /// The alert for a room call: the notification has its own setting and
+    /// does not need `desktop_notifications`. The flash follows
+    /// `flash_taskbar`. `None` when neither would show.
+    pub fn alert(self) -> Option<Alert> {
+        Alert::of(self.toast, self.names, self.flash).map(|alert| Alert {
+            room: true,
+            ..alert
+        })
+    }
+}
+
+/// Whether the user muted `room`. The SDK reads the mode from the push rules
+/// it last synced and has no failure path, so there is no unreadable case to
+/// close; a room with no rule of its own is not muted.
+pub async fn room_muted(client: &Client, room: &matrix_sdk::ruma::RoomId) -> bool {
+    client
+        .notification_settings()
+        .await
+        .get_user_defined_room_notification_mode(room)
+        .await
+        == Some(RoomNotificationMode::Mute)
 }
 
 /// The four kinds of room the default rules cover.
@@ -306,7 +348,8 @@ mod tests {
                 Some(Alert {
                     toast: false,
                     names: false,
-                    flash: true
+                    flash: true,
+                    room: false
                 })
             );
             for flash in [false, true] {
@@ -315,11 +358,45 @@ mod tests {
                     Some(Alert {
                         toast: true,
                         names,
-                        flash
+                        flash,
+                        room: false
                     })
                 );
             }
         }
+    }
+
+    /// GIVEN the room call settings WHEN the alert is made THEN it is a room
+    /// alert that does not depend on `desktop_notifications`, names go only
+    /// with the toast, and the flash follows its own setting.
+    #[test]
+    fn given_the_room_call_settings_then_the_alert_is_a_room_alert() {
+        let settings = |toast, names, flash| RoomCallSettings {
+            ring: true,
+            toast,
+            names,
+            flash,
+        };
+        assert_eq!(settings(false, true, false).alert(), None);
+        assert_eq!(
+            settings(true, true, false).alert(),
+            Some(Alert {
+                toast: true,
+                names: true,
+                flash: false,
+                room: true
+            })
+        );
+        assert_eq!(
+            settings(false, true, true).alert(),
+            Some(Alert {
+                toast: false,
+                names: false,
+                flash: true,
+                room: true
+            })
+        );
+        assert!(!settings(true, false, true).alert().unwrap().names);
     }
 
     /// GIVEN event times WHEN checked THEN only events at most two minutes

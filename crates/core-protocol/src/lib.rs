@@ -1199,7 +1199,8 @@ pub enum Event {
     /// settings leave names out, and when `toast` is false. Coalesced: only
     /// the latest waits. `call` is true for an incoming call ring
     /// (ADR-0052): the text is then "Incoming call", with the caller's name
-    /// only when `sender` is not empty.
+    /// only when `sender` is not empty; with `room_call` it is "Call
+    /// started".
     Notification {
         room: String,
         sender: String,
@@ -1212,6 +1213,11 @@ pub enum Event {
         /// (ADR-0073): once for a message, until the focus for a call.
         #[serde(default)]
         flash: bool,
+        /// With `call`: the call started in a room, not to this user. The
+        /// text is then "Call started", not "Incoming call". An older core
+        /// omits it, and the event reads as a call to this user.
+        #[serde(default)]
+        room_call: bool,
     },
 }
 
@@ -2675,9 +2681,12 @@ mod tests {
                         flash_taskbar: false,
                         ring_sound: true,
                         call_tones: false,
+                        confirm_links: true,
+                        room_call_toast: false,
+                        room_call_ring: true,
                     },
                 },
-                r#"{"id":1,"call":{"command":"set_account_settings","settings":{"enterSends":false,"chatTextPercent":120,"interfaceTextPercent":90,"desktopNotifications":true,"sendTyping":false,"sendReadReceipts":true,"idleLockMinutes":15,"notificationNames":false,"loadRoomPictures":true,"captureProtection":false,"timelineEvents":{"joins":true,"leaves":false,"invitations":true,"removals":true,"joinRequests":true,"displayNames":true,"profilePictures":true,"roomName":true,"topic":true,"roomPicture":true,"encryption":true,"joinRule":true,"historyVisibility":true,"permissions":true,"addresses":true,"pinnedMessages":true,"guestAccess":true,"serverAccess":true,"creation":true,"upgrades":true,"verification":true,"calls":true,"callSignalling":true,"polls":true,"stickers":true,"locations":true,"spaces":true,"widgets":true,"otherEvents":true,"deletedMessages":true},"theme":"paper_dark","sharePresence":false,"presence":"unavailable","flashTaskbar":false,"ringSound":true,"callTones":false}}}"#,
+                r#"{"id":1,"call":{"command":"set_account_settings","settings":{"enterSends":false,"chatTextPercent":120,"interfaceTextPercent":90,"desktopNotifications":true,"sendTyping":false,"sendReadReceipts":true,"idleLockMinutes":15,"notificationNames":false,"loadRoomPictures":true,"captureProtection":false,"timelineEvents":{"joins":true,"leaves":false,"invitations":true,"removals":true,"joinRequests":true,"displayNames":true,"profilePictures":true,"roomName":true,"topic":true,"roomPicture":true,"encryption":true,"joinRule":true,"historyVisibility":true,"permissions":true,"addresses":true,"pinnedMessages":true,"guestAccess":true,"serverAccess":true,"creation":true,"upgrades":true,"verification":true,"calls":true,"callSignalling":true,"polls":true,"stickers":true,"locations":true,"spaces":true,"widgets":true,"otherEvents":true,"deletedMessages":true},"theme":"paper_dark","sharePresence":false,"presence":"unavailable","flashTaskbar":false,"ringSound":true,"callTones":false,"confirmLinks":true,"roomCallToast":false,"roomCallRing":true}}}"#,
             ),
             (
                 Call::ProfileList {},
@@ -2977,12 +2986,13 @@ mod tests {
             call: false,
             toast: true,
             flash: false,
+            room_call: false,
         });
         let mut sent = Vec::new();
         send(&mut sent, &event).unwrap();
         assert_eq!(
             String::from_utf8(sent[17..].to_vec()).unwrap(),
-            r#"{"event":{"notification":{"room":"Plans","sender":"Bob","call":false,"toast":true,"flash":false}}}"#
+            r#"{"event":{"notification":{"room":"Plans","sender":"Bob","call":false,"toast":true,"flash":false,"room_call":false}}}"#
         );
         // A flash with no desktop notification carries no names (ADR-0073).
         let event = CoreMessage::Event(Event::Notification {
@@ -2991,12 +3001,13 @@ mod tests {
             call: false,
             toast: false,
             flash: true,
+            room_call: false,
         });
         let mut sent = Vec::new();
         send(&mut sent, &event).unwrap();
         assert_eq!(
             String::from_utf8(sent[17..].to_vec()).unwrap(),
-            r#"{"event":{"notification":{"room":"","sender":"","call":false,"toast":false,"flash":true}}}"#
+            r#"{"event":{"notification":{"room":"","sender":"","call":false,"toast":false,"flash":true,"room_call":false}}}"#
         );
         // A ring's notification and its coalesced page event (ADR-0052).
         let event = CoreMessage::Event(Event::Notification {
@@ -3005,12 +3016,13 @@ mod tests {
             call: true,
             toast: true,
             flash: true,
+            room_call: false,
         });
         let mut sent = Vec::new();
         send(&mut sent, &event).unwrap();
         assert_eq!(
             String::from_utf8(sent[17..].to_vec()).unwrap(),
-            r#"{"event":{"notification":{"room":"","sender":"","call":true,"toast":true,"flash":true}}}"#
+            r#"{"event":{"notification":{"room":"","sender":"","call":true,"toast":true,"flash":true,"room_call":false}}}"#
         );
         // GIVEN a notification without the ADR-0073 flags WHEN read THEN it
         // is a desktop notification with no flash, as before.
@@ -3022,6 +3034,37 @@ mod tests {
                 call: false,
                 toast: true,
                 flash: false,
+                room_call: false,
+            }
+        );
+        // A room call's notification, and one from an older core without the
+        // field, which reads as a call to this user.
+        let event = CoreMessage::Event(Event::Notification {
+            room: "Plans".into(),
+            sender: "Bob".into(),
+            call: true,
+            toast: true,
+            flash: false,
+            room_call: true,
+        });
+        let mut sent = Vec::new();
+        send(&mut sent, &event).unwrap();
+        assert_eq!(
+            String::from_utf8(sent[17..].to_vec()).unwrap(),
+            r#"{"event":{"notification":{"room":"Plans","sender":"Bob","call":true,"toast":true,"flash":false,"room_call":true}}}"#
+        );
+        assert_eq!(
+            serde_json::from_str::<Event>(
+                r#"{"notification":{"room":"a","sender":"b","call":true,"toast":true,"flash":true}}"#
+            )
+            .unwrap(),
+            Event::Notification {
+                room: "a".into(),
+                sender: "b".into(),
+                call: true,
+                toast: true,
+                flash: true,
+                room_call: false,
             }
         );
         let mut sent = Vec::new();

@@ -1239,7 +1239,10 @@ test('GIVEN the preferences WHEN they show THEN the sizes, the level and desktop
     presence: 'online',
     flashTaskbar: true,
     ringSound: true,
-    callTones: false
+    callTones: false,
+    confirmLinks: false,
+    roomCallToast: true,
+    roomCallRing: true
   };
   const html = render(Preferences, {
     props: { settings, failure: null, mac: false, profilePassphrase: true, onchange: () => {} }
@@ -1320,8 +1323,39 @@ test('GIVEN the preferences WHEN they show THEN the sizes, the level and desktop
     return found[1] !== undefined;
   };
   assert.equal(checked('Flash the taskbar'), true);
+  // Links open after a question unless the account turned it off.
+  assert.equal(checked('Ask before opening links'), false);
+  assert.match(html, /Shows the full address and asks before your browser opens it\./);
+  assert.equal(
+    render(Preferences, {
+      props: {
+        settings: { ...settings, confirmLinks: true },
+        failure: null,
+        mac: false,
+        profilePassphrase: true,
+        onchange: () => {}
+      }
+    }).body.match(switchFor('Ask before opening links'))?.[1] !== undefined,
+    true
+  );
   assert.equal(checked('Ring for incoming calls'), true);
   assert.equal(checked('Play a tone when someone joins or leaves the call'), false);
+  // A call that starts in a room has its own two switches.
+  assert.equal(checked('Show a notification when a call starts in a room'), true);
+  assert.equal(checked('Ring when a call starts in a room'), true);
+  const roomOff = render(Preferences, {
+    props: {
+      settings: { ...settings, roomCallToast: false, roomCallRing: false },
+      failure: null,
+      mac: false,
+      profilePassphrase: true,
+      onchange: () => {}
+    }
+  }).body;
+  for (const label of ['Show a notification when a call starts in a room', 'Ring when a call starts in a room']) {
+    assert.equal(roomOff.match(switchFor(label))?.[1], undefined, label);
+    assert.ok(roomOff.match(switchFor(label)), label);
+  }
   assert.match(html, /system's default speaker, not on the speaker chosen for calls/);
   assert.match(html, /room with two members/);
   assert.match(html, /never the message itself/);

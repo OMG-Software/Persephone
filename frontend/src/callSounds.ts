@@ -66,17 +66,22 @@ export function partyChange(before: CallStatus | null, after: CallStatus): 'join
 
 /**
  * Whether the ringtone plays: a ring is shown, this account's saved settings
- * have been read, the ringtone is on and the call is not deafened. Until the
- * settings are read the page has the defaults, which ring, so an account
- * that turned the ringtone off would ring until they arrive.
+ * have been read, the switch for that kind of ring is on and the call is not
+ * deafened. `ringSound` is the switch for rings to this user (`direct`);
+ * `roomCallRing` alone is the switch for calls that start in a room
+ * (`room`). Until the settings are read the page has the defaults, which
+ * ring, so an account that turned the ringtone off would ring until they
+ * arrive.
  */
 export function ringWanted(
-  rings: number,
+  rings: { direct: number; room: number },
   settingsRead: boolean,
   ringSound: boolean,
+  roomCallRing: boolean,
   deafened: boolean
 ): boolean {
-  return rings > 0 && settingsRead && ringSound && !deafened;
+  if (!settingsRead || deafened) return false;
+  return (rings.direct > 0 && ringSound) || (rings.room > 0 && roomCallRing);
 }
 
 /** The parts of Web Audio that the player uses, so tests can stand in. */

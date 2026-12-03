@@ -13,6 +13,10 @@
 
 use crate::credentials::{CredentialSource, PromptError};
 use persephone_core_protocol::ErrorCode;
+use std::{
+    sync::{Mutex, PoisonError},
+    time::{Duration, Instant},
+};
 use url::Url;
 
 /// Longest link either side accepts, in bytes.
@@ -87,16 +91,73 @@ pub fn question(url: &Url) -> Result<(&'static str, String), PromptError> {
     ))
 }
 
-/// Asks in the core's own window whether to open a checked link, then opens
-/// it in the default browser: `true` when opened, `false` when the user said
-/// no or closed the question. Nothing opens without an explicit yes.
-pub fn open(source: &dyn CredentialSource, url: &Url) -> Result<bool, ErrorCode> {
-    let (caption, message) = question(url).map_err(|_| ErrorCode::InvalidArgument)?;
-    match source.confirm_open_link(caption, &message) {
-        Ok(true) => {}
-        Ok(false) | Err(PromptError::Cancelled) => return Ok(false),
-        Err(PromptError::Unsupported) => return Err(ErrorCode::Unavailable),
-        Err(_) => return Err(ErrorCode::Internal),
+/// Whether the core asks before it opens a checked link.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Confirm {
+    /// Ask in the core's own window; open only after an explicit yes.
+    Ask,
+    /// The account turned the question off: open at once, within the rate
+    /// bound of [`Spacing`].
+    Skip,
+}
+
+/// The shortest time between two links that open without a question. The
+/// page is untrusted (ADR-0004), so this bounds the browser tabs a
+/// compromised page can open.
+pub const MIN_SPACING: Duration = Duration::from_secs(1);
+
+/// Remembers when a link last opened without a question.
+#[derive(Debug, Default)]
+pub struct Spacing(Mutex<Option<Instant>>);
+
+impl Spacing {
+    /// Whether a link may open at `now`. When it may, `now` is recorded.
+    /// A clock that went back counts as too soon.
+    pub fn admit(&self, now: Instant) -> bool {
+        let mut last = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let allowed = last.is_none_or(|before| {
+            now.checked_duration_since(before)
+                .is_some_and(|gap| gap >= MIN_SPACING)
+        });
+        if allowed {
+            *last = Some(now);
+        }
+        allowed
+    }
+}
+
+/// Opens a checked link in the default browser: `true` when opened, `false`
+/// when the user said no or closed the question. With [`Confirm::Ask`],
+/// nothing opens without an explicit yes. With [`Confirm::Skip`], no
+/// question is asked and a link that comes less than [`MIN_SPACING`] after
+/// the last one is refused with `LimitExceeded`.
+pub fn open(
+    source: &dyn CredentialSource,
+    url: &Url,
+    confirm: Confirm,
+    spacing: &Spacing,
+    now: Instant,
+) -> Result<bool, ErrorCode> {
+    // The opener's own check, here for every platform: without the question
+    // nothing else checks the printable ASCII form before the Windows shell.
+    if openable(url.as_str()).is_none() {
+        return Err(ErrorCode::InvalidArgument);
+    }
+    match confirm {
+        Confirm::Ask => {
+            let (caption, message) = question(url).map_err(|_| ErrorCode::InvalidArgument)?;
+            match source.confirm_open_link(caption, &message) {
+                Ok(true) => {}
+                Ok(false) | Err(PromptError::Cancelled) => return Ok(false),
+                Err(PromptError::Unsupported) => return Err(ErrorCode::Unavailable),
+                Err(_) => return Err(ErrorCode::Internal),
+            }
+        }
+        Confirm::Skip => {
+            if !spacing.admit(now) {
+                return Err(ErrorCode::LimitExceeded);
+            }
+        }
     }
     source
         .open_link(url.as_str())
@@ -158,7 +219,17 @@ mod tests {
             (Err(PromptError::Unsupported), Err(ErrorCode::Unavailable)),
         ] {
             let asker = Asker::new(answer);
-            assert_eq!(open(&asker, &url), expected, "{answer:?}");
+            assert_eq!(
+                open(
+                    &asker,
+                    &url,
+                    Confirm::Ask,
+                    &Spacing::default(),
+                    Instant::now()
+                ),
+                expected,
+                "{answer:?}"
+            );
             assert_eq!(asker.asked.lock().unwrap().len(), 1);
             let opened = asker.opened.lock().unwrap().clone();
             if expected == Ok(true) {
@@ -166,6 +237,68 @@ mod tests {
             } else {
                 assert!(opened.is_empty(), "{answer:?} opened {opened:?}");
             }
+        }
+    }
+
+    /// GIVEN the question is off WHEN a checked link is opened THEN it opens
+    /// and nothing is asked.
+    #[test]
+    fn given_the_question_off_then_a_link_opens_without_asking() {
+        let asker = Asker::new(Ok(false));
+        let url = checked("https://example.org/page").unwrap();
+        let result = open(
+            &asker,
+            &url,
+            Confirm::Skip,
+            &Spacing::default(),
+            Instant::now(),
+        );
+        assert_eq!(result, Ok(true));
+        assert!(asker.asked.lock().unwrap().is_empty());
+        assert_eq!(*asker.opened.lock().unwrap(), ["https://example.org/page"]);
+    }
+
+    /// GIVEN the question is off WHEN two links come less than a second
+    /// apart THEN the second opens nothing and is refused, and one a second
+    /// after the first opens.
+    #[test]
+    fn given_the_question_off_then_links_open_at_most_once_a_second() {
+        let asker = Asker::new(Ok(false));
+        let spacing = Spacing::default();
+        let url = checked("https://example.org/page").unwrap();
+        let start = Instant::now();
+        let go = |at| open(&asker, &url, Confirm::Skip, &spacing, at);
+        assert_eq!(go(start), Ok(true));
+        assert_eq!(go(start), Err(ErrorCode::LimitExceeded));
+        let almost = start + MIN_SPACING - Duration::from_millis(1);
+        assert_eq!(go(almost), Err(ErrorCode::LimitExceeded));
+        assert_eq!(asker.opened.lock().unwrap().len(), 1);
+        // A refused request does not restart the wait.
+        assert_eq!(go(start + MIN_SPACING), Ok(true));
+        assert_eq!(asker.opened.lock().unwrap().len(), 2);
+        assert!(asker.asked.lock().unwrap().is_empty());
+    }
+
+    /// GIVEN the question is on WHEN links come at once THEN the rate bound
+    /// does not apply and each is asked.
+    #[test]
+    fn given_the_question_on_then_the_rate_bound_does_not_apply() {
+        let asker = Asker::new(Ok(true));
+        let spacing = Spacing::default();
+        let url = checked("https://example.org/page").unwrap();
+        let now = Instant::now();
+        for _ in 0..3 {
+            assert_eq!(open(&asker, &url, Confirm::Ask, &spacing, now), Ok(true));
+        }
+        assert_eq!(asker.asked.lock().unwrap().len(), 3);
+    }
+
+    /// GIVEN the question is off WHEN a refused link is checked THEN no URL
+    /// reaches the opener, so nothing opens.
+    #[test]
+    fn given_the_question_off_then_refused_links_never_reach_the_opener() {
+        for bad in ["javascript:alert(1)", "https://user@example.org/"] {
+            assert!(checked(bad).is_none(), "{bad}");
         }
     }
 

@@ -330,6 +330,42 @@ Proposed option: "a contained call worker".
   authority through the widget API, against ADR-0004 and the rule against
   external assets.
 
+## Amendment of 2026-12-03: the call's sound is exempt from Windows ducking
+
+Status of this amendment: proposed. On 3 December 2026 the owner reported
+that call sound was very soft on Windows, and that other programs' sound
+dropped when a call started.
+
+Facts:
+
+* Windows lowers every non-communication audio session while a
+  communication stream is open, by the user's Sound > Communications choice
+  ("Reduce the volume of other sounds by 80%" by default).
+* libwebrtc's Windows audio module (prebuilt, `tools/webrtc.json`) sets no
+  stream category and no ducking preference. Its streams join the process's
+  default audio session on each endpoint.
+
+Decision:
+
+* Before the call's sound starts, the worker sets
+  `IAudioSessionControl2::SetDuckingPreference(TRUE)` on its own default
+  session on the chosen speaker, the console default speaker and the
+  communications default speaker (`ducking.rs`). Before a speaker change
+  during a call it sets it on the new speaker. Windows then does not lower
+  the call's own sound. Every failure is ignored; the diagnostic log gets a
+  fixed text and the HRESULT only.
+
+Consequences:
+
+* Other programs can still be lowered while a call runs. Only the stream
+  category (`IAudioClient2::SetClientProperties`, for example
+  `AudioCategory_GameChat`) set inside libwebrtc before `Initialize` could
+  stop that, which needs a libwebrtc built from patched source instead of
+  LiveKit's prebuilt archive. Until then the user's Windows setting ("Do
+  nothing") decides.
+* Not measured yet: that the opt-out lifts the reduction for the session
+  libwebrtc uses, and that it works inside the call AppContainer.
+
 ## Links
 
 * [MatrixRTC call standards research](../research/matrixrtc-call-standards.md)

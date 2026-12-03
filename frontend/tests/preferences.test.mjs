@@ -82,7 +82,10 @@ test('GIVEN an account whose settings have not loaded THEN Enter sends, sizes ar
     presence: 'online',
     flashTaskbar: true,
     ringSound: true,
-    callTones: true
+    callTones: true,
+    confirmLinks: false,
+    roomCallToast: true,
+    roomCallRing: true
   });
 });
 

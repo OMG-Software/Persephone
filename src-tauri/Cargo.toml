@@ -57,6 +57,9 @@ windows-sys = { version = "=0.61.2", features = [
   "Win32_Security",
   "Win32_Storage_FileSystem",
   "Win32_System_Console",
+  # `GetNamedPipeServerProcessId`: the core's process ID from the channel,
+  # for the foreground grant before a core prompt (`foreground.rs`).
+  "Win32_System_Pipes",
   "Win32_System_Threading",
   "Win32_UI_WindowsAndMessaging",
 ] }
