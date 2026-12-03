@@ -464,6 +464,15 @@ export function setCallFullscreen(on: boolean): Promise<void> {
   return invoke<void>('set_call_fullscreen', { on });
 }
 
+/**
+ * Puts the main window in full screen or out of it, for the image viewer.
+ * The host does it on Windows only; the web view does it elsewhere
+ * (ADR-0060 amendment of 3 December 2026).
+ */
+export function setMainFullscreen(on: boolean): Promise<void> {
+  return invoke<void>('set_main_fullscreen', { on });
+}
+
 /** Closes the call window, if it is open. The call goes on. */
 export function closeCallWindow(): Promise<void> {
   return invoke<void>('close_call_window');

@@ -2046,8 +2046,11 @@ kbd {
   cursor: zoom-in;
 }
 
-/* The full-size viewer covers the window, black in every theme. */
+/* The full-size viewer covers the window, black in every theme. Its place
+   is set here, not left to the web view's own dialog styles. */
 .image-viewer {
+  position: fixed;
+  inset: 0;
   width: 100%;
   max-width: none;
   height: 100%;
@@ -2061,9 +2064,15 @@ kbd {
   color: var(--stage-ink);
 }
 
-.image-viewer[open] {
+/* The bar and the stage. The frame, not the dialog, is the full-screen
+   element (a dialog cannot be one): it fills the dialog in the window, and
+   the screen in full screen. */
+.image-viewer-frame {
   display: grid;
   grid-template-rows: auto minmax(0, 1fr);
+  width: 100%;
+  height: 100%;
+  background: var(--stage);
 }
 
 .image-viewer-bar {

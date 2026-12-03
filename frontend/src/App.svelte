@@ -38,7 +38,8 @@
   import HealthDetails from './HealthDetails.svelte';
   import AppMenuSettings from './AppMenuSettings.svelte';
   import DiagnosticsSettings from './DiagnosticsSettings.svelte';
-  import { callCamera, callDeafen, callDeclineRing, callDevices, callScreen, openCallWindow, callJoin, callLeave, callMute, callReadiness, callRings, callStatus, callVolume, changeRoom, roomMembers, jumpToDate, eventContext, setPinned, setRoomPreference, startConversation } from './bridge';
+  import { callCamera, callDeafen, callDeclineRing, callDevices, callScreen, openCallWindow, callJoin, callLeave, callMute, callReadiness, callRings, callStatus, callVolume, changeRoom, roomMembers, jumpToDate, eventContext, setMainFullscreen, setPinned, setRoomPreference, startConversation } from './bridge';
+  import { FullscreenReporter } from './fullscreen';
   import { LEAVE_NOT_DONE, LEAVE_QUESTION, LEAVING_TEXT, leaveAfterDraftFlush } from './roomLeave';
   import type { FocusedTimeline, ImagePick } from '../../crates/contracts/generated/contracts';
   import LocalSearch from './LocalSearch.svelte';
@@ -1793,6 +1794,16 @@
       switching = false;
     }
   }
+
+  // The image viewer's full screen (ImageViewer.svelte): the host turns the
+  // window full screen on Windows only, so every change of the document's
+  // full-screen element is reported, including the one when the viewer closes.
+  onMount(() => {
+    const reporter = new FullscreenReporter(document, setMainFullscreen);
+    const report = () => reporter.report();
+    document.addEventListener('fullscreenchange', report);
+    return () => document.removeEventListener('fullscreenchange', report);
+  });
 
   onMount(async () => {
     // Register for session changes before loading anything from the session:

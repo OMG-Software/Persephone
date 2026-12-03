@@ -1,10 +1,12 @@
-// Full screen for one element of the call window (ADR-0060). It uses the
-// web view's DOM Fullscreen API. On macOS and Linux the web view turns its
-// window full screen with the element. On Windows it only fills the web
-// view, so the page reports each change to the host (`FullscreenReporter`),
-// which turns the call window full screen. The reporter keeps one report in
-// flight, so reports cannot reach the host in another order. These functions
-// take the document as an argument, so a test can pass a fake.
+// Full screen for one element of a page: a screen share in the call window,
+// or the image viewer in the main window (ADR-0060 and its amendments). It
+// uses the web view's DOM Fullscreen API. On macOS and Linux the web view
+// turns its window full screen with the element. On Windows it only fills
+// the web view, so the page reports each change to the host
+// (`FullscreenReporter`), which turns that window full screen. The reporter
+// keeps one report in flight, so reports cannot reach the host in another
+// order. These functions take the document as an argument, so a test can
+// pass a fake.
 import { LatestOnly } from './calls.ts';
 
 /** The part of `Document` that these functions use. */
@@ -57,4 +59,18 @@ export async function toggleFullscreen(doc: FullscreenDocument, element: Fullscr
   } catch {
     // The window stays as it was.
   }
+}
+
+/**
+ * Takes the document out of full screen when `element` fills the screen,
+ * and says whether it did. A dialog's Escape (its `cancel` event) then leaves
+ * full screen and keeps the dialog open; a dialog that closes leaves full
+ * screen first. A refusal is dropped, as in `toggleFullscreen`.
+ */
+export function leaveFullscreen(doc: FullscreenDocument, element: unknown): boolean {
+  if (!isFullscreen(doc, element)) return false;
+  doc.exitFullscreen().catch(() => {
+    // The window stays as it was.
+  });
+  return true;
 }

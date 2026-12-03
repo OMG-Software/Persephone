@@ -152,6 +152,7 @@ fn main() {
             "open_call_window",
             "close_call_window",
             "set_call_fullscreen",
+            "set_main_fullscreen",
             "call_window_ready",
         ]));
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {

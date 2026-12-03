@@ -226,6 +226,30 @@ test('GIVEN images, files and notices WHEN pin and report are offered THEN they 
   assert.doesNotMatch(html, /Report message from <bdi>@me:s/, 'own events cannot be reported');
 });
 
+test('GIVEN an image with reactions WHEN rendered THEN its bar offers React and its reactions show under it', () => {
+  const items = [
+    { kind: 'image', event_id: '$i', sender: '@img:s', origin_server_ts: 0, name: 'a.png', size: 1, width: 1, height: 1, encrypted: true },
+    { kind: 'file', event_id: '$f', sender: '@file:s', origin_server_ts: 0, name: 'a.txt', size: 1, encrypted: true },
+    { kind: 'reaction', event_id: '$r1', sender: '@me:s', reacts_to: '$i', key: '<b>bold</b>', origin_server_ts: 0 },
+    { kind: 'reaction', event_id: '$r2', sender: '@a:s', reacts_to: '$i', key: '👍', origin_server_ts: 0 },
+    { kind: 'reaction', event_id: '$r3', sender: '@b:s', reacts_to: '$i', key: '👍', origin_server_ts: 0 }
+  ];
+  const props = { title: 'Room', roomId: '!r:s', items, hasOlder: false, loading: false, error: null, onolder() {}, onreply() {}, ownUserId: '@me:s' };
+  const html = shown(render(Timeline, { props: { ...props, onreact() {}, onunreact() {} } }).body);
+  assert.equal((html.match(/React to <bdi>@img:s<\/bdi>/g) ?? []).length, 1, 'the image offers React');
+  assert.doesNotMatch(html, /React to <bdi>@file:s/, 'a file does not');
+  assert.ok(html.indexOf('React to <bdi>@img:s') < html.indexOf('Reply to <bdi>@img:s'), 'React comes before Reply, as on text');
+  assert.doesNotMatch(html, /Quick reactions/, 'the quick reactions start closed');
+  assert.doesNotMatch(html, /<b>bold/);
+  assert.match(html, /aria-pressed="false"[^>]*><bdi>👍<\/bdi> <span class="count">2<\/span>/, 'the most used first');
+  assert.match(html, /aria-pressed="true"[^>]*><bdi>&lt;b>bold&lt;\/b><\/bdi> <span class="count">1<\/span>/, 'our own pressed');
+  assert.ok(html.indexOf('<bdi>👍</bdi>') < html.indexOf('<bdi>&lt;b>bold'));
+
+  const without = shown(render(Timeline, { props }).body);
+  assert.doesNotMatch(without, /React to/, 'no React where reacting is not offered');
+  assert.match(without, /disabled=""[^>]*><bdi>👍<\/bdi> <span class="count">2<\/span>/, 'the reactions still show');
+});
+
 test('GIVEN this account and others in a room WHEN the timeline renders THEN only this account\'s items are marked own', () => {
   // Two-tone draws `own` items as bubbles on the right, without a name or
   // picture (style.css), so the mark must follow the sender exactly.
