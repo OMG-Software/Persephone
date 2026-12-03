@@ -61,7 +61,13 @@ export const DEFAULT_SETTINGS: AccountSettings = {
   // account turns them off (ADR-0073).
   flashTaskbar: true,
   ringSound: true,
-  callTones: true
+  callTones: true,
+  // Links open without the core's question until the account turns it on
+  // (ADR-0024 amendment of 2026-12-03). A call that starts in a room toasts
+  // and rings until the account turns either off (ADR-0052 amendment).
+  confirmLinks: false,
+  roomCallToast: true,
+  roomCallRing: true
 };
 
 /** The idle-lock choices offered, in minutes; 0 never locks (ADR-0025). */

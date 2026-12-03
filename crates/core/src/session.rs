@@ -365,6 +365,10 @@ struct Shared {
     toast_names: AtomicBool,
     /// The account's taskbar flash setting (ADR-0073), kept here likewise.
     flash: AtomicBool,
+    /// The account's settings for a call that starts in a room: the desktop
+    /// notification and the ring, each its own switch (on by default).
+    room_call_toast: AtomicBool,
+    room_call_ring: AtomicBool,
     /// The account's settings for typing notices and public read receipts,
     /// kept here so sending them need not read the store (ADR-0023).
     send_typing: AtomicBool,
@@ -390,6 +394,15 @@ impl crate::calls::ring_events::Env for Shared {
 
     fn alert(&self) -> Option<notifications::Alert> {
         self.alert()
+    }
+
+    fn room_call_settings(&self) -> notifications::RoomCallSettings {
+        notifications::RoomCallSettings {
+            ring: self.room_call_ring.load(Ordering::SeqCst),
+            toast: self.room_call_toast.load(Ordering::SeqCst),
+            names: self.toast_names.load(Ordering::SeqCst),
+            flash: self.flash.load(Ordering::SeqCst),
+        }
     }
 
     fn open_generation(&self) -> Option<u64> {
@@ -766,6 +779,12 @@ fn install(shared: &Arc<Shared>, lease: Lease, client: Client, user_id: String) 
         .toast_names
         .store(loaded.notification_names, Ordering::SeqCst);
     shared.flash.store(loaded.flash_taskbar, Ordering::SeqCst);
+    shared
+        .room_call_toast
+        .store(loaded.room_call_toast, Ordering::SeqCst);
+    shared
+        .room_call_ring
+        .store(loaded.room_call_ring, Ordering::SeqCst);
     shared
         .send_typing
         .store(loaded.send_typing, Ordering::SeqCst);
@@ -1941,6 +1960,8 @@ impl Session {
                 toasts: AtomicBool::new(false),
                 toast_names: AtomicBool::new(true),
                 flash: AtomicBool::new(false),
+                room_call_toast: AtomicBool::new(false),
+                room_call_ring: AtomicBool::new(false),
                 send_typing: AtomicBool::new(false),
                 send_receipts: AtomicBool::new(false),
                 idle_lock_minutes: AtomicU16::new(0),
@@ -2835,6 +2856,12 @@ impl Session {
                         .toast_names
                         .store(value.notification_names, Ordering::SeqCst);
                     shared.flash.store(value.flash_taskbar, Ordering::SeqCst);
+                    shared
+                        .room_call_toast
+                        .store(value.room_call_toast, Ordering::SeqCst);
+                    shared
+                        .room_call_ring
+                        .store(value.room_call_ring, Ordering::SeqCst);
                     shared
                         .send_typing
                         .store(value.send_typing, Ordering::SeqCst);

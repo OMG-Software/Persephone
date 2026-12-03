@@ -17,6 +17,7 @@ mod camera;
 mod camera_channel;
 mod containment;
 mod diagnostics;
+mod ducking;
 mod effects;
 mod mapping;
 #[cfg(test)]

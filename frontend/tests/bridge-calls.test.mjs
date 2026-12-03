@@ -168,7 +168,10 @@ test('GIVEN the room, account, settings and profile calls WHEN made THEN each ma
           presence: 'unavailable',
           flashTaskbar: false,
           ringSound: true,
-          callTones: false
+          callTones: false,
+          confirmLinks: true,
+          roomCallToast: false,
+          roomCallRing: true
         }),
       'set_account_settings',
       {
@@ -189,7 +192,10 @@ test('GIVEN the room, account, settings and profile calls WHEN made THEN each ma
           presence: 'unavailable',
           flashTaskbar: false,
           ringSound: true,
-          callTones: false
+          callTones: false,
+          confirmLinks: true,
+          roomCallToast: false,
+          roomCallRing: true
         }
       }
     ],
@@ -331,6 +337,9 @@ test('GIVEN account settings WHEN saved THEN only the known settings cross, neve
       flashTaskbar: true,
       ringSound: false,
       callTones: true,
+      confirmLinks: false,
+      roomCallToast: true,
+      roomCallRing: false,
       accent: 'green'
     })
   );
@@ -352,7 +361,10 @@ test('GIVEN account settings WHEN saved THEN only the known settings cross, neve
       presence: 'offline',
       flashTaskbar: true,
       ringSound: false,
-      callTones: true
+      callTones: true,
+      confirmLinks: false,
+      roomCallToast: true,
+      roomCallRing: false
     }
   });
 });

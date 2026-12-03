@@ -38,6 +38,8 @@ pub mod capture;
 pub mod core_link;
 mod diagnostics;
 #[cfg(windows)]
+mod foreground;
+#[cfg(windows)]
 mod harden;
 pub mod launcher;
 
@@ -364,7 +366,8 @@ async fn timeline_page(
 /// room's and the sender's names (both empty when the account leaves names
 /// out, or with no desktop notification), whether it announces an incoming
 /// call, whether to show a desktop notification, and whether to flash the
-/// taskbar.
+/// taskbar. `room_call` marks a call that started in a room, as opposed to
+/// a call to this user.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Notice {
     pub room: String,
@@ -372,6 +375,7 @@ pub struct Notice {
     pub call: bool,
     pub toast: bool,
     pub flash: bool,
+    pub room_call: bool,
 }
 
 /// Shows one notification: a desktop notification, a taskbar flash, or
@@ -657,6 +661,7 @@ impl Subscriptions {
                 call,
                 toast,
                 flash,
+                room_call,
             } => {
                 if room.len() > MAX_NOTIFICATION_NAME_BYTES
                     || sender.len() > MAX_NOTIFICATION_NAME_BYTES
@@ -677,6 +682,7 @@ impl Subscriptions {
                     call,
                     toast,
                     flash,
+                    room_call: call && room_call,
                 };
                 let mut toasts = self.toasts();
                 match &toasts.show {
@@ -1179,6 +1185,9 @@ async fn open_link(core: State<'_, CoreLink>, url: String) -> Result<bool, Strin
     if url.len() > MAX_LINK_BYTES {
         return Err(INVALID_ARGUMENT.to_string());
     }
+    // The core's confirmation comes to the front only with this right.
+    #[cfg(windows)]
+    foreground::allow_core_foreground();
     relay(core.inner(), Call::OpenLink { url }).await
 }
 
@@ -2805,7 +2814,9 @@ fn toast<R: Runtime>(app: &tauri::AppHandle<R>, notice: &Notice) {
         return;
     }
     if notice.toast {
-        let (title, body) = if notice.call {
+        let (title, body) = if notice.room_call {
+            room_call_toast_text(&notice.room, &notice.sender)
+        } else if notice.call {
             call_toast_text(&notice.sender)
         } else {
             toast_text(&notice.room, &notice.sender)
@@ -2841,6 +2852,19 @@ pub fn call_toast_text(sender: &str) -> (String, String) {
     } else {
         ("Incoming call".to_owned(), sender.to_owned())
     }
+}
+
+/// The text of a notification for a call that started in a room: "Call
+/// started", and the caller's and the room's names only when the core sent
+/// them. No message text and no buttons.
+pub fn room_call_toast_text(room: &str, sender: &str) -> (String, String) {
+    let body = match (room.is_empty(), sender.is_empty()) {
+        (true, true) => "Persephone".to_owned(),
+        (false, true) => room.to_owned(),
+        (true, false) => sender.to_owned(),
+        (false, false) => format!("{sender} in {room}"),
+    };
+    ("Call started".to_owned(), body)
 }
 
 /// A notification's title and body: named, or plain when the core sent no
@@ -2952,6 +2976,9 @@ pub fn run() {
         let subscriptions = subscriptions.clone();
         Box::new(move |event| subscriptions.dispatch(event))
     };
+    // The channel takes the standard input next, so read the core's ID now.
+    #[cfg(windows)]
+    foreground::record_core_pid();
     let core = match core_link::PipeTransport::from_stdio(sink) {
         Ok(link) => Arc::new(link) as CoreLink,
         Err(error) => {

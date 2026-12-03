@@ -432,7 +432,7 @@ test('GIVEN one operation WHEN no later one starts THEN its reply is current', (
   assert.equal(operations.isCurrent(operations.begin()), true);
 });
 
-const ring = (over) => ({ ringId: 1, roomId: '!r:s', caller: '@alice:s', intent: 'audio', secondsLeft: 30, ...over });
+const ring = (over) => ({ ringId: 1, roomId: '!r:s', caller: '@alice:s', kind: 'direct', intent: 'audio', secondsLeft: 30, ...over });
 
 test('GIVEN the core\'s list of rings WHEN the page stamps them THEN each ends at its seconds left, newest first as sent', () => {
   const list = { rings: [ring({ roomId: '!a:s', secondsLeft: 10 }), ring({ roomId: '!b:s', secondsLeft: 90, intent: 'video' })] };
@@ -471,6 +471,15 @@ test('GIVEN a camera or none WHEN the prompt buttons are built THEN answer and d
   assert.equal(cameraAvailable({ ...devices, cameras: [] }), false);
   assert.equal(cameraAvailable({ ...devices, supported: false }), false);
   assert.equal(cameraAvailable(null), false);
+});
+
+test('GIVEN a room ring WHEN the prompt buttons are built THEN they join or dismiss, with video only with a camera', () => {
+  assert.deepEqual(ringButtons(true, 'room'), { answer: 'Join', video: 'Join with video', decline: 'Dismiss' });
+  assert.deepEqual(ringButtons(false, 'room'), { answer: 'Join', video: null, decline: 'Dismiss' });
+  const rooms = shownRings({ rings: [ring({ kind: 'room' })] }, 0);
+  assert.equal(ringsAnnouncement(rooms), 'Call started');
+  const mixed = shownRings({ rings: [ring({ kind: 'room' }), ring({ roomId: '!b:s', ringId: 2 })] }, 0);
+  assert.equal(ringsAnnouncement(mixed), RING_TITLE);
 });
 
 test('GIVEN rings or none WHEN announced THEN a ring says only Incoming call, never a name', () => {

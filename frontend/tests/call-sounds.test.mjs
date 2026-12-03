@@ -229,13 +229,26 @@ test('GIVEN a suspended context WHEN the ring repeats and then stops THEN no rin
 });
 
 test('GIVEN a ring WHEN the settings are not read yet, the ringtone is off or the call is deafened THEN no ringtone plays', () => {
-  assert.equal(ringWanted(1, true, true, false), true);
+  const direct = { direct: 1, room: 0 };
+  assert.equal(ringWanted(direct, true, true, true, false), true);
   // The defaults ring; an account that turned the ringtone off must not
   // hear it while its settings load.
-  assert.equal(ringWanted(1, false, true, false), false);
-  assert.equal(ringWanted(1, true, false, false), false);
-  assert.equal(ringWanted(1, true, true, true), false);
-  assert.equal(ringWanted(0, true, true, false), false);
+  assert.equal(ringWanted(direct, false, true, true, false), false);
+  assert.equal(ringWanted(direct, true, false, true, false), false);
+  assert.equal(ringWanted(direct, true, true, true, true), false);
+  assert.equal(ringWanted({ direct: 0, room: 0 }, true, true, true, false), false);
+});
+
+test('GIVEN a room ring WHEN the settings differ THEN only the room ring switch decides the ringtone', () => {
+  const room = { direct: 0, room: 1 };
+  // `ringSound` governs rings to this user only.
+  assert.equal(ringWanted(room, true, false, true, false), true);
+  assert.equal(ringWanted(room, true, true, false, false), false);
+  assert.equal(ringWanted(room, false, true, true, false), false);
+  assert.equal(ringWanted(room, true, true, true, true), false);
+  // A direct ring beside a room ring still follows its own switch.
+  assert.equal(ringWanted({ direct: 1, room: 1 }, true, true, false, false), true);
+  assert.equal(ringWanted({ direct: 1, room: 1 }, true, false, false, false), false);
 });
 
 test('GIVEN an audio clock that moves between reads WHEN the ring repeats before its notes end THEN it keeps them and a stop reaches them', () => {

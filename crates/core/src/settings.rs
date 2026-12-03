@@ -48,6 +48,9 @@ struct Stored {
     flash_taskbar: bool,
     ring_sound: bool,
     call_tones: bool,
+    confirm_links: bool,
+    room_call_toast: bool,
+    room_call_ring: bool,
 }
 
 impl Default for Stored {
@@ -79,6 +82,9 @@ impl From<AccountSettings> for Stored {
             flash_taskbar: settings.flash_taskbar,
             ring_sound: settings.ring_sound,
             call_tones: settings.call_tones,
+            confirm_links: settings.confirm_links,
+            room_call_toast: settings.room_call_toast,
+            room_call_ring: settings.room_call_ring,
         }
     }
 }
@@ -132,6 +138,9 @@ impl From<Stored> for AccountSettings {
             flash_taskbar: stored.flash_taskbar,
             ring_sound: stored.ring_sound,
             call_tones: stored.call_tones,
+            confirm_links: stored.confirm_links,
+            room_call_toast: stored.room_call_toast,
+            room_call_ring: stored.room_call_ring,
         };
         if settings.idle_lock_minutes > persephone_contracts::IDLE_LOCK_MINUTES_MAX {
             settings.idle_lock_minutes = defaults.idle_lock_minutes;
@@ -215,6 +224,9 @@ mod tests {
             flash_taskbar: false,
             ring_sound: false,
             call_tones: false,
+            confirm_links: true,
+            room_call_toast: false,
+            room_call_ring: false,
         };
         let bytes = serde_json::to_vec(&Stored::from(changed)).unwrap();
         assert_eq!(decode(&bytes), changed);
@@ -230,6 +242,19 @@ mod tests {
         assert!(read.desktop_notifications && !read.notification_names);
         let off = decode(br#"{"flash_taskbar":false,"ring_sound":false,"call_tones":false}"#);
         assert!(!off.flash_taskbar && !off.ring_sound && !off.call_tones);
+    }
+
+    /// GIVEN a record saved before the link and room call switches WHEN read
+    /// THEN links open without the question, room calls toast and ring, and
+    /// a saved choice of each keeps its value.
+    #[test]
+    fn given_a_record_without_the_link_and_room_call_switches_then_they_take_defaults() {
+        let read = decode(br#"{"ring_sound":false}"#);
+        assert!(!read.confirm_links && read.room_call_toast && read.room_call_ring);
+        assert!(!read.ring_sound);
+        let changed =
+            decode(br#"{"confirm_links":true,"room_call_toast":false,"room_call_ring":false}"#);
+        assert!(changed.confirm_links && !changed.room_call_toast && !changed.room_call_ring);
     }
 
     /// GIVEN stored timeline switches that are partial, damaged, or from

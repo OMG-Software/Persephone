@@ -166,13 +166,13 @@ impl CoreTransport for FakeCore {
             ),
             Call::CallStatus {} | Call::CallLeave {} => Ok(call_idle()),
             Call::CallRings {} => Ok(serde_json::json!({"rings": [
-                {"ringId": 9, "roomId": "!r:example.invalid", "caller": "@bob:example.invalid", "intent": "video", "secondsLeft": 42}
+                {"ringId": 9, "roomId": "!r:example.invalid", "caller": "@bob:example.invalid", "kind": "direct", "intent": "video", "secondsLeft": 42}
             ]})),
             Call::CallDeclineRing { room_id } => match room_id.as_str() {
                 "!r:example.invalid" => Ok(serde_json::json!({"rings": []})),
                 // A ring with a field outside the contract must not reach the page.
                 "!leaky:example.invalid" => Ok(serde_json::json!({"rings": [
-                    {"ringId": 9, "roomId": "!r:example.invalid", "caller": "@bob:example.invalid", "intent": "audio", "secondsLeft": 1, "body": "hi"}
+                    {"ringId": 9, "roomId": "!r:example.invalid", "caller": "@bob:example.invalid", "kind": "direct", "intent": "audio", "secondsLeft": 1, "body": "hi"}
                 ]})),
                 _ => Err(CoreError::Core(ErrorCode::NotFound)),
             },
@@ -531,7 +531,8 @@ impl CoreTransport for FakeCore {
                 "idleLockMinutes": 0, "notificationNames": true, "loadRoomPictures": false,
                 "captureProtection": self.capture_protection.load(Ordering::SeqCst),
                 "timelineEvents": all_timeline_events(),
-                "theme": "paper_dark", "sharePresence": true, "presence": "online", "flashTaskbar": true, "ringSound": true, "callTones": true
+                "theme": "paper_dark", "sharePresence": true, "presence": "online", "flashTaskbar": true, "ringSound": true, "callTones": true,
+                "confirmLinks": false, "roomCallToast": true, "roomCallRing": true
             })),
             Call::SetAccountSettings { settings } => match settings.enter_sends {
                 true => Ok(serde_json::Value::Null),
@@ -3104,7 +3105,8 @@ fn given_room_account_and_profile_commands_then_bounded_arguments_cross() {
             "interfaceTextPercent": 100, "desktopNotifications": false,
             "sendTyping": false, "sendReadReceipts": false, "idleLockMinutes": 0,
             "notificationNames": true, "loadRoomPictures": false, "captureProtection": true, "timelineEvents": all_timeline_events(),
-            "theme": theme, "sharePresence": true, "presence": "online", "flashTaskbar": true, "ringSound": true, "callTones": true}})
+            "theme": theme, "sharePresence": true, "presence": "online", "flashTaskbar": true, "ringSound": true, "callTones": true,
+                "confirmLinks": false, "roomCallToast": true, "roomCallRing": true}})
     };
     let settings = |enter_sends: bool| settings_with(enter_sends, "knob_dark");
     assert_eq!(
@@ -3573,6 +3575,7 @@ fn given_a_notification_event_then_only_the_toaster_sees_it() {
         call: false,
         toast: true,
         flash: false,
+        room_call: false,
     };
     subscriptions.dispatch(Event::Notification {
         room: String::new(),
@@ -3580,6 +3583,7 @@ fn given_a_notification_event_then_only_the_toaster_sees_it() {
         call: true,
         toast: true,
         flash: true,
+        room_call: false,
     });
     for room in ["Earlier", "Plans"] {
         subscriptions.dispatch(message(room, "Bob"));
@@ -3598,6 +3602,7 @@ fn given_a_notification_event_then_only_the_toaster_sees_it() {
         call: true,
         toast: true,
         flash: true,
+        room_call: false,
     });
     // GIVEN a flash with no desktop notification WHEN it carries names
     // THEN the names are dropped (ADR-0073); WHEN it asks for neither THEN
@@ -3608,6 +3613,7 @@ fn given_a_notification_event_then_only_the_toaster_sees_it() {
         call: false,
         toast: false,
         flash: true,
+        room_call: false,
     });
     subscriptions.dispatch(Event::Notification {
         room: "Plans".into(),
@@ -3615,6 +3621,7 @@ fn given_a_notification_event_then_only_the_toaster_sees_it() {
         call: false,
         toast: false,
         flash: false,
+        room_call: false,
     });
     let notice = |room: &str, sender: &str, call: bool, toast: bool, flash: bool| Notice {
         room: room.into(),
@@ -3622,6 +3629,7 @@ fn given_a_notification_event_then_only_the_toaster_sees_it() {
         call,
         toast,
         flash,
+        room_call: false,
     };
     assert_eq!(
         *notices.lock().unwrap(),
@@ -4396,6 +4404,52 @@ fn given_call_notifications_then_the_text_is_incoming_call_and_names_only_when_s
     );
 }
 
+/// GIVEN a notification for a call that started in a room WHEN its text is
+/// made THEN it says "Call started", not "Incoming call", and names the
+/// caller and the room only when the core sent them.
+#[test]
+fn given_room_call_notifications_then_the_text_is_call_started_and_names_only_when_sent() {
+    assert_eq!(
+        persephone_desktop::room_call_toast_text("Plans", "Bob"),
+        ("Call started".to_owned(), "Bob in Plans".to_owned())
+    );
+    assert_eq!(
+        persephone_desktop::room_call_toast_text("", ""),
+        ("Call started".to_owned(), "Persephone".to_owned())
+    );
+}
+
+/// GIVEN a room call notification and a call notification from an older core
+/// WHEN the host receives them THEN the room call keeps its mark, and a
+/// `room_call` flag without `call` is ignored.
+#[test]
+fn given_a_room_call_notification_then_the_host_keeps_the_room_mark_only_for_calls() {
+    let subscriptions = Subscriptions::default();
+    let notices = Arc::new(Mutex::new(Vec::new()));
+    let seen = notices.clone();
+    subscriptions.set_toaster(Box::new(move |notice| {
+        seen.lock().unwrap().push(notice.clone());
+    }));
+    let event = |call: bool, room_call: bool| Event::Notification {
+        room: "Plans".into(),
+        sender: "Bob".into(),
+        call,
+        toast: true,
+        flash: false,
+        room_call,
+    };
+    subscriptions.dispatch(event(true, true));
+    subscriptions.dispatch(event(true, false));
+    subscriptions.dispatch(event(false, true));
+    let marks: Vec<(bool, bool)> = notices
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|notice| (notice.call, notice.room_call))
+        .collect();
+    assert_eq!(marks, vec![(true, true), (true, false), (false, false)]);
+}
+
 /// Check local personal commands succeed and remote origins or invalid replies fail.
 #[test]
 fn personal_commands_cross_only_with_bounded_input_and_typed_replies() {
@@ -4696,7 +4750,8 @@ fn given_account_settings_then_capture_protection_follows_only_successful_calls(
             "notificationNames": true, "loadRoomPictures": false,
             "captureProtection": capture_protection,
             "timelineEvents": all_timeline_events(),
-            "theme": "knob_dark", "sharePresence": true, "presence": "online", "flashTaskbar": true, "ringSound": true, "callTones": true}})
+            "theme": "knob_dark", "sharePresence": true, "presence": "online", "flashTaskbar": true, "ringSound": true, "callTones": true,
+                "confirmLinks": false, "roomCallToast": true, "roomCallRing": true}})
     };
     assert!(invoke("set_account_settings", saved(true, false)).is_ok());
     assert!(!capture.wanted());

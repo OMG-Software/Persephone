@@ -320,7 +320,7 @@ test('GIVEN identical pinned messages WHEN controls render THEN both action name
 test('GIVEN hostile caller and room names WHEN the ring prompt renders THEN they stay inert and isolated, and video needs a camera', async () => {
   const { default: RingPrompt } = await vite.ssrLoadModule('/src/RingPrompt.svelte');
   const hostile = '<img src=x onerror=alert(1)><script>alert(2)</script>';
-  const rings = [{ ringId: 1, roomId: '!r:s', caller: hostile, intent: 'video', secondsLeft: 30, endsAt: 30_000 }];
+  const rings = [{ ringId: 1, roomId: '!r:s', caller: hostile, kind: 'direct', intent: 'video', secondsLeft: 30, endsAt: 30_000 }];
   const props = { rings, roomNames: new Map([['!r:s', hostile]]), busy: new Set(), onanswer() {}, ondecline() {} };
   const { body: withCamera } = render(RingPrompt, { props: { ...props, camera: true } });
   assert.match(withCamera, /Incoming call/);
@@ -336,6 +336,25 @@ test('GIVEN hostile caller and room names WHEN the ring prompt renders THEN they
   assert.equal((busy.match(/disabled/g) ?? []).length, 3);
   const { body: none } = render(RingPrompt, { props: { ...props, rings: [], camera: true } });
   assert.doesNotMatch(none, /Answer|Decline/);
+});
+
+test('GIVEN a room ring WHEN the ring prompt renders THEN it says who started a call where, with Join and Dismiss, and video needs a camera', async () => {
+  const { default: RingPrompt } = await vite.ssrLoadModule('/src/RingPrompt.svelte');
+  const hostile = '<img src=x onerror=alert(1)><script>alert(2)</script>';
+  const rings = [{ ringId: 1, roomId: '!r:s', caller: hostile, kind: 'room', intent: 'audio', secondsLeft: 30, endsAt: 30_000 }];
+  const props = { rings, roomNames: new Map([['!r:s', hostile]]), busy: new Set(), onanswer() {}, ondecline() {} };
+  const { body: withCamera } = render(RingPrompt, { props: { ...props, camera: true } });
+  assert.match(withCamera, /started a call in/);
+  assert.doesNotMatch(withCamera, /Incoming call/);
+  assert.match(withCamera, /<bdi>&lt;img/);
+  assert.doesNotMatch(withCamera, /<(?:img|script)\b/i);
+  assert.match(withCamera, />Join</);
+  assert.match(withCamera, />Join with video</);
+  assert.match(withCamera, />Dismiss</);
+  assert.doesNotMatch(withCamera, />Answer|>Decline</);
+  const { body: noCamera } = render(RingPrompt, { props: { ...props, camera: false } });
+  assert.match(noCamera, />Join</);
+  assert.doesNotMatch(noCamera, /Join with video/);
 });
 
 test('GIVEN a room with a call and one without WHEN the room list renders THEN only the first shows the call mark', async () => {
