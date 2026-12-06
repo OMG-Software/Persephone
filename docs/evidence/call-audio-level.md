@@ -27,7 +27,7 @@ base build, and speech at -30 dBFS about as loud as before.**
 | Change, 6 December (run PB) | commit `b0cece8` with the device choice kept by its ID: `src/adm_proxy.cpp` SHA-256 `d8a482bc880356cd705cc178d96440eba9b6fe5d93d05d74285d18430790f94f`, `include/livekit/adm_proxy.h` SHA-256 `79056235d3e0f3722771eaea1eb8cb5a38adb81849d8fe44c9c9a79f95841c2e`, the files of commit `d0a95b2`. The later rule for an ID that two devices share was checked by the tests below, not by another run on devices |
 | libwebrtc | LiveKit prebuilt `webrtc-a545de4`; source read at `webrtc-sdk/webrtc` a545de4 |
 | Rust | 1.99.1; `persephone-call-worker` debug test binary, `--locked --offline`, `-C target-feature=+crt-static` on Windows |
-| Measuring code | kept in [call-audio-level/](call-audio-level/linux/measure.sh) as records of the runs, not as maintained tools. Windows: [`duckprobe`](call-audio-level/windows/duckprobe/src/main.rs) (its own crate and lock file, not a workspace member; stored with LF line ends, the built source had CRLF, SHA-256 `440c0468c315a60a0c091afd77bcc18bd69d64263c976d14db14f7cdf85150d3`), `measuring-test.diff` (the temporary test `duck_measure_real_stack`; it applies to `3866b48`, `908edd8` and `d0a95b2`), `run.sh` (the driver, with the machine's paths replaced by variables) and `an.py` (the before, during and after table). Linux: `agc_measure_received_level.rs` (the temporary test, which `build.sh` appends to `native_volume_tests.rs`), `env.sh`, `build.sh`, `measure.sh` and `calib.sh` (these three corrected after the runs; see the correction below), `gen.ps1` (the speech text), `scale.py` (the level scaling) and `measured-change.diff` (the whole diff of 5 December: 29 empty context lines lost their trailing space, which `git apply` reads the same; it applies to `3866b48`; SHA-256 of the original `3fe35d650b3b71ffe13472820eee9b35d5c5a1880527a63b3f45184ed89f8aa8`) |
+| Measuring code | kept in [call-audio-level/](call-audio-level/linux/measure.sh) as records of the runs, not as maintained tools. Windows: [`duckprobe`](call-audio-level/windows/duckprobe/src/main.rs) (its own crate and lock file, not a workspace member; stored with LF line ends, the built source had CRLF, SHA-256 `440c0468c315a60a0c091afd77bcc18bd69d64263c976d14db14f7cdf85150d3`), `measuring-test.diff` (the temporary test `duck_measure_real_stack`; it applies to `3866b48`, `908edd8` and `d0a95b2`), `run.sh` (the driver, with the machine's paths replaced by variables; corrected after the runs, see the second correction below) and `an.py` (the before, during and after table). Linux: `agc_measure_received_level.rs` (the temporary test, which `build.sh` appends to `native_volume_tests.rs`), `env.sh`, `build.sh`, `measure.sh` and `calib.sh` (these three corrected after the runs, `measure.sh` and `calib.sh` twice; see the corrections below), `gen.ps1` (the speech text), `scale.py` (the level scaling) and `measured-change.diff` (the whole diff of 5 December: 29 empty context lines lost their trailing space, which `git apply` reads the same; it applies to `3866b48`; SHA-256 of the original `3fe35d650b3b71ffe13472820eee9b35d5c5a1880527a63b3f45184ed89f8aa8`) |
 | Raw output | ignored `.local/evidence/` of the measuring machines: `call-audio-2026-12-05/windows/` (logs, the probe's source, the temporary test as a diff), `call-audio-2026-12-05/linux/` (logs, scripts, the temporary test, the speech files) and `call-audio-2026-12-06-control/` (the control and run PB) |
 
 ## Windows: other programs and the speaker endpoint
@@ -115,6 +115,30 @@ first, then the same clone with the working-tree patch. Rust 1.99.1 with
 `python3 tools/dev.py webrtc` (size and SHA-256 checked). Build
 `cargo +1.99.1 test --locked -p persephone-call-worker --no-run`: exit 0
 for both.
+
+The scripts read their inputs from `~/agc` and use the clone
+`~/Persephone-agc`. Under the names the runs used, from
+`call-audio-level/linux/` (added on 6 December 2026, after the review of
+commit `00183ca`; the commands below were not run again as written):
+
+```sh
+git clone <a git bundle of 3866b48> ~/Persephone-agc
+(cd ~/Persephone-agc && python3 tools/dev.py webrtc)
+mkdir -p ~/agc
+cp env.sh build.sh measure.sh calib.sh ~/agc/
+cp agc_measure_received_level.rs ~/agc/agc_test.rs
+cp measured-change.diff ~/agc/work-1205.patch
+cp <speech folder>/speech_30.wav <speech folder>/speech_40.wav ~/agc/
+bash ~/agc/build.sh base && bash ~/agc/measure.sh base > measure_base.log
+bash ~/agc/build.sh patched && bash ~/agc/measure.sh patched > measure_patched.log
+bash ~/agc/calib.sh > calib.log
+```
+
+The speech folder holds `speech_raw.wav` from `gen.ps1` (PowerShell on
+Windows, with `$env:OUT` set to the folder) and the two files that
+`python scale.py <speech folder>` writes from it. The `agc_test.rs` of the
+runs has the same SHA-256 as `agc_measure_received_level.rs`
+(`aafae0423ed2963754c226250ddadcb657ab936743e3e3855d7782c0de98f9b5`).
 
 Method:
 
@@ -312,7 +336,9 @@ with `paplay --device=agc_in`, and the saved defaults read with
 With the stub exiting 0, both sets exit 0. `calib.sh` gave the same levels
 with both sets (active RMS -29.3 and -39.4 dBFS). With no speech files, the
 earlier `calib.sh` printed `CALIB_DONE` and exited 0; the corrected one
-exited 3 (`CALC_FAILED`). No test process or test sink was left. The runs
+exited 3 (`CALC_FAILED`). That check did not cover `measure.sh` without
+speech files, which still exited 0; see the second correction below. No
+test process or test sink was left. The runs
 of 5 December had left the VM's saved defaults on `agc_out` and `agc_in`;
 the check set them back to `auto_null`.
 
@@ -335,6 +361,112 @@ because it opens the microphone. Run on the owner's Windows PC
 No API reads back which endpoint recording opened on, and no negative
 control was run for this test; the fake-module test checks that a gone,
 refused or replaced microphone opens nothing.
+
+Second correction of 6 December 2026, after the review of commit
+`00183ca` (scripts only; no measurement was rerun):
+
+* `measure.sh` and `calib.sh` started `paplay` again at once when it
+  failed, for example with no speech file, and did not report it;
+  `measure.sh` then exited 0. Now the loop stops when `paplay` fails, and
+  the run stops with `PLAYBACK_FAILED` and exit 3.
+* The volume sample of `measure.sh` (`vol_<tag>_<run>.txt`, taken 14 s
+  after the test starts) was not stopped with its run, so after a shorter
+  run it could record the next one. Now each run stops it before it
+  removes its sinks. Each recorded run took 20 or 21 s, so each recorded
+  sample was taken during its own run.
+* The temporary test passes also when no window had sound, for example
+  when ICE does not connect. Now `measure.sh` fails a run
+  (`NO_VALID_WINDOWS`, exit 4) unless the receiver and the sender source
+  both had a valid window. Each of the 8 recorded runs printed
+  `AGC valid windows: receiver 12 source 12`.
+* The Windows `run.sh` did not quote its paths, opened the watcher's log
+  relative to the start folder but the other two relative to `CHECKOUT`,
+  and exited 0 when a step failed. Now it quotes the paths, makes `OUT`
+  absolute first, runs the test in a subshell in `CHECKOUT`, and exits 1
+  when the watcher, the test or the session list fails. The drivers of the
+  runs used absolute paths with no spaces. The driver of run PB recorded
+  the exit of the test and of the watcher: 0 and 0.
+
+As committed at `00183ca`: SHA-256
+`27b84bbaf93eabce09e36eb985bc4cbbf864cb6ee9e0a20a02ea341c284a64fb`
+(`measure.sh`), `85d528c949557fe897c15d79949499986038a9f941b167cf2f94c1b4d1330ef4`
+(`calib.sh`) and `e9d00a99b3efadc0b549c59d14f0d0d0e228fba0dcc2b4de68b0e1486c363118`
+(`run.sh`). Corrected: SHA-256
+`57388c4f5b516209c4b8456f4b3f880061738f565e5bd3bf096a22b60eee3364`
+(`measure.sh`), `c1075a6381b267b61b47f471b02ed804d23bfeef1def4476035ec0a0f4765c61`
+(`calib.sh`) and `5065a0a9181de44bcad7ad9f93663ffa05436c4e7c657c6b1366315e8c83b6de`
+(`run.sh`).
+
+Check on the Linux test VM, with a stub `cargo` that prints a windows line
+or not and exits 0 or 1, and a stub `paplay` that can fail after a delay
+(the scripts and their output are in the ignored
+`call-audio-2026-12-06-control/`: `vm-fixtest2.sh`, `vm-fixtest3.sh` and
+`vm-script-test-2.log`):
+
+| Case | As committed at `00183ca` | Corrected |
+| --- | --- | --- |
+| `measure.sh base`, test passes with 12 windows | exit 0 | exit 0 |
+| `measure.sh base`, test passes with no windows line | exit 0 | exit 4, `NO_VALID_WINDOWS` |
+| `measure.sh base`, test passes with 0 windows | exit 0 | exit 4, `NO_VALID_WINDOWS` |
+| `measure.sh base`, test fails | exit 1 | exit 1 |
+| `measure.sh base`, no speech files | exit 0 | exit 3, `PLAYBACK_FAILED`, no test started |
+| `measure.sh base`, `paplay` fails after 3 s | exit 0 | exit 3, `PLAYBACK_FAILED` |
+| volume samples written after their run, of 5, in each `measure.sh` case | 5 | 0 |
+| `calib.sh` | `CALIB_DONE`, exit 0 | `CALIB_DONE`, exit 0, the same levels (active RMS -29.3 and -39.4 dBFS) |
+| `calib.sh`, no speech files | exit 3, `CALC_FAILED` | exit 3, `PLAYBACK_FAILED` |
+| `calib.sh`, `paplay` fails after 3 s | exit 3, `CALC_FAILED` | exit 3, `PLAYBACK_FAILED` |
+| `calib.sh`, `paplay` fails after 0.2 s | exit 3, `CALC_FAILED` | exit 3, `PLAYBACK_FAILED` |
+
+After every case the saved defaults were `auto_null`, no test `paplay`
+or test sink was left, and, in `vm-fixtest2.sh`, the unrelated process
+stayed alive. The stub `paplay` plays nothing before it fails, so the
+earlier `calib.sh` failed on the silent capture too. In `vm-fixtest2.sh`
+the stub was not on the `PATH` of `calib.sh`, which does not read
+`env.sh`; the two `calib.sh` rows with a failing `paplay` come from
+`vm-fixtest3.sh` (`vm-script-test-3.log`), which puts it there.
+
+Check of `run.sh` on Windows (Git Bash), with stub programs in place of
+`duckprobe` and the test binary (output in the ignored
+`call-audio-2026-12-06-control/runsh-stub-test.log`):
+
+| Case | As committed at `00183ca` | Corrected |
+| --- | --- | --- |
+| spaces in `PROBE`, `CHECKOUT` and the relative `OUT`; every step exits 0 | exit 0, no log written (`ambiguous redirect`) | exit 0, the three logs in `OUT` |
+| the same; the test exits 101 | exit 0, no log written | exit 1 |
+| the same; the session list exits 2 | exit 0, no log written | exit 1 |
+| the same; the watcher exits 1 | exit 0, no log written | exit 1 |
+| no spaces, relative `OUT`; the test exits 101 | exit 0; the watcher's log in the start folder's `OUT`, the other two in `CHECKOUT`'s | exit 1, the three logs in `OUT` |
+| `OUT` empty; `OUT` missing | not checked | exit 1; exit 3 |
+
+The review also found limits in the measuring code. That code stays as it
+ran, because this report records it and its hashes. What the raw logs
+show for each limit:
+
+* `duckprobe` prints a failed setup step (`!! ... failed: HRESULT`) and
+  goes on: the Communications category of scenario `p`, and the start of a
+  render, capture or loopback stream. None of the 20 logs of the runs and
+  the control has that line. Inference: the category of scenario `p` was
+  set, because the tone fell by 17.8 dB only while `p` played.
+* The loopback decoder reads 32-bit samples as float and other widths as
+  16-bit PCM; it does not read the format's subtype or block size. All 11
+  watch and control logs show `ch=2 rate=48000 bits=32 tag=0xFFFE`; the
+  subtype was not printed. Inference, not checked: the format was 32-bit
+  float, because integer samples read as float would not give the steady
+  -40.0 dBFS of the runs and of scenario `g`.
+* Scenario `p2` sets only the category, as `p` does, so it repeats `p`.
+  Scenario `abc` does not check that its capture started. Neither was
+  used: the runs used `watch` and `sessions`, the control `g` and `p`.
+* `measuring-test.diff` ignores the result of `ducking::opt_out` and does
+  not fail when recording and playout never ran together. Both opt-out
+  runs (B and CB) logged `DUCK opt_out returned None`, which means that
+  nothing failed or that nothing applied; the result cannot tell these
+  apart. The tone kept its level also in the runs without the opt-out
+  (A and CA), so the conclusion does not depend on it. All six test logs
+  have `DUCK recording=true playing=true`, `seen_both=true` and
+  `test result: ok`; `an.py` stops with an error when the first line is
+  missing.
+* `agc_measure_received_level.rs` passes with no valid window; the
+  corrected `measure.sh` checks the windows instead (above).
 
 ## Limits
 

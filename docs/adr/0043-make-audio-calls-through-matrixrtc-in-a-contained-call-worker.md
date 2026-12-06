@@ -177,7 +177,9 @@ Proposed option: "a contained call worker".
   cannot be read stops the join too. On Linux the worker checks the device
   before audio starts; if it goes away after that check or during the
   call, the sound server moves the stream to its default, which the worker
-  cannot see (ADR-0049).
+  cannot see (ADR-0049). On the other systems the worker checks the device
+  when it selects it, before the call connects; the amendment of
+  2026-12-05 describes a device that leaves after that check.
 * The same record keeps the call volume, which applies at once to a
   running call. Deafen and the volume are in [ADR-0055](0055-add-deafen-and-a-call-volume-to-calls.md).
 * Amendment, 2026-11-23: echo cancellation is WebRTC's software echo
@@ -418,12 +420,17 @@ Decision:
   device. A GUID that more than one listed device has identifies neither:
   such a device cannot be chosen, and a chosen device whose GUID another
   device also has starts no stream until the GUID is unique again.
-* The choice fails closed, as the rule above for a chosen device that is
-  not connected requires. If the chosen device is gone, or the platform
-  module refuses it, the stream does not start: the proxy never uses the
-  engine's default or the device that now has the old index. This applies
-  from the choice to the end of the call. The worker is not told, so the
-  call has no sound in that direction, as for a lost device. A choice also
+* The choice fails closed. The rule above for a chosen device that is not
+  connected is checked once, when `select_devices` makes the choice before
+  `Room::connect`: a device that cannot be chosen then stops the join with
+  `DeviceNotFound`. If the chosen device goes away after that check, or the
+  platform module refuses it, the stream does not start: the proxy never
+  uses the engine's default or the device that now has the old index. This
+  applies from the choice to the end of the call, also between the check
+  and the first peer connection, which starts the voice engine. The worker
+  is not told, so the call has no sound in that direction, as for a device
+  lost during the call. Whether a device lost in that window must stop the
+  join instead is an open owner decision (see Consequences). A choice also
   fails when the device has no GUID, or its GUID cannot be read or is not
   unique; the earlier choice then stays, and the join's choice fails with
   `DeviceNotFound`.
@@ -464,6 +471,15 @@ Consequences:
   gives GUIDs was not checked; without them, the worker lists no device to
   choose (`index:` IDs), as before this amendment. Not measured yet: a full
   call in the AppContainer, and a chosen device on macOS.
+* Open owner decision: the join rule stops a join whose chosen device is
+  not connected, but the worker checks that only when it selects the
+  devices. A chosen device that leaves before the first peer connection
+  starts the voice engine gives a call with no sound in that direction and
+  no error. One option keeps this, as for a device lost during the call.
+  The other makes the worker check, after the engine starts, that each
+  chosen stream opened, and stop the join with `DeviceNotFound` if one did
+  not; the worker does not make that check now. Until the owner decides,
+  the Decision above describes what the code does, not an approved rule.
 * The report of quieter programs stays open. A next step needs which
   programs got quieter, on which system, and the Windows Sound >
   Communications setting.

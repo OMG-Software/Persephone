@@ -4,14 +4,24 @@
 # stops only its own playback, puts the default source back, and prints
 # CALIB_DONE and exits 0 only when every step worked. What it measures is
 # unchanged.
+# Corrected again on 6 December 2026, after the review of commit 00183ca:
+# it stops when paplay fails and rejects a capture made while it failed.
 export XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}
 pactl info >/dev/null 2>&1 || { systemctl --user start pipewire pipewire-pulse wireplumber; sleep 3; }
 old_source=$(pactl get-default-source) || { echo NO_DEFAULTS; exit 3; }
 loop= mod= changed=0
-# Plays a file again and again; on TERM it stops its own paplay only.
+# Plays a file again and again. It stops with status 1 when paplay fails,
+# and on TERM it stops its own paplay only and exits 0.
 play_loop() {
   trap 'kill "$p" 2>/dev/null; wait "$p" 2>/dev/null; exit 0' TERM
-  while true; do paplay --device=agc_in "$1" & p=$!; wait "$p"; done
+  while true; do paplay --device=agc_in "$1" & p=$!; wait "$p" || exit 1; done
+}
+# Stops the loop; fails when the loop had already stopped on a paplay failure.
+stop_loop() {
+  local rc
+  [ -n "$loop" ] || return 0
+  kill "$loop" 2>/dev/null; wait "$loop"; rc=$?; loop=
+  [ "$rc" -eq 0 ] || { echo "PLAYBACK_FAILED status=$rc"; return 1; }
 }
 # The old default can be a fallback node that comes back only after the
 # test sink is gone, so try for up to 3 s.
@@ -22,7 +32,7 @@ restore() {
 # Undoes what a step changed: its playback, its sink and the default.
 cleanup() {
   local rc=0
-  if [ -n "$loop" ]; then kill "$loop" 2>/dev/null; wait "$loop" 2>/dev/null; loop=; fi
+  stop_loop || rc=3
   if [ -n "$mod" ]; then pactl unload-module "$mod" || rc=3; mod=; fi
   if [ "$changed" = 1 ]; then restore set-default-source "$old_source" || rc=3; changed=0; fi
   return "$rc"
@@ -36,6 +46,8 @@ for wav in speech_30.wav speech_40.wav; do
   pactl set-default-source agc_in.monitor || { echo SETUP_FAILED; exit 3; }
   play_loop ~/agc/"$wav" & loop=$!
   sleep 2
+  # A loop that has stopped already could not play the file.
+  kill -0 "$loop" 2>/dev/null || exit 3
   # timeout stops parec, so its status is 124; the size is checked instead:
   # at least 10 s of 16-bit mono at 48 kHz.
   timeout 12 parec --device=agc_in.monitor --channels=1 --format=s16le --rate=48000 > "$raw"
