@@ -514,6 +514,54 @@ std::string ListChangesDuringTheSelection() {
   return {};
 }
 
+// A chosen microphone that leaves while it records, then the switches that
+// change whether the platform module records: recording off and on, and
+// the platform module released and taken again, also after a failed start
+// of the engine that leaves the proxy's recording flag set. No switch
+// starts a stream, though the module's stale index now names mic C; the
+// microphone opens again when it comes back.
+std::string MicrophoneGoneWhileRecording() {
+  Bench bench({{"Speaker A", "{a}"}},
+              {{"Mic A", "{ma}"}, {"Mic B", "{mb}"}, {"Mic C", "{mc}"}});
+  AdmProxy& proxy = bench.proxy();
+  ListedFakeAdm& fake = bench.fake();
+  CHECK_THAT(proxy.AcquirePlatformAdm(), "the platform module was not made");
+  proxy.set_recording_enabled(true);
+  CHECK_THAT(proxy.ChooseRecordingDevice(1) == 0, "mic B was not chosen");
+  std::string engine = EngineStarts(proxy);
+  CHECK_THAT(engine.empty(), engine);
+  CHECK_THAT(proxy.InitRecording() == 0 && proxy.StartRecording() == 0 &&
+                 fake.Read(kRecording).opened == "{mb}",
+             "mic B did not record");
+  fake.Remove(kRecording, 1);
+  proxy.set_recording_enabled(false);
+  proxy.set_recording_enabled(true);
+  CHECK_THAT(!fake.Read(kRecording).started &&
+                 fake.Read(kRecording).inits == 1,
+             "recording started again with the chosen microphone gone");
+  // The engine starts recording again: the start fails, and the proxy's
+  // recording flag stays set.
+  CHECK_THAT(proxy.InitRecording() != 0 && proxy.StartRecording() != 0,
+             "recording started with the chosen microphone gone");
+  proxy.ReleasePlatformAdm();
+  CHECK_THAT(proxy.AcquirePlatformAdm(), "the platform module came back");
+  CHECK_THAT(proxy.InitRecording() != 0 && proxy.StartRecording() != 0,
+             "recording started with the chosen microphone gone");
+  proxy.set_recording_enabled(false);
+  proxy.set_recording_enabled(true);
+  CHECK_THAT(!fake.Read(kRecording).started &&
+                 fake.Read(kRecording).inits == 1,
+             "a switch opened another microphone");
+  // Mic B comes back at another index: found by its ID.
+  fake.Add(kRecording, {"Mic B", "{mb}"});
+  CHECK_THAT(proxy.InitRecording() == 0 && proxy.StartRecording() == 0 &&
+                 fake.Read(kRecording).opened == "{mb}",
+             "mic B was not opened at its new index");
+  proxy.StopRecording();
+  proxy.ReleasePlatformAdm();
+  return {};
+}
+
 std::string NoChoice() {
   Bench bench({{"Speaker A", "{a}"}}, {{"Mic A", "{ma}"}});
   AdmProxy& proxy = bench.proxy();
@@ -537,7 +585,8 @@ std::string NoChoice() {
 rust::String adm_device_choice_check() {
   for (auto check : {NoPlatformModule, GoneBeforeTheEngineStarts, Refused,
                      IdentityIsTheGuid, GoneAfterTheStreamStopped,
-                     ListChangesDuringTheSelection, NoChoice}) {
+                     ListChangesDuringTheSelection,
+                     MicrophoneGoneWhileRecording, NoChoice}) {
     std::string failure = check();
     if (!failure.empty()) {
       return rust::String(failure);

@@ -586,6 +586,52 @@ unavailable sets `recording_` to false, so no switch that brings it back
 reaches the checked branch. The check there is defensive. After the
 controls, the check passed again on the source above.
 
+Correction of 6 December 2026, after the review of commit `1f15abe`: the
+explanation of the last control above is not exact. `StartRecording` sets
+`recording_` whenever the platform module is the recording module, also
+when the start fails (a chosen microphone that is gone), and a failed
+selection in `SwitchRecordingAdm` leaves it set. The result holds for
+another reason. `SwitchRecordingAdm` runs only when the recording module
+can change: `set_recording_enabled` with a new value, the first
+`AcquirePlatformAdm` and the last `ReleasePlatformAdm`. Each call that
+leaves the platform module unavailable for recording sets `recording_` to
+false, and `StartRecording` cannot set it while the module is unavailable,
+so a call that makes the module available again always finds it false.
+The check in that branch is a second guard.
+
+A new case, `MicrophoneGoneWhileRecording`, removes the chosen microphone
+while it records, switches recording off and on, lets the engine's next
+start fail (which leaves `recording_` set), releases and takes the
+platform module again, and switches recording off and on again. Nothing
+opens, although the module's old index now names another microphone, and
+the microphone opens again when it comes back. Source:
+`src/adm_device_choice_check.cpp` SHA-256 `3ee9e4d45d86fabbe201a4b8522917ac4c9dba178e9d1ae5b2b035dbce72f7a0`,
+`crates/call-worker/src/native_volume_tests.rs` SHA-256 `d7c48aca7d319707d1593b67b5b4c0b60eb8449a0d19192e2346e3844469c629`; the
+other files as above.
+
+With the commands of the first table:
+
+| Command | Exit | Result |
+| --- | --- | --- |
+| `cargo fmt --all -- --check` | 0 | no change |
+| the test command, three runs | 0 | 351 passed, 4 ignored each time |
+| the clippy command | 0 | no warning |
+
+The ignored microphone tests were not run again: this change adds a case
+to the fake-module check only.
+
+Controls with the filter `given_a_chosen_device_that_is_gone`, each with
+`src/adm_proxy.cpp` changed on purpose and restored after it (same
+SHA-256 as above; logs `control2-*.log`):
+
+| Change | Exit | Result |
+| --- | --- | --- |
+| none, before the controls | 0 | passed |
+| no check in `SwitchRecordingAdm` | 0 | passed: the branch is not reached with `recording_` set |
+| no clearing of `recording_` in `SwitchRecordingAdm` | 0 | passed: the check held |
+| neither the check nor the clearing | 101 | failed at the warm-up: "recording started again with the chosen microphone gone" |
+| none, after the controls | 0 | passed |
+
 ## Limits
 
 * No call between two clients was run, and nothing was judged by ear.

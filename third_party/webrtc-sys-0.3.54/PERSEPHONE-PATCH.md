@@ -114,7 +114,7 @@ Each change is marked `PERSEPHONE PATCH (ADR-0043)`.
   its list during a selection, as a list change during the Windows module's
   own listing would. It makes the voice engine's calls
   (`adm_helpers::Init`'s defaults, then the stream starts and a switch to
-  the synthetic module and back) for seven cases: no platform module; a
+  the synthetic module and back) for eight cases: no platform module; a
   chosen speaker and microphone removed before the engine starts, then back
   at another index; refused; the identity (devices with no GUID and a GUID
   that two devices share cannot be chosen, two devices of one name with
@@ -126,7 +126,11 @@ Each change is marked `PERSEPHONE PATCH (ADR-0043)`.
   index now names another device); a list that changes during the
   selection (an empty or unknown ID cannot be chosen, a choice by ID and a
   stream start with one change open the chosen device, and a change at each
-  selection opens nothing); and no choice. It returns the first failure.
+  selection opens nothing); a chosen microphone removed while it records
+  (switching recording off and on, an engine start that fails, and the
+  platform module released and taken again open nothing, though the
+  module's old index now names another microphone; it opens when it comes
+  back); and no choice. It returns the first failure.
   Nothing calls it except the call worker's tests.
 - No native object, thread, callback or observer is added to the
   product's path: two `std::optional<std::string>` fields guarded by the
@@ -145,10 +149,18 @@ Each change is marked `PERSEPHONE PATCH (ADR-0043)`.
   also with only the restart case run ("playout started again with the
   chosen speaker gone"); with the fake keeping its initialized state after
   a stop, it failed the same way. With the check removed from
-  `SwitchRecordingAdm`, it passed: that branch cannot run through the
-  proxy's calls, because `recording_` is set only while the platform module
-  records, and each switch that brings the platform module back starts with
-  it false. The check there is defensive.
+  `SwitchRecordingAdm`, it passed, also with the case of a microphone
+  removed while it records: that branch is not reached with `recording_`
+  set. `SwitchRecordingAdm` runs only when the recording module can change
+  (`set_recording_enabled` with a new value, the first
+  `AcquirePlatformAdm`, the last `ReleasePlatformAdm`). Each call that
+  leaves the platform module unavailable for recording sets `recording_` to
+  false, and `StartRecording` sets it only while the platform module is
+  the recording module (also when the start fails, and a failed selection
+  leaves it set). So a call that makes the platform module available again
+  always finds it false, and the check there is a second guard. With both
+  the check and the clearing removed, the new case failed; with only the
+  clearing removed, it passed, because the check held.
   `given_chosen_devices_when_the_voice_engine_starts_and_stops_then_playout_opens_and_all_is_released`
   is the workload with the real platform module: three factories, an index
   past each list refused, a listed speaker and microphone chosen by ID (a

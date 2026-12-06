@@ -351,10 +351,11 @@ fn given_a_chosen_microphone_when_the_voice_engine_starts_then_recording_opens_o
 /// GIVEN the audio device module proxy with a fake platform module whose
 /// device list changes (ADR-0043 amendment of 2026-12-05)
 /// WHEN a chosen speaker and microphone are removed before the voice engine
-/// starts or after their streams stopped, refused, replaced by a device of
-/// the same name, or share their GUID with another device, or a device
-/// comes during the module's selection, and the engine then selects its
-/// defaults and starts its streams
+/// starts, after their streams stopped or while the microphone records,
+/// refused, replaced by a device of the same name, or share their GUID with
+/// another device, or a device comes during the module's selection, and the
+/// engine then selects its defaults and starts its streams, or the proxy
+/// switches recording off and on or releases and takes the platform module
 /// THEN no stream opens on any device and the engine's defaults never reach
 /// the platform module (fail closed); a device with no GUID, or with a GUID
 /// that another device has, cannot be chosen; a chosen device that comes
