@@ -1,16 +1,47 @@
 #!/bin/bash
 # Reference level of each input as a mono capture of agc_in.monitor sees it (no libwebrtc).
+# Corrected on 6 December 2026, after the runs of call-audio-level.md: it
+# stops only its own playback, puts the default source back, and prints
+# CALIB_DONE and exits 0 only when every step worked. What it measures is
+# unchanged.
 export XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}
 pactl info >/dev/null 2>&1 || { systemctl --user start pipewire pipewire-pulse wireplumber; sleep 3; }
+old_source=$(pactl get-default-source) || { echo NO_DEFAULTS; exit 3; }
+loop= mod= changed=0
+# Plays a file again and again; on TERM it stops its own paplay only.
+play_loop() {
+  trap 'kill "$p" 2>/dev/null; wait "$p" 2>/dev/null; exit 0' TERM
+  while true; do paplay --device=agc_in "$1" & p=$!; wait "$p"; done
+}
+# The old default can be a fallback node that comes back only after the
+# test sink is gone, so try for up to 3 s.
+restore() {
+  for _ in 1 2 3 4 5 6 7 8 9 10; do pactl "$1" "$2" 2>/dev/null && return 0; sleep 0.3; done
+  echo "RESTORE_FAILED: pactl $1 $2"; return 1
+}
+# Undoes what a step changed: its playback, its sink and the default.
+cleanup() {
+  local rc=0
+  if [ -n "$loop" ]; then kill "$loop" 2>/dev/null; wait "$loop" 2>/dev/null; loop=; fi
+  if [ -n "$mod" ]; then pactl unload-module "$mod" || rc=3; mod=; fi
+  if [ "$changed" = 1 ]; then restore set-default-source "$old_source" || rc=3; changed=0; fi
+  return "$rc"
+}
+trap cleanup EXIT
+trap 'exit 130' INT TERM
 for wav in speech_30.wav speech_40.wav; do
-  mod=$(pactl load-module module-null-sink sink_name=agc_in)
-  pactl set-default-source agc_in.monitor
-  ( while true; do paplay --device=agc_in ~/agc/$wav; done ) & loop=$!
+  raw=~/agc/cap_$wav.raw
+  mod=$(pactl load-module module-null-sink sink_name=agc_in) || { echo SETUP_FAILED; exit 3; }
+  changed=1
+  pactl set-default-source agc_in.monitor || { echo SETUP_FAILED; exit 3; }
+  play_loop ~/agc/"$wav" & loop=$!
   sleep 2
-  timeout 12 parec --device=agc_in.monitor --channels=1 --format=s16le --rate=48000 > ~/agc/cap_$wav.raw
-  kill $loop; pkill -f "paplay --device=agc_in"; wait $loop 2>/dev/null
-  pactl unload-module $mod
-  python3 - ~/agc/cap_$wav.raw $wav <<'PY'
+  # timeout stops parec, so its status is 124; the size is checked instead:
+  # at least 10 s of 16-bit mono at 48 kHz.
+  timeout 12 parec --device=agc_in.monitor --channels=1 --format=s16le --rate=48000 > "$raw"
+  cleanup || exit 3
+  size=$(stat -c %s "$raw") && [ "$size" -ge 960000 ] || { echo "CAPTURE_SHORT $wav ${size:-0} bytes"; exit 3; }
+  python3 - "$raw" "$wav" <<'PY' || { echo "CALC_FAILED $wav"; exit 3; }
 import sys,array,math
 a=array.array('h');a.frombytes(open(sys.argv[1],'rb').read());a=a[48000*1:]
 x=[v/32768 for v in a];F=960

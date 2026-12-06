@@ -27,7 +27,7 @@ base build, and speech at -30 dBFS about as loud as before.**
 | Change, 6 December (run PB) | commit `b0cece8` with the device choice kept by its ID: `src/adm_proxy.cpp` SHA-256 `d8a482bc880356cd705cc178d96440eba9b6fe5d93d05d74285d18430790f94f`, `include/livekit/adm_proxy.h` SHA-256 `79056235d3e0f3722771eaea1eb8cb5a38adb81849d8fe44c9c9a79f95841c2e`, the files of commit `d0a95b2`. The later rule for an ID that two devices share was checked by the tests below, not by another run on devices |
 | libwebrtc | LiveKit prebuilt `webrtc-a545de4`; source read at `webrtc-sdk/webrtc` a545de4 |
 | Rust | 1.99.1; `persephone-call-worker` debug test binary, `--locked --offline`, `-C target-feature=+crt-static` on Windows |
-| Measuring code | kept in [call-audio-level/](call-audio-level/linux/measure.sh) as records of the runs, not as maintained tools. Windows: [`duckprobe`](call-audio-level/windows/duckprobe/src/main.rs) (its own crate and lock file, not a workspace member; stored with LF line ends, the built source had CRLF, SHA-256 `440c0468c315a60a0c091afd77bcc18bd69d64263c976d14db14f7cdf85150d3`), `measuring-test.diff` (the temporary test `duck_measure_real_stack`; it applies to `3866b48`, `908edd8` and `d0a95b2`), `run.sh` (the driver, with the machine's paths replaced by variables) and `an.py` (the before, during and after table). Linux: `agc_measure_received_level.rs` (the temporary test, which `build.sh` appends to `native_volume_tests.rs`), `build.sh`, `env.sh`, `measure.sh`, `calib.sh`, `gen.ps1` (the speech text), `scale.py` (the level scaling) and `measured-change.diff` (the whole diff of 5 December: 29 empty context lines lost their trailing space, which `git apply` reads the same; it applies to `3866b48`; SHA-256 of the original `3fe35d650b3b71ffe13472820eee9b35d5c5a1880527a63b3f45184ed89f8aa8`) |
+| Measuring code | kept in [call-audio-level/](call-audio-level/linux/measure.sh) as records of the runs, not as maintained tools. Windows: [`duckprobe`](call-audio-level/windows/duckprobe/src/main.rs) (its own crate and lock file, not a workspace member; stored with LF line ends, the built source had CRLF, SHA-256 `440c0468c315a60a0c091afd77bcc18bd69d64263c976d14db14f7cdf85150d3`), `measuring-test.diff` (the temporary test `duck_measure_real_stack`; it applies to `3866b48`, `908edd8` and `d0a95b2`), `run.sh` (the driver, with the machine's paths replaced by variables) and `an.py` (the before, during and after table). Linux: `agc_measure_received_level.rs` (the temporary test, which `build.sh` appends to `native_volume_tests.rs`), `env.sh`, `build.sh`, `measure.sh` and `calib.sh` (these three corrected after the runs; see the correction below), `gen.ps1` (the speech text), `scale.py` (the level scaling) and `measured-change.diff` (the whole diff of 5 December: 29 empty context lines lost their trailing space, which `git apply` reads the same; it applies to `3866b48`; SHA-256 of the original `3fe35d650b3b71ffe13472820eee9b35d5c5a1880527a63b3f45184ed89f8aa8`) |
 | Raw output | ignored `.local/evidence/` of the measuring machines: `call-audio-2026-12-05/windows/` (logs, the probe's source, the temporary test as a diff), `call-audio-2026-12-05/linux/` (logs, scripts, the temporary test, the speech files) and `call-audio-2026-12-06-control/` (the control and run PB) |
 
 ## Windows: other programs and the speaker endpoint
@@ -278,6 +278,43 @@ then restored (same SHA-256 as above). A first try of this control did not
 compile (the edit put a NUL byte in the source) and gave no result. The
 device test, which now expects a device with no GUID (an `index:` ID) to
 be refused, was not run on Linux.
+
+Correction of 6 December 2026, after the review of commit `335f4e6`
+(scripts only; no measurement was rerun): the Linux scripts `build.sh`,
+`measure.sh` and `calib.sh` exited 0 after a failed build, run or
+capture, stopped every process whose command line held
+`paplay --device=agc_in`, and left the sound server's saved default sink
+and source on the removed test sinks. They now exit with the failure's
+status, stop only their own playback, and put the old defaults back. What
+they measure is unchanged. The runs above used the earlier scripts:
+SHA-256 `ed1d7f29c59138ec1f39dcd89595de9bef210415d46c1b12dd8a2b10f197bb67`
+(`build.sh`), `445a57af72e1e55f26831e69d7adc3fd58d6906b301a11ce927113be13d912f2`
+(`measure.sh`) and `416b5a2be7773cb8821e187ece85fa77595dffae44b2f7d09f82448f0e1fb019`
+(`calib.sh`). Commit `335f4e6` holds them with one trailing space removed
+from `build.sh` and from `measure.sh`. The corrected scripts as checked:
+SHA-256 `a080c3b37d2e344572567af65660b78cf201cdd37aaf94a4a60b1402e498cfb5`
+(`build.sh`), `27b84bbaf93eabce09e36eb985bc4cbbf864cb6ee9e0a20a02ea341c284a64fb`
+(`measure.sh`) and `85d528c949557fe897c15d79949499986038a9f941b167cf2f94c1b4d1330ef4`
+(`calib.sh`).
+
+Check on the Linux test VM (Linux Mint 22.3, PipeWire 1.0.5), with a stub
+`cargo` that exits 1 or 0, a sleeping process whose command line starts
+with `paplay --device=agc_in`, and the saved defaults read with
+`pw-metadata 0` (the script and its output are in the ignored
+`call-audio-2026-12-06-control/`, `vm-fixtest.sh` and
+`vm-script-test.log`):
+
+| Scripts | `build.sh base`, stub exits 1 | `measure.sh base`, stub exits 1 | Saved defaults after `measure.sh` | Other process |
+| --- | --- | --- | --- | --- |
+| as run | exit 0 | exit 0 | `agc_out`, `agc_in` | killed |
+| corrected | exit 1 | exit 1 | `auto_null`, as before | alive |
+
+With the stub exiting 0, both sets exit 0. `calib.sh` gave the same levels
+with both sets (active RMS -29.3 and -39.4 dBFS). With no speech files, the
+earlier `calib.sh` printed `CALIB_DONE` and exited 0; the corrected one
+exited 3 (`CALC_FAILED`). No test process or test sink was left. The runs
+of 5 December had left the VM's saved defaults on `agc_out` and `agc_in`;
+the check set them back to `auto_null`.
 
 ## Limits
 
