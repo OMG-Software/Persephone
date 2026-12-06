@@ -19,6 +19,18 @@ pub fn set_capture_gain_percent(percent: u16) -> bool {
     sys_pcf::set_capture_gain_percent(percent)
 }
 
+/// PERSEPHONE PATCH (ADR-0062 amendment of 2026-12-05): turns the adaptive
+/// digital gain controller (AGC2) on or off for the audio processing module
+/// of every peer connection factory, now and later. It does the work of the
+/// automatic level: WebRTC's own automatic gain control (AGC1) adds at most
+/// 12 dB here, because the system microphone volume it asks for the rest is
+/// never applied, and its digital stage is off in every factory. Off at the
+/// start. `false` when a live factory has no audio processing module to take
+/// it; the choice is still kept for later factories.
+pub fn set_adaptive_level(on: bool) -> bool {
+    sys_pcf::set_capture_adaptive_level(on)
+}
+
 /// One processing component as WebRTC reports it: what was asked and what
 /// runs. `None` is unknown.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -39,6 +51,11 @@ pub struct CaptureProcessing {
     pub echo_cancellation: Component,
     pub noise_suppression: Component,
     pub auto_gain_control: Component,
+    /// Whether the adaptive digital gain controller (AGC2) runs, and whether
+    /// AGC1 compresses digitally; `None` when the factory has no audio
+    /// processing module of its own.
+    pub adaptive_level: Option<bool>,
+    pub agc1_digital: Option<bool>,
     /// The audio device module: playout prepared, playout running and capture
     /// running.
     pub playout_initialized: bool,
@@ -74,6 +91,8 @@ pub fn capture_processing() -> Option<CaptureProcessing> {
             requested: tri(state.agc_requested),
             active: tri(state.agc_active),
         },
+        adaptive_level: state.module.then_some(state.adaptive_level),
+        agc1_digital: state.module.then_some(state.agc1_digital),
         playout_initialized: state.playout_initialized,
         playing: state.playing,
         recording: state.recording,

@@ -1,7 +1,8 @@
 //! Native lifecycle workloads for the vendored patches: the remote audio
 //! volume (ADR-0055), the hidden built-in echo canceller (ADR-0043), the
-//! microphone gain and automatic gain control (ADR-0062) and strong noise
-//! suppression with RNNoise (ADR-0074).
+//! kept device choice (ADR-0043 amendment of 2026-12-05), the microphone
+//! gain and automatic gain control (ADR-0062) and strong noise suppression
+//! with RNNoise (ADR-0074).
 //!
 //! `third_party/webrtc-sys-0.3.54/AGENTS.md` asks every new C++-reachable
 //! feature for a repeated initialize, use, disconnect or drop, and shutdown
@@ -31,8 +32,9 @@ const VOLUMES: [f64; 8] = [0.0, 0.25, 1.0, -1.0, 2.0, 10.0, f64::NAN, 0.5];
 const ROUNDS: usize = 24;
 /// The growth in native resources that the whole measured run may show.
 /// A leaked factory or peer connection costs threads, sockets and handles
-/// on every round, so a leak passes this within a few rounds. Other tests
-/// in the same process may add a little noise.
+/// on every round, so a leak passes this within a few rounds. The tests of
+/// this module run one at a time (`native_tests`); tests in other modules
+/// may add a little noise.
 const ALLOWED_GROWTH: u64 = 40;
 
 fn set_volumes(track: &RtcAudioTrack) {
@@ -167,6 +169,7 @@ fn native_resources() -> Option<u64> {
 /// the warm-up rounds.
 #[test]
 fn given_repeated_calls_when_the_volume_is_used_and_dropped_then_native_resources_are_released() {
+    let _native = native_tests();
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -199,6 +202,7 @@ fn given_repeated_calls_when_the_volume_is_used_and_dropped_then_native_resource
 /// A machine with no audio device has no platform module to check.
 #[test]
 fn platform_audio_offers_no_builtin_aec() {
+    let _native = native_tests();
     use livekit::prelude::{AudioProcessingOptions, PlatformAudio};
     for _ in 0..3 {
         let Ok(audio) = PlatformAudio::new() else {
@@ -222,23 +226,217 @@ fn platform_audio_offers_no_builtin_aec() {
     }
 }
 
-/// The microphone gain and the strong noise suppression switch (ADR-0074)
-/// are each one value for the whole process. Every test that sets either
-/// holds this lock for its whole run, so no other test changes them between
-/// a set and the read that checks it. The worker's own setters (`run` and
-/// `apply_microphone` in `session.rs`) are not reached by unit tests.
-static GAIN_TESTS: Mutex<()> = Mutex::new(());
+/// GIVEN a factory with the platform audio module (ADR-0043 amendment of
+/// 2026-12-05)
+/// WHEN a listed speaker and microphone are chosen by their IDs, the voice
+/// engine starts at a peer connection, which selects its own default
+/// devices, playout is initialized and stopped, the connection closes and
+/// the factory drops, three times (once with no peer connection)
+/// THEN an index past each list is refused, the ID `index:0` and the name of
+/// the first device are refused as IDs, each listed device with a GUID is
+/// taken and each one without (the `index:` IDs on Linux) is refused,
+/// playout opens on the kept choice after the engine's start, and the
+/// platform module is released. A machine with no audio device has no
+/// platform module or no device to check. No sound is played or recorded.
+#[test]
+fn given_chosen_devices_when_the_voice_engine_starts_and_stops_then_playout_opens_and_all_is_released()
+ {
+    let _native = native_tests();
+    for round in 0..3 {
+        let factory = PeerConnectionFactory::default();
+        if !factory.acquire_platform_adm() {
+            return;
+        }
+        let speakers = u16::try_from(factory.playout_devices()).unwrap_or(0);
+        let microphones = u16::try_from(factory.recording_devices()).unwrap_or(0);
+        eprintln!("DEVICE CHOICE round {round}: {speakers} speakers, {microphones} microphones");
+        // A device with no ID is never chosen, and one with no GUID has
+        // only an `index:` ID here: its name is no identity.
+        assert!(!factory.set_playout_device(speakers));
+        assert!(!factory.set_recording_device(microphones));
+        // A choice by ID takes a GUID only: an `index:` ID and a device's
+        // name are refused, also while that device is listed.
+        if speakers > 0 {
+            assert!(
+                !factory.set_playout_device_by_guid("index:0"),
+                "speaker index:0"
+            );
+            let name = factory.playout_device_name(0);
+            assert!(
+                !factory.set_playout_device_by_guid(&name),
+                "speaker 0 by name"
+            );
+        }
+        if microphones > 0 {
+            assert!(
+                !factory.set_recording_device_by_guid("index:0"),
+                "microphone index:0"
+            );
+            let name = factory.recording_device_name(0);
+            assert!(
+                !factory.set_recording_device_by_guid(&name),
+                "microphone 0 by name"
+            );
+        }
+        if let Some(last) = microphones.checked_sub(1) {
+            let id = factory.recording_device_guid(last);
+            let has_guid = !id.starts_with("index:");
+            assert_eq!(
+                factory.set_recording_device_by_guid(&id),
+                has_guid,
+                "microphone {last}"
+            );
+        }
+        let mut speaker = None;
+        if let Some(last) = speakers.checked_sub(1) {
+            let id = factory.playout_device_guid(last);
+            let has_guid = !id.starts_with("index:");
+            assert_eq!(
+                factory.set_playout_device_by_guid(&id),
+                has_guid,
+                "speaker {last}"
+            );
+            speaker = has_guid.then_some(last);
+        }
+        // Partial start: a choice and no peer connection.
+        if round != 1 {
+            let peer = factory
+                .create_peer_connection(RtcConfiguration::default())
+                .expect("peer connection");
+            if speaker.is_some() {
+                factory.set_adm_playout_enabled(true);
+                // The chosen speaker is found again by its ID and opened,
+                // not refused, after the engine selected its default.
+                assert!(factory.init_playout(), "round {round}");
+                assert!(factory.playout_is_initialized());
+                assert!(factory.stop_playout());
+                factory.set_adm_playout_enabled(false);
+            }
+            peer.close();
+        }
+        factory.release_platform_adm();
+        assert_eq!(factory.platform_adm_ref_count(), 0);
+        drop(factory);
+    }
+}
 
-fn gain_tests() -> MutexGuard<'static, ()> {
+/// GIVEN a factory with the platform audio module and a listed microphone
+/// with a GUID (ADR-0043 amendment of 2026-12-05)
+/// WHEN that microphone is chosen by its ID, the voice engine starts at a
+/// peer connection, which selects its own default devices, and recording is
+/// initialized, started and stopped at once, three times
+/// THEN recording opens on the kept choice after the engine's start, and the
+/// platform module is released. Which endpoint opened is not read back (no
+/// API gives it); the fake-module test checks that a gone, refused or
+/// replaced microphone opens nothing.
+///
+/// Run by choice, as it opens the microphone and records for a moment
+/// (a default-run test must not: on macOS a permission request ends a test
+/// process outside an app bundle): `cargo test --locked -p
+/// persephone-call-worker -- --ignored chosen_microphone`. A machine with
+/// no microphone with a GUID (Linux) checks nothing.
+#[test]
+#[ignore = "records from the microphone"]
+fn given_a_chosen_microphone_when_the_voice_engine_starts_then_recording_opens_on_it() {
+    let _native = native_tests();
+    for round in 0..3 {
+        let factory = PeerConnectionFactory::default();
+        if !factory.acquire_platform_adm() {
+            return;
+        }
+        let microphones = u16::try_from(factory.recording_devices()).unwrap_or(0);
+        let id = microphones
+            .checked_sub(1)
+            .map(|last| factory.recording_device_guid(last))
+            .filter(|id| !id.starts_with("index:"));
+        let Some(id) = id else {
+            factory.release_platform_adm();
+            return;
+        };
+        assert!(factory.set_recording_device_by_guid(&id), "round {round}");
+        let peer = factory
+            .create_peer_connection(RtcConfiguration::default())
+            .expect("peer connection");
+        factory.set_adm_recording_enabled(true);
+        // The chosen microphone is found again by its ID and opened, not
+        // refused, after the engine selected its default.
+        assert!(factory.init_recording(), "round {round}");
+        assert!(factory.recording_is_initialized());
+        assert!(factory.start_recording(), "round {round}");
+        assert!(factory.stop_recording());
+        eprintln!("CHOSEN MICROPHONE round {round}: recording opened, of {microphones}");
+        factory.set_adm_recording_enabled(false);
+        peer.close();
+        factory.release_platform_adm();
+        assert_eq!(factory.platform_adm_ref_count(), 0);
+        drop(factory);
+    }
+}
+
+/// GIVEN the audio device module proxy with a fake platform module whose
+/// device list changes (ADR-0043 amendment of 2026-12-05)
+/// WHEN a chosen speaker and microphone are removed before the voice engine
+/// starts, after their streams stopped or while the microphone records,
+/// refused, replaced by a device of the same name, or share their GUID with
+/// another device, or a device, or a second device with the chosen GUID,
+/// comes during the module's selection or init, and the engine then selects
+/// its defaults and starts its streams, or the proxy switches recording off
+/// and on or releases and takes the platform module
+/// THEN no stream opens on any device and the engine's defaults never reach
+/// the platform module (fail closed); a device with no GUID, or with a GUID
+/// that another device has, cannot be chosen; a chosen device that comes
+/// back opens at its new index; a list that changed during one selection
+/// still opens the chosen device, and one that changes during each
+/// selection opens nothing; with no choice the engine's default applies.
+/// Each round makes and drops its own threads and proxies, and the
+/// process's native resources return to their level after the warm-up.
+#[test]
+fn given_a_chosen_device_that_is_gone_refused_or_ambiguous_when_the_engine_starts_then_no_stream_opens()
+ {
+    let _native = native_tests();
+    use livekit::webrtc::native::adm_device_choice;
+    adm_device_choice::check().expect("warm-up round");
+    let before = native_resources();
+    for round in 0..ROUNDS {
+        if let Err(failure) = adm_device_choice::check() {
+            panic!("round {round}: {failure}");
+        }
+    }
+    let after = native_resources();
+    if let (Some(before), Some(after)) = (before, after) {
+        assert!(
+            after <= before + ALLOWED_GROWTH,
+            "native resources grew from {before} to {after} over {ROUNDS} rounds"
+        );
+    }
+}
+
+/// Every test in this module holds this lock for its whole run, so they run
+/// one at a time, for two reasons:
+///
+/// * The microphone gain, the adaptive level (ADR-0062 amendment of
+///   2026-12-05) and the strong noise suppression switch (ADR-0074) are each
+///   one value for the whole process, so no other test changes what a test
+///   reads between a set and the read that checks it. The worker's own
+///   setters (`run` and `apply_microphone` in `session.rs`) are not reached
+///   by unit tests.
+/// * Four tests count the process's native resources, and the factories,
+///   platform modules and threads of a test that ran beside them were
+///   counted too: in parallel runs on 6 December 2026, most went past
+///   `ALLOWED_GROWTH` (`docs/evidence/call-audio-level.md`).
+static NATIVE_TESTS: Mutex<()> = Mutex::new(());
+
+fn native_tests() -> MutexGuard<'static, ()> {
     // A test that failed while it held the lock leaves nothing to repair:
-    // the next one sets the gain and the switch that it checks.
-    GAIN_TESTS.lock().unwrap_or_else(PoisonError::into_inner)
+    // the next one sets the gain and the switch that it checks, and counts
+    // from its own start.
+    NATIVE_TESTS.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// One round of the microphone gain workload (ADR-0062): a factory made
 /// while a gain is set, a gain change while it lives, the automatic gain
 /// control call on a track, and the factory dropped. The caller holds
-/// [`gain_tests`].
+/// [`native_tests`].
 ///
 /// The report is the oldest live factory's, which can be the factory of a
 /// test that runs at the same time; the binding offers no read of one
@@ -282,6 +480,14 @@ fn gain_round() {
             "after a gain of {percent}"
         );
     }
+    // The adaptive level (amendment of 2026-12-05) goes through the same
+    // registry and the same task as the gain, so it gets the same workload.
+    for on in [true, false, true, false] {
+        assert!(capture_processing::set_adaptive_level(on));
+        let read = capture_processing::capture_processing().expect("the factory is alive");
+        assert_eq!(read.adaptive_level, Some(on));
+        assert_eq!(read.gain_percent, Some(expected), "the gain stays");
+    }
     // A track that no device feeds may refuse the options. The call must be
     // safe either way, also after the factory's other tracks are dropped.
     let track = local_track(&factory);
@@ -290,6 +496,61 @@ fn gain_round() {
     drop(track);
     assert!(capture_processing::set_capture_gain_percent(250));
     drop(factory);
+}
+
+/// GIVEN the adaptive level asked for, or not, before a peer connection
+/// factory is made (ADR-0062 amendment of 2026-12-05)
+/// WHEN the factory is read, a peer connection starts its voice engine, and
+/// the choice changes while it lives
+/// THEN the audio processing module runs the adaptive digital gain
+/// controller (AGC2) exactly when it is asked for, and AGC1 never
+/// compresses digitally, also after the engine's start turned AGC1 on: that
+/// start makes AGC1's manager, which reads the flag only then.
+///
+/// The report is the oldest live factory's, which can be another test's
+/// (see `gain_round`). Both checks hold for every live factory, so they are
+/// exact for any of them. That AGC1 runs is read only when the reported
+/// factory's engine has started and asks for gain control, as this
+/// factory's does unless another test holds an older one.
+#[test]
+fn given_the_adaptive_level_when_a_factory_is_read_then_agc2_follows_it_and_agc1_never_compresses()
+{
+    let _native = native_tests();
+    for on in [true, false] {
+        assert!(capture_processing::set_adaptive_level(on));
+        let factory = PeerConnectionFactory::default();
+        let made = capture_processing::capture_processing().expect("a live factory reports");
+        assert_eq!(
+            made.adaptive_level,
+            Some(on),
+            "a factory made after the choice takes it: {made:?}"
+        );
+        assert_eq!(made.agc1_digital, Some(false), "{made:?}");
+        let peer = factory
+            .create_peer_connection(RtcConfiguration::default())
+            .expect("a peer connection starts the voice engine");
+        let started = capture_processing::capture_processing().expect("the factory is alive");
+        if started.auto_gain_control.requested == Some(true) {
+            // The reported engine has started and asks for gain control (a
+            // local track of another test can ask for none): AGC1 or AGC2
+            // runs; with the adaptive level off, that is AGC1.
+            assert_eq!(started.auto_gain_control.active, Some(true), "{started:?}");
+        }
+        assert_eq!(started.adaptive_level, Some(on), "{started:?}");
+        assert_eq!(
+            started.agc1_digital,
+            Some(false),
+            "AGC1 never compresses digitally: {started:?}"
+        );
+        assert!(capture_processing::set_adaptive_level(!on));
+        let changed = capture_processing::capture_processing().expect("the factory is alive");
+        assert_eq!(changed.adaptive_level, Some(!on), "{changed:?}");
+        assert_eq!(changed.agc1_digital, Some(false), "{changed:?}");
+        peer.close();
+        drop(peer);
+        drop(factory);
+    }
+    assert!(capture_processing::set_adaptive_level(false));
 }
 
 /// GIVEN a microphone gain set before and while peer connection factories
@@ -302,7 +563,7 @@ fn gain_round() {
 /// the only test that sets the gain: it is one value for the whole process.
 #[test]
 fn given_repeated_factories_when_the_gain_is_set_then_each_takes_it_and_resources_are_released() {
-    let _gain = gain_tests();
+    let _native = native_tests();
     assert!(capture_processing::set_capture_gain_percent(250));
     gain_round();
     gain_round();
@@ -329,6 +590,9 @@ fn given_repeated_factories_when_the_gain_is_set_then_each_takes_it_and_resource
 #[test]
 fn given_a_device_track_when_automatic_level_changes_then_webrtc_takes_it() {
     use livekit::prelude::{LocalAudioTrack, PlatformAudio};
+    // The track's factory is LiveKit's runtime factory, often the oldest,
+    // whose report the other gain tests read.
+    let _native = native_tests();
     let Ok(audio) = PlatformAudio::new() else {
         return;
     };
@@ -362,7 +626,7 @@ fn given_a_device_track_when_automatic_level_changes_then_webrtc_takes_it() {
 #[ignore = "records from the microphone"]
 fn loopback_automatic_level_follows_the_request_while_the_track_is_sent() {
     use livekit::webrtc::peer_connection::{AnswerOptions, OfferOptions};
-    let _gain = gain_tests();
+    let _native = native_tests();
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -372,6 +636,8 @@ fn loopback_automatic_level_follows_the_request_while_the_track_is_sent() {
         if !factory.acquire_platform_adm() {
             return;
         }
+        // As the worker does before the first sound (amendment of 2026-12-05).
+        assert!(capture_processing::set_adaptive_level(true));
         factory.set_adm_recording_enabled(true);
         // The receiving side of the loopback must not play the microphone
         // through the speakers.
@@ -463,18 +729,28 @@ fn loopback_automatic_level_follows_the_request_while_the_track_is_sent() {
         );
         let sent = report("sent, automatic level on");
         assert_eq!(sent.auto_gain_control.active, Some(true), "{sent:?}");
+        assert_eq!(sent.adaptive_level, Some(true), "{sent:?}");
+        assert_eq!(sent.agc1_digital, Some(false), "{sent:?}");
         assert!(
             sent.recording,
             "the device module reports capture: {sent:?}"
         );
+        // The automatic level moves both switches together, as the worker's
+        // `apply_microphone` does: AGC2 alone keeps automatic gain control
+        // active.
         assert!(track.set_auto_gain_control(false));
+        assert!(capture_processing::set_adaptive_level(false));
         tokio::time::sleep(Duration::from_millis(300)).await;
         let off = report("automatic level off");
         assert_eq!(off.auto_gain_control.active, Some(false), "{off:?}");
+        assert_eq!(off.adaptive_level, Some(false), "{off:?}");
         assert!(track.set_auto_gain_control(true));
+        assert!(capture_processing::set_adaptive_level(true));
         tokio::time::sleep(Duration::from_millis(300)).await;
         let on = report("automatic level on again");
         assert_eq!(on.auto_gain_control.active, Some(true), "{on:?}");
+        assert_eq!(on.adaptive_level, Some(true), "{on:?}");
+        assert_eq!(on.agc1_digital, Some(false), "{on:?}");
         assert!(capture_processing::set_capture_gain_percent(250));
         tokio::time::sleep(Duration::from_millis(300)).await;
         let loud = report("gain 250");
@@ -487,10 +763,12 @@ fn loopback_automatic_level_follows_the_request_while_the_track_is_sent() {
         // A later automatic level change makes the voice engine read and
         // write the configuration again: the gain must survive it.
         assert!(track.set_auto_gain_control(false));
+        assert!(capture_processing::set_adaptive_level(false));
         tokio::time::sleep(Duration::from_millis(300)).await;
         let kept = report("gain 250, automatic level off");
         assert_eq!(kept.gain_percent, Some(250), "{kept:?}");
         assert_eq!(kept.auto_gain_control.active, Some(false), "{kept:?}");
+        assert_eq!(kept.adaptive_level, Some(false), "{kept:?}");
         assert!(capture_processing::set_capture_gain_percent(100));
         // Strong noise suppression (ADR-0074).
         capture_processing::set_strong_noise_suppression(true);
@@ -510,6 +788,7 @@ fn loopback_automatic_level_follows_the_request_while_the_track_is_sent() {
         eprintln!("LOOPBACK strong noise suppression off: {still:?}");
         assert_eq!(still.frames_denoised, stopped.frames_denoised);
         capture_processing::set_strong_noise_suppression(true);
+        assert!(capture_processing::set_adaptive_level(false));
         sender.close();
         receiver.close();
         drop(track);
@@ -545,7 +824,7 @@ fn denoiser_round() {
 /// add one for each of the rounds.
 #[test]
 fn given_repeated_factories_when_dropped_then_their_denoisers_are_released() {
-    let _gain = gain_tests();
+    let _native = native_tests();
     denoiser_round();
     denoiser_round();
     let before = capture_processing::noise_suppression().denoisers;
@@ -612,7 +891,7 @@ fn energy(frame: &[f32]) -> f64 {
 /// sample is in the repository.
 #[test]
 fn given_steady_noise_when_denoised_then_it_is_quieter_and_other_formats_pass() {
-    let _gain = gain_tests();
+    let _native = native_tests();
     capture_processing::set_strong_noise_suppression(true);
     let mut denoiser = capture_processing::new_capture_denoiser();
     denoiser.initialize(capture_processing::SAMPLE_RATE_HZ, 1);

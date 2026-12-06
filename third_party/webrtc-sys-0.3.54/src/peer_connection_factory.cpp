@@ -72,6 +72,10 @@ struct CaptureGainRegistry {
   std::condition_variable idle;
   std::vector<const PeerConnectionFactory*> factories;
   uint16_t gain_percent = 100;
+  // PERSEPHONE PATCH (ADR-0062 amendment of 2026-12-05): the adaptive
+  // digital gain controller (AGC2) that the automatic level uses. Off until
+  // the call worker asks for it.
+  bool adaptive_level = false;
   // The factory of each state read in progress, once for each read.
   std::vector<const PeerConnectionFactory*> reading;
 };
@@ -85,6 +89,29 @@ constexpr uint16_t kMaxCaptureGainPercent = 400;
 
 int8_t tri_state(const std::optional<bool>& value) {
   return value.has_value() ? (*value ? 1 : 0) : -1;
+}
+
+// PERSEPHONE PATCH (ADR-0062 amendment of 2026-12-05): the first
+// configuration of each factory's audio processing module. For automatic
+// gain control the voice engine turns on AGC1 in its adaptive analog mode
+// only. That mode corrects the speech level with its digital compressor, at
+// most 12 dB (`kMaxCompressionGain`), and asks the system microphone volume
+// for the rest. libwebrtc's device buffer never reports that volume to the
+// module nor applies the one AGC1 asks for, so a microphone that needs more
+// than 12 dB stays quiet. The automatic level uses the adaptive digital
+// controller (AGC2) instead, which can add up to 50 dB and brings speech to
+// a steady level (`apply_capture_settings`). AGC1's own digital stage is
+// off, so the two never both compress. It is off here, in the first
+// configuration, so no AGC1 manager is ever made with it on: the module
+// reads it only when it makes that manager, and the voice engine turns AGC1
+// on each time a peer connection starts the engine
+// (`WebRtcVoiceEngine::Init`), so a later change might not reach a manager
+// that exists. AGC1 still runs its analog part, which changes no sound here.
+webrtc::AudioProcessing::Config initial_capture_config() {
+  webrtc::AudioProcessing::Config config;
+  config.gain_controller1.analog_gain_controller.enable_digital_adaptive =
+      false;
+  return config;
 }
 
 // PERSEPHONE PATCH (ADR-0074): RNNoise after the audio processing module's
@@ -265,10 +292,12 @@ PeerConnectionFactory::PeerConnectionFactory(
   dependencies.audio_decoder_factory = webrtc::CreateBuiltinAudioDecoderFactory();
   // PERSEPHONE PATCH (ADR-0062): the module is built here and handed to the
   // voice engine, so the microphone gain can reach it. It is the module that
-  // BuiltinAudioProcessingBuilder would have built, with one addition:
+  // BuiltinAudioProcessingBuilder would have built, with two additions:
   // PERSEPHONE PATCH (ADR-0074): RNNoise as its capture post-processor.
+  // PERSEPHONE PATCH (ADR-0062 amendment of 2026-12-05): the first
+  // configuration from `initial_capture_config`.
   audio_processing_ =
-      webrtc::BuiltinAudioProcessingBuilder()
+      webrtc::BuiltinAudioProcessingBuilder(initial_capture_config())
           .SetCapturePostProcessing(
               std::make_unique<RnnoiseCapturePostProcessor>())
           .Build(env_);
@@ -298,7 +327,7 @@ PeerConnectionFactory::PeerConnectionFactory(
   CaptureGainRegistry& registry = capture_gain_registry();
   std::lock_guard<std::mutex> lock(registry.mutex);
   registry.factories.push_back(this);
-  apply_capture_gain(registry.gain_percent);
+  apply_capture_settings(registry.gain_percent, registry.adaptive_level);
 }
 
 PeerConnectionFactory::~PeerConnectionFactory() {
@@ -410,22 +439,32 @@ rust::Vec<rust::String> PeerConnectionFactory::video_encoder_backend_codecs(
 // lowers the sound.
 //
 // The task is posted, not waited for: the caller holds the registry mutex,
-// and the gain has no result. The caller posts under that mutex, so the
-// tasks reach each worker thread in the order of the registry's gain, and a
-// thread runs its tasks in order: the newest gain is applied last, and a
-// later read on that thread sees it. The task holds its own reference to
-// the module, so a factory torn down before the task runs is no problem.
-// False when this factory has no module to take the gain.
-bool PeerConnectionFactory::apply_capture_gain(uint16_t percent) const {
+// and the settings have no result. The caller posts under that mutex, so
+// the tasks reach each worker thread in the order of the registry's
+// settings, and a thread runs its tasks in order: the newest settings are
+// applied last, and a later read on that thread sees them. The task holds
+// its own reference to the module, so a factory torn down before the task
+// runs is no problem. False when this factory has no module to take them.
+//
+// PERSEPHONE PATCH (ADR-0062 amendment of 2026-12-05): the automatic level.
+// The voice engine never touches `gain_controller2`, so the adaptive
+// digital controller (AGC2) set here stays when the engine applies its
+// options. See `initial_capture_config` for why it does the work of the
+// automatic level, and why AGC1's own digital stage is off.
+bool PeerConnectionFactory::apply_capture_settings(uint16_t percent,
+                                                   bool adaptive_level) const {
   if (!audio_processing_ || percent > kMaxCaptureGainPercent) {
     return false;
   }
   const float factor = static_cast<float>(percent) / 100.0f;
   rtc_runtime_->worker_thread()->PostTask(
-      [apm = audio_processing_, factor] {
+      [apm = audio_processing_, factor, adaptive_level] {
         webrtc::AudioProcessing::Config config = apm->GetConfig();
         config.capture_level_adjustment.enabled = factor != 1.0f;
         config.capture_level_adjustment.pre_gain_factor = factor;
+        config.gain_controller2.enabled = adaptive_level;
+        config.gain_controller2.adaptive_digital.enabled = adaptive_level;
+        config.gain_controller2.input_volume_controller.enabled = false;
         apm->ApplyConfig(config);
       });
   return true;
@@ -465,6 +504,15 @@ CaptureProcessing PeerConnectionFactory::capture_processing() const {
         state.gain_percent = static_cast<uint32_t>(std::lround(
             config.capture_level_adjustment.pre_gain_factor * 100.0f));
       }
+      // PERSEPHONE PATCH (ADR-0062 amendment of 2026-12-05).
+      state.adaptive_level = config.gain_controller2.enabled &&
+                             config.gain_controller2.adaptive_digital.enabled;
+      // AGC1 compresses digitally unless its analog part runs with the
+      // digital stage off (`initial_capture_config`).
+      const auto& analog = config.gain_controller1.analog_gain_controller;
+      state.agc1_digital =
+          config.gain_controller1.enabled &&
+          (!analog.enabled || analog.enable_digital_adaptive);
     });
   }
   // The audio device module's own state, read outside the lambda above: the
@@ -496,7 +544,20 @@ bool set_capture_gain_percent(uint16_t percent) {
   // live factory the gain waits for the next one.
   bool taken = true;
   for (const PeerConnectionFactory* factory : registry.factories) {
-    taken = factory->apply_capture_gain(percent) && taken;
+    taken = factory->apply_capture_settings(percent, registry.adaptive_level) &&
+            taken;
+  }
+  return taken;
+}
+
+// PERSEPHONE PATCH (ADR-0062 amendment of 2026-12-05): as the gain above.
+bool set_capture_adaptive_level(bool on) {
+  CaptureGainRegistry& registry = capture_gain_registry();
+  std::lock_guard<std::mutex> lock(registry.mutex);
+  registry.adaptive_level = on;
+  bool taken = true;
+  for (const PeerConnectionFactory* factory : registry.factories) {
+    taken = factory->apply_capture_settings(registry.gain_percent, on) && taken;
   }
   return taken;
 }
