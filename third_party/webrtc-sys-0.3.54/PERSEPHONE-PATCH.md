@@ -160,7 +160,10 @@ Each change is marked `PERSEPHONE PATCH (ADR-0043)`.
   leaves it set). So a call that makes the platform module available again
   always finds it false, and the check there is a second guard. With both
   the check and the clearing removed, the new case failed; with only the
-  clearing removed, it passed, because the check held.
+  clearing removed, it passed, because the check held. So no case tests
+  that check alone, and none can through the proxy's calls: the
+  microphone case checks that no switch opens a stream, and it fails only
+  when both guards are gone.
   `given_chosen_devices_when_the_voice_engine_starts_and_stops_then_playout_opens_and_all_is_released`
   is the workload with the real platform module: three factories, an index
   past each list refused, a listed speaker and microphone chosen by ID (a

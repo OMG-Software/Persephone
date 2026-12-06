@@ -580,7 +580,8 @@ after it (same SHA-256 as above), with the filter
 | the same, with only the new restart case in the check's list | 101 | failed at the warm-up: "playout started again with the chosen speaker gone" |
 | no check in `SwitchRecordingAdm` | 0 | passed (see below) |
 
-The last control cannot fail through the proxy's calls: `recording_` is
+Superseded by the correction below; kept as written at `1f15abe`. The
+last control cannot fail through the proxy's calls: `recording_` is
 set only while the platform module records, and each switch that makes it
 unavailable sets `recording_` to false, so no switch that brings it back
 reaches the checked branch. The check there is defensive. After the
@@ -631,6 +632,11 @@ SHA-256 as above; logs `control2-*.log`):
 | no clearing of `recording_` in `SwitchRecordingAdm` | 0 | passed: the check held |
 | neither the check nor the clearing | 101 | failed at the warm-up: "recording started again with the chosen microphone gone" |
 | none, after the controls | 0 | passed |
+
+Added after the review of `cfbdb2a`: so the new case does not test the
+check in `SwitchRecordingAdm` alone. No call of the proxy reaches that
+branch with `recording_` set, so no case can; the case fails only when
+the check and the clearing are both gone.
 
 ## Limits
 
