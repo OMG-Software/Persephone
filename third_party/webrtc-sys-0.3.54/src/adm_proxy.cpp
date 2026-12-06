@@ -30,9 +30,12 @@
 
 namespace livekit_ffi {
 
-AdmProxy::AdmProxy(const webrtc::Environment& env, webrtc::Thread* worker_thread)
+AdmProxy::AdmProxy(const webrtc::Environment& env,
+                   webrtc::Thread* worker_thread,
+                   PlatformAdmMaker make_platform_adm)
     : env_(env),
-      worker_thread_(worker_thread) {
+      worker_thread_(worker_thread),
+      make_platform_adm_(std::move(make_platform_adm)) {
   RTC_DCHECK(worker_thread_);
   // The proxy must be constructed on the worker thread so the synthetic ADM
   // created below binds to it.
@@ -118,8 +121,12 @@ bool AdmProxy::EnsurePlatformAdmCreated() {
     return false;
   }
 #else
-  platform_adm_ = webrtc::CreateAudioDeviceModule(
-      env_, webrtc::AudioDeviceModule::kPlatformDefaultAudio);
+  // PERSEPHONE PATCH (ADR-0043 amendment of 2026-12-05): a test module, if
+  // one was given.
+  platform_adm_ = make_platform_adm_
+                      ? make_platform_adm_()
+                      : webrtc::CreateAudioDeviceModule(
+                            env_, webrtc::AudioDeviceModule::kPlatformDefaultAudio);
 
   if (!platform_adm_) {
     RTC_LOG(LS_ERROR) << "AdmProxy: CreateAudioDeviceModule returned nullptr";
@@ -444,6 +451,34 @@ std::string AdmProxy::PlatformRecordingDeviceId(uint16_t index) {
   return std::string(guid[0] != '\0' ? guid : name);
 }
 
+std::optional<uint16_t> AdmProxy::FindPlayoutDevice(const std::string& id) {
+  std::optional<uint16_t> found;
+  const int16_t count = platform_adm_ ? platform_adm_->PlayoutDevices() : 0;
+  for (int16_t i = 0; i < count; ++i) {
+    if (PlatformPlayoutDeviceId(i) == id) {
+      if (found) {
+        return std::nullopt;
+      }
+      found = static_cast<uint16_t>(i);
+    }
+  }
+  return found;
+}
+
+std::optional<uint16_t> AdmProxy::FindRecordingDevice(const std::string& id) {
+  std::optional<uint16_t> found;
+  const int16_t count = platform_adm_ ? platform_adm_->RecordingDevices() : 0;
+  for (int16_t i = 0; i < count; ++i) {
+    if (PlatformRecordingDeviceId(i) == id) {
+      if (found) {
+        return std::nullopt;
+      }
+      found = static_cast<uint16_t>(i);
+    }
+  }
+  return found;
+}
+
 bool AdmProxy::SelectChosenPlayoutDevice() {
   if (!chosen_playout_device_) {
     return true;
@@ -454,27 +489,12 @@ bool AdmProxy::SelectChosenPlayoutDevice() {
   if (platform_adm_->PlayoutIsInitialized()) {
     return true;
   }
-  // The index where the device was last found comes first, so two devices
-  // with the same name keep their order. PlayoutDevices() reads the list
-  // again.
-  const int16_t count = platform_adm_->PlayoutDevices();
-  std::optional<uint16_t> found;
-  const uint16_t last = chosen_playout_device_->index;
-  if (last < count &&
-      PlatformPlayoutDeviceId(last) == chosen_playout_device_->id) {
-    found = last;
-  }
-  for (int16_t i = 0; !found && i < count; ++i) {
-    if (PlatformPlayoutDeviceId(i) == chosen_playout_device_->id) {
-      found = static_cast<uint16_t>(i);
-    }
-  }
+  const std::optional<uint16_t> found = FindPlayoutDevice(*chosen_playout_device_);
   if (!found || platform_adm_->SetPlayoutDevice(*found) != 0) {
-    RTC_LOG(LS_WARNING) << "AdmProxy: the chosen playout device is gone or "
-                           "refused; playout does not start";
+    RTC_LOG(LS_WARNING) << "AdmProxy: the chosen playout device is gone, not "
+                           "unique or refused; playout does not start";
     return false;
   }
-  chosen_playout_device_->index = *found;
   selected_playout_device_ = DeviceSelection(*found);
   return true;
 }
@@ -489,24 +509,13 @@ bool AdmProxy::SelectChosenRecordingDevice() {
   if (platform_adm_->RecordingIsInitialized()) {
     return true;
   }
-  const int16_t count = platform_adm_->RecordingDevices();
-  std::optional<uint16_t> found;
-  const uint16_t last = chosen_recording_device_->index;
-  if (last < count &&
-      PlatformRecordingDeviceId(last) == chosen_recording_device_->id) {
-    found = last;
-  }
-  for (int16_t i = 0; !found && i < count; ++i) {
-    if (PlatformRecordingDeviceId(i) == chosen_recording_device_->id) {
-      found = static_cast<uint16_t>(i);
-    }
-  }
+  const std::optional<uint16_t> found =
+      FindRecordingDevice(*chosen_recording_device_);
   if (!found || platform_adm_->SetRecordingDevice(*found) != 0) {
-    RTC_LOG(LS_WARNING) << "AdmProxy: the chosen recording device is gone or "
-                           "refused; recording does not start";
+    RTC_LOG(LS_WARNING) << "AdmProxy: the chosen recording device is gone, not "
+                           "unique or refused; recording does not start";
     return false;
   }
-  chosen_recording_device_->index = *found;
   selected_recording_device_ = DeviceSelection(*found);
   return true;
 }
@@ -515,12 +524,12 @@ int32_t AdmProxy::ChoosePlayoutDevice(uint16_t index) {
   return RunOnWorker([this, index] {
     RTC_DCHECK_RUN_ON(worker_thread_);
     std::string id = PlatformPlayoutDeviceId(index);
-    if (id.empty()) {
+    if (id.empty() || FindPlayoutDevice(id) != index) {
       return -1;
     }
     const int32_t result = platform_adm_->SetPlayoutDevice(index);
     if (result == 0) {
-      chosen_playout_device_ = ChosenDevice{index, std::move(id)};
+      chosen_playout_device_ = std::move(id);
       selected_playout_device_ = DeviceSelection(index);
     }
     return result;
@@ -531,12 +540,12 @@ int32_t AdmProxy::ChooseRecordingDevice(uint16_t index) {
   return RunOnWorker([this, index] {
     RTC_DCHECK_RUN_ON(worker_thread_);
     std::string id = PlatformRecordingDeviceId(index);
-    if (id.empty()) {
+    if (id.empty() || FindRecordingDevice(id) != index) {
       return -1;
     }
     const int32_t result = platform_adm_->SetRecordingDevice(index);
     if (result == 0) {
-      chosen_recording_device_ = ChosenDevice{index, std::move(id)};
+      chosen_recording_device_ = std::move(id);
       selected_recording_device_ = DeviceSelection(index);
     }
     return result;

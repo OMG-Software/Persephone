@@ -1,0 +1,417 @@
+// PERSEPHONE PATCH (ADR-0043 amendment of 2026-12-05): a check of the device
+// choice in AdmProxy against a fake platform module whose device list can
+// change. It drives the proxy through the calls that the voice engine makes
+// (`adm_helpers::Init`, then the stream starts), so a removed, refused or
+// ambiguous chosen device can be tested without real devices. Nothing calls
+// it except the call worker's tests. Not part of upstream webrtc-sys.
+
+#include <cstddef>
+#include <cstring>
+#include <memory>
+#include <optional>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "api/environment/environment_factory.h"
+#include "api/make_ref_counted.h"
+#include "livekit/audio_device_controller.h"
+#include "modules/audio_device/include/audio_device_default.h"
+#include "rtc_base/synchronization/mutex.h"
+#include "rtc_base/thread.h"
+
+namespace livekit_ffi {
+namespace {
+
+using webrtc::AudioDeviceModule;
+
+struct FakeDevice {
+  std::string name;
+  std::string guid;
+};
+
+enum Kind { kPlayout = 0, kRecording = 1 };
+
+// One direction of the fake module: its list, what is selected and what
+// was opened. A selection by index stays on that index when the list
+// changes, as in the platform modules, so a stale index opens whichever
+// device has it now.
+struct Side {
+  std::vector<FakeDevice> devices;
+  std::optional<uint16_t> refused;
+  std::optional<uint16_t> selected;
+  bool selected_default = false;
+  int selections = 0;
+  bool initialized = false;
+  bool started = false;
+  int inits = 0;
+  std::string opened;
+};
+
+class ListedFakeAdm
+    : public webrtc::webrtc_impl::AudioDeviceModuleDefault<AudioDeviceModule> {
+ public:
+  ListedFakeAdm(std::vector<FakeDevice> speakers,
+                std::vector<FakeDevice> microphones) {
+    sides_[kPlayout].devices = std::move(speakers);
+    sides_[kRecording].devices = std::move(microphones);
+  }
+
+  // Changes made by the check, between the proxy's calls.
+  void Remove(Kind kind, size_t index) {
+    webrtc::MutexLock lock(&mutex_);
+    auto& devices = sides_[kind].devices;
+    devices.erase(devices.begin() + static_cast<std::ptrdiff_t>(index));
+  }
+  void Add(Kind kind, FakeDevice device) {
+    webrtc::MutexLock lock(&mutex_);
+    sides_[kind].devices.push_back(std::move(device));
+  }
+  void Refuse(Kind kind, uint16_t index) {
+    webrtc::MutexLock lock(&mutex_);
+    sides_[kind].refused = index;
+  }
+  Side Read(Kind kind) const {
+    webrtc::MutexLock lock(&mutex_);
+    return sides_[kind];
+  }
+
+  int16_t PlayoutDevices() override { return Count(kPlayout); }
+  int16_t RecordingDevices() override { return Count(kRecording); }
+  int32_t PlayoutDeviceName(uint16_t index,
+                            char name[webrtc::kAdmMaxDeviceNameSize],
+                            char guid[webrtc::kAdmMaxGuidSize]) override {
+    return Name(kPlayout, index, name, guid);
+  }
+  int32_t RecordingDeviceName(uint16_t index,
+                              char name[webrtc::kAdmMaxDeviceNameSize],
+                              char guid[webrtc::kAdmMaxGuidSize]) override {
+    return Name(kRecording, index, name, guid);
+  }
+  int32_t SetPlayoutDevice(uint16_t index) override {
+    return Select(kPlayout, index);
+  }
+  int32_t SetPlayoutDevice(WindowsDeviceType) override {
+    return SelectDefault(kPlayout);
+  }
+  int32_t SetRecordingDevice(uint16_t index) override {
+    return Select(kRecording, index);
+  }
+  int32_t SetRecordingDevice(WindowsDeviceType) override {
+    return SelectDefault(kRecording);
+  }
+  int32_t InitPlayout() override { return Open(kPlayout); }
+  int32_t InitRecording() override { return Open(kRecording); }
+  bool PlayoutIsInitialized() const override { return Initialized(kPlayout); }
+  bool RecordingIsInitialized() const override {
+    return Initialized(kRecording);
+  }
+  int32_t StartPlayout() override { return Start(kPlayout); }
+  int32_t StartRecording() override { return Start(kRecording); }
+  int32_t StopPlayout() override { return Stop(kPlayout); }
+  int32_t StopRecording() override { return Stop(kRecording); }
+  bool Playing() const override { return Read(kPlayout).started; }
+  bool Recording() const override { return Read(kRecording).started; }
+
+ private:
+  int16_t Count(Kind kind) const {
+    webrtc::MutexLock lock(&mutex_);
+    return static_cast<int16_t>(sides_[kind].devices.size());
+  }
+  int32_t Name(Kind kind, uint16_t index, char* name, char* guid) const {
+    webrtc::MutexLock lock(&mutex_);
+    const auto& devices = sides_[kind].devices;
+    if (index >= devices.size()) {
+      return -1;
+    }
+    std::strncpy(name, devices[index].name.c_str(),
+                 webrtc::kAdmMaxDeviceNameSize - 1);
+    std::strncpy(guid, devices[index].guid.c_str(),
+                 webrtc::kAdmMaxGuidSize - 1);
+    return 0;
+  }
+  int32_t Select(Kind kind, uint16_t index) {
+    webrtc::MutexLock lock(&mutex_);
+    Side& side = sides_[kind];
+    if (side.initialized || index >= side.devices.size() ||
+        side.refused == index) {
+      return -1;
+    }
+    side.selected = index;
+    side.selected_default = false;
+    ++side.selections;
+    return 0;
+  }
+  int32_t SelectDefault(Kind kind) {
+    webrtc::MutexLock lock(&mutex_);
+    Side& side = sides_[kind];
+    if (side.initialized) {
+      return -1;
+    }
+    side.selected.reset();
+    side.selected_default = true;
+    ++side.selections;
+    return 0;
+  }
+  int32_t Open(Kind kind) {
+    webrtc::MutexLock lock(&mutex_);
+    Side& side = sides_[kind];
+    if (side.initialized) {
+      return 0;
+    }
+    if (side.selected_default) {
+      side.opened = "default";
+    } else if (side.selected && *side.selected < side.devices.size()) {
+      const FakeDevice& device = side.devices[*side.selected];
+      side.opened = device.guid.empty() ? device.name : device.guid;
+    } else {
+      return -1;
+    }
+    side.initialized = true;
+    ++side.inits;
+    return 0;
+  }
+  bool Initialized(Kind kind) const {
+    webrtc::MutexLock lock(&mutex_);
+    return sides_[kind].initialized;
+  }
+  int32_t Start(Kind kind) {
+    webrtc::MutexLock lock(&mutex_);
+    Side& side = sides_[kind];
+    if (!side.initialized) {
+      return -1;
+    }
+    side.started = true;
+    return 0;
+  }
+  int32_t Stop(Kind kind) {
+    webrtc::MutexLock lock(&mutex_);
+    sides_[kind].started = false;
+    sides_[kind].initialized = false;
+    return 0;
+  }
+
+  mutable webrtc::Mutex mutex_;
+  Side sides_[2];
+};
+
+// The synthetic module asks for playout data while it plays.
+class SilentTransport : public webrtc::AudioTransport {
+ public:
+  int32_t RecordedDataIsAvailable(const void*, size_t, size_t, size_t,
+                                  uint32_t, uint32_t, int32_t, uint32_t, bool,
+                                  uint32_t&) override {
+    return 0;
+  }
+  int32_t NeedMorePlayData(size_t samples, size_t bytes_per_sample,
+                           size_t channels, uint32_t, void* audio,
+                           size_t& samples_out, int64_t* elapsed_time_ms,
+                           int64_t* ntp_time_ms) override {
+    std::memset(audio, 0, samples * bytes_per_sample * channels);
+    samples_out = samples;
+    *elapsed_time_ms = -1;
+    *ntp_time_ms = -1;
+    return 0;
+  }
+  void PullRenderData(int, int, size_t, size_t, void*, int64_t*,
+                      int64_t*) override {}
+};
+
+// A worker thread, a fake platform module and a proxy that uses it. The
+// proxy goes first, then the transport it calls, then the thread.
+class Bench {
+ public:
+  Bench(std::vector<FakeDevice> speakers, std::vector<FakeDevice> microphones)
+      : worker_(webrtc::Thread::Create()),
+        fake_(webrtc::make_ref_counted<ListedFakeAdm>(std::move(speakers),
+                                                      std::move(microphones))) {
+    worker_->SetName("persephone-adm-check", nullptr);
+    worker_->Start();
+    const webrtc::Environment env = webrtc::CreateEnvironment();
+    webrtc::scoped_refptr<AudioDeviceModule> fake = fake_;
+    proxy_ = worker_->BlockingCall([&] {
+      return webrtc::make_ref_counted<AdmProxy>(env, worker_.get(), [fake] {
+        return fake;
+      });
+    });
+    proxy_->RegisterAudioCallback(&transport_);
+  }
+  ~Bench() {
+    proxy_->StopPlayout();
+    proxy_->StopRecording();
+    proxy_ = nullptr;
+    worker_->Stop();
+  }
+  AdmProxy& proxy() { return *proxy_; }
+  ListedFakeAdm& fake() { return *fake_; }
+
+ private:
+  std::unique_ptr<webrtc::Thread> worker_;
+  SilentTransport transport_;
+  webrtc::scoped_refptr<ListedFakeAdm> fake_;
+  webrtc::scoped_refptr<AdmProxy> proxy_;
+};
+
+#define CHECK_THAT(condition, failure) \
+  do {                                 \
+    if (!(condition)) {                \
+      return std::string(failure);     \
+    }                                  \
+  } while (0)
+
+// What the voice engine's start does (`adm_helpers::Init`): its defaults.
+std::string EngineStarts(AdmProxy& proxy) {
+  CHECK_THAT(proxy.SetPlayoutDevice(
+                 AudioDeviceModule::kDefaultCommunicationDevice) == 0 &&
+                 proxy.SetPlayoutDevice(uint16_t{0}) == 0,
+             "the engine's speaker selection was refused");
+  CHECK_THAT(proxy.SetRecordingDevice(
+                 AudioDeviceModule::kDefaultCommunicationDevice) == 0 &&
+                 proxy.SetRecordingDevice(uint16_t{0}) == 0,
+             "the engine's microphone selection was refused");
+  return {};
+}
+
+std::string NoPlatformModule() {
+  Bench bench({{"Speaker A", "{a}"}}, {{"Mic A", "{ma}"}});
+  AdmProxy& proxy = bench.proxy();
+  CHECK_THAT(proxy.ChoosePlayoutDevice(0) != 0 &&
+                 proxy.ChooseRecordingDevice(0) != 0,
+             "a choice was taken with no platform module to name it");
+  return {};
+}
+
+std::string GoneBeforeTheEngineStarts() {
+  Bench bench({{"Speaker A", "{a}"}, {"Speaker B", "{b}"}, {"Speaker C", "{c}"}},
+              {{"Mic A", "{ma}"}, {"Mic B", "{mb}"}});
+  AdmProxy& proxy = bench.proxy();
+  ListedFakeAdm& fake = bench.fake();
+  CHECK_THAT(proxy.AcquirePlatformAdm(), "the platform module was not made");
+  proxy.set_playout_enabled(true);
+  proxy.set_recording_enabled(true);
+  CHECK_THAT(proxy.ChoosePlayoutDevice(1) == 0, "speaker B was not chosen");
+  CHECK_THAT(proxy.ChooseRecordingDevice(1) == 0, "mic B was not chosen");
+  fake.Remove(kPlayout, 1);
+  fake.Remove(kRecording, 1);
+  const std::string engine = EngineStarts(proxy);
+  CHECK_THAT(engine.empty(), engine);
+  CHECK_THAT(!fake.Read(kPlayout).selected_default &&
+                 fake.Read(kPlayout).selections == 1,
+             "the engine's default reached the speaker side");
+  CHECK_THAT(!fake.Read(kRecording).selected_default &&
+                 fake.Read(kRecording).selections == 1,
+             "the engine's default reached the microphone side");
+  CHECK_THAT(proxy.InitPlayout() != 0 && proxy.StartPlayout() != 0,
+             "playout started with the chosen speaker gone");
+  CHECK_THAT(proxy.InitRecording() != 0 && proxy.StartRecording() != 0,
+             "recording started with the chosen microphone gone");
+  // The switch to the synthetic module and back starts nothing either.
+  proxy.ReleasePlatformAdm();
+  CHECK_THAT(proxy.AcquirePlatformAdm(), "the platform module came back");
+  CHECK_THAT(fake.Read(kPlayout).inits == 0 && fake.Read(kRecording).inits == 0,
+             "a stream opened on another device");
+  // The chosen devices come back at other indexes: found by their IDs.
+  fake.Add(kPlayout, {"Speaker B", "{b}"});
+  fake.Add(kRecording, {"Mic B", "{mb}"});
+  CHECK_THAT(proxy.InitPlayout() == 0 && fake.Read(kPlayout).opened == "{b}",
+             "speaker B was not opened at its new index");
+  CHECK_THAT(proxy.InitRecording() == 0 &&
+                 fake.Read(kRecording).opened == "{mb}",
+             "mic B was not opened at its new index");
+  proxy.StopPlayout();
+  proxy.StopRecording();
+  proxy.ReleasePlatformAdm();
+  return {};
+}
+
+std::string Refused() {
+  Bench bench({{"Speaker A", "{a}"}, {"Speaker B", "{b}"}},
+              {{"Mic A", "{ma}"}, {"Mic B", "{mb}"}});
+  AdmProxy& proxy = bench.proxy();
+  ListedFakeAdm& fake = bench.fake();
+  CHECK_THAT(proxy.AcquirePlatformAdm(), "the platform module was not made");
+  proxy.set_playout_enabled(true);
+  proxy.set_recording_enabled(true);
+  CHECK_THAT(proxy.ChoosePlayoutDevice(1) == 0 &&
+                 proxy.ChooseRecordingDevice(1) == 0,
+             "the devices were not chosen");
+  fake.Refuse(kPlayout, 1);
+  fake.Refuse(kRecording, 1);
+  const std::string engine = EngineStarts(proxy);
+  CHECK_THAT(engine.empty(), engine);
+  CHECK_THAT(proxy.InitPlayout() != 0 && proxy.InitRecording() != 0,
+             "a stream opened on a refused device");
+  CHECK_THAT(fake.Read(kPlayout).inits == 0 && fake.Read(kRecording).inits == 0,
+             "a stream opened on another device");
+  proxy.ReleasePlatformAdm();
+  return {};
+}
+
+std::string SharedNames() {
+  Bench bench({{"USB", ""}, {"USB", ""}, {"Other", ""}},
+              {{"Mic", ""}, {"Mic", ""}, {"Headset", "{h1}"},
+               {"Headset", "{h2}"}});
+  AdmProxy& proxy = bench.proxy();
+  ListedFakeAdm& fake = bench.fake();
+  CHECK_THAT(proxy.AcquirePlatformAdm(), "the platform module was not made");
+  proxy.set_playout_enabled(true);
+  proxy.set_recording_enabled(true);
+  CHECK_THAT(proxy.ChoosePlayoutDevice(0) != 0 &&
+                 proxy.ChoosePlayoutDevice(1) != 0 &&
+                 proxy.ChooseRecordingDevice(0) != 0,
+             "a name that two devices share was chosen");
+  CHECK_THAT(proxy.ChoosePlayoutDevice(2) == 0, "a unique name was refused");
+  // Two names alike with their own GUIDs are two devices.
+  CHECK_THAT(proxy.ChooseRecordingDevice(3) == 0,
+             "a device with its own GUID was refused");
+  fake.Remove(kRecording, 2);
+  // A second device of the chosen name: neither is opened.
+  fake.Add(kPlayout, {"Other", ""});
+  const std::string engine = EngineStarts(proxy);
+  CHECK_THAT(engine.empty(), engine);
+  CHECK_THAT(proxy.InitPlayout() != 0 && fake.Read(kPlayout).inits == 0,
+             "a speaker opened while two devices had the chosen name");
+  CHECK_THAT(proxy.InitRecording() == 0 &&
+                 fake.Read(kRecording).opened == "{h2}",
+             "the chosen headset was not found by its GUID");
+  fake.Remove(kPlayout, 3);
+  CHECK_THAT(proxy.InitPlayout() == 0 && fake.Read(kPlayout).opened == "Other",
+             "the chosen speaker did not open once its name was unique");
+  proxy.StopPlayout();
+  proxy.StopRecording();
+  proxy.ReleasePlatformAdm();
+  return {};
+}
+
+std::string NoChoice() {
+  Bench bench({{"Speaker A", "{a}"}}, {{"Mic A", "{ma}"}});
+  AdmProxy& proxy = bench.proxy();
+  ListedFakeAdm& fake = bench.fake();
+  CHECK_THAT(proxy.AcquirePlatformAdm(), "the platform module was not made");
+  proxy.set_playout_enabled(true);
+  CHECK_THAT(proxy.SetPlayoutDevice(
+                 AudioDeviceModule::kDefaultCommunicationDevice) == 0,
+             "the engine's default was refused");
+  CHECK_THAT(proxy.InitPlayout() == 0 && fake.Read(kPlayout).opened == "default",
+             "with no choice, the engine's default did not apply");
+  proxy.StopPlayout();
+  proxy.ReleasePlatformAdm();
+  return {};
+}
+
+#undef CHECK_THAT
+
+}  // namespace
+
+rust::String adm_device_choice_check() {
+  for (auto check : {NoPlatformModule, GoneBeforeTheEngineStarts, Refused,
+                     SharedNames, NoChoice}) {
+    std::string failure = check();
+    if (!failure.empty()) {
+      return rust::String(failure);
+    }
+  }
+  return rust::String();
+}
+
+}  // namespace livekit_ffi

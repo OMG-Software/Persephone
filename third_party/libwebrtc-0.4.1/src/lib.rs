@@ -75,6 +75,9 @@ pub mod native {
         apm, audio_mixer, audio_resampler, capture_processing, frame_cryptor, packet_trailer,
         yuv_helper,
     };
+    // PERSEPHONE PATCH (ADR-0043 amendment of 2026-12-05): the device choice
+    // check of the webrtc-sys AdmProxy.
+    pub use crate::imp::adm_device_choice;
 }
 
 #[cfg(target_os = "android")]

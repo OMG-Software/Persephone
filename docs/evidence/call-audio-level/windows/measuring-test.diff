@@ -1,0 +1,162 @@
+diff --git a/crates/call-worker/src/native_volume_tests.rs b/crates/call-worker/src/native_volume_tests.rs
+index ca18b2c..3eafb7b 100644
+--- a/crates/call-worker/src/native_volume_tests.rs
++++ b/crates/call-worker/src/native_volume_tests.rs
+@@ -687,3 +687,112 @@ fn given_steady_noise_when_denoised_then_it_is_quieter_and_other_formats_pass()
+     assert!(capture_processing::noise_suppression().frames_denoised >= denoised + 2);
+     drop(denoiser);
+ }
++
++fn epoch_ms() -> u128 {
++    std::time::SystemTime::now()
++        .duration_since(std::time::UNIX_EPOCH)
++        .map(|d| d.as_millis())
++        .unwrap_or(0)
++}
++
++/// TEMPORARY measurement: real libwebrtc ADM recording and silent playout on
++/// the console defaults, for about 15 s. `DUCK_OPTOUT=1` calls the worker's
++/// ducking opt-out before the streams start.
++#[test]
++#[ignore = "records from the microphone and opens the speaker"]
++fn duck_measure_real_stack() {
++    let optout = std::env::var("DUCK_OPTOUT").is_ok_and(|v| v == "1");
++    let _gain = gain_tests();
++    let runtime = tokio::runtime::Builder::new_current_thread()
++        .enable_all()
++        .build()
++        .expect("runtime");
++    runtime.block_on(async {
++        let t0 = std::time::Instant::now();
++        let at = || format!("t+{}ms epoch={}", t0.elapsed().as_millis(), epoch_ms());
++        eprintln!("DUCK variant optout={optout} pid={} start {}", std::process::id(), at());
++        let factory = PeerConnectionFactory::default();
++        assert!(factory.acquire_platform_adm(), "platform adm");
++        factory.set_adm_recording_enabled(true);
++        factory.set_adm_playout_enabled(true);
++        let (playout, recording) = crate::sound_defaults::media_defaults();
++        eprintln!("DUCK defaults playout={playout:?} recording={recording:?}");
++        for i in 0..factory.playout_devices().max(0) as u16 {
++            eprintln!("DUCK playout[{i}] name={:?} guid={:?}", factory.playout_device_name(i), factory.playout_device_guid(i));
++        }
++        for i in 0..factory.recording_devices().max(0) as u16 {
++            eprintln!("DUCK recording[{i}] name={:?} guid={:?}", factory.recording_device_name(i), factory.recording_device_guid(i));
++        }
++        if let Some(id) = &playout {
++            eprintln!("DUCK set_playout_device_by_guid -> {}", factory.set_playout_device_by_guid(id));
++        }
++        if let Some(id) = &recording {
++            eprintln!("DUCK set_recording_device_by_guid -> {}", factory.set_recording_device_by_guid(id));
++        }
++        if optout {
++            let code = crate::ducking::opt_out(playout.as_deref(), playout.as_deref());
++            eprintln!("DUCK opt_out returned {code:?} {}", at());
++        }
++        let sender = factory
++            .create_peer_connection(RtcConfiguration::default())
++            .expect("sending connection");
++        let receiver = factory
++            .create_peer_connection(RtcConfiguration::default())
++            .expect("receiving connection");
++        let (to_receiver, from_sender) = sync_channel(64);
++        let (to_sender, from_receiver) = sync_channel(64);
++        sender.on_ice_candidate(Some(Box::new(move |c| {
++            let _ = to_receiver.try_send(c);
++        })));
++        receiver.on_ice_candidate(Some(Box::new(move |c| {
++            let _ = to_sender.try_send(c);
++        })));
++        let (tracks, remote) = sync_channel::<MediaStreamTrack>(4);
++        receiver.on_track(Some(Box::new(move |event: TrackEvent| {
++            let _ = tracks.try_send(event.track);
++        })));
++        let track = factory.create_device_audio_track("persephone-duck");
++        sender
++            .add_track(MediaStreamTrack::Audio(track.clone()), &["persephone"])
++            .expect("audio track added");
++        let offer = sender.create_offer(OfferOptions::default()).await.expect("offer");
++        sender.set_local_description(offer.clone()).await.expect("lo");
++        receiver.set_remote_description(offer).await.expect("ro");
++        let answer = receiver.create_answer(AnswerOptions::default()).await.expect("answer");
++        receiver.set_local_description(answer.clone()).await.expect("la");
++        sender.set_remote_description(answer).await.expect("ra");
++        let remote = remote_audio(&remote);
++        remote.set_volume(0.0);
++        eprintln!("DUCK negotiated, remote volume 0 {}", at());
++        let mut last = (false, false);
++        let mut seen_both = false;
++        let end = t0 + Duration::from_secs(17);
++        while std::time::Instant::now() < end {
++            while let Ok(c) = from_sender.try_recv() {
++                let _ = receiver.add_ice_candidate(c).await;
++            }
++            while let Ok(c) = from_receiver.try_recv() {
++                let _ = sender.add_ice_candidate(c).await;
++            }
++            if let Some(state) = capture_processing::capture_processing() {
++                let now = (state.recording, state.playing);
++                if now != last {
++                    eprintln!("DUCK recording={} playing={} {}", now.0, now.1, at());
++                    last = now;
++                }
++                seen_both |= now.0 && now.1;
++            }
++            tokio::time::sleep(Duration::from_millis(50)).await;
++        }
++        eprintln!("DUCK ending, seen_both={seen_both} {}", at());
++        receiver.on_track(None);
++        sender.close();
++        receiver.close();
++        drop(remote);
++        drop(track);
++        drop(receiver);
++        drop(sender);
++        drop(factory);
++        eprintln!("DUCK dropped {}", at());
++    });
++}
+diff --git a/crates/call-worker/src/session.rs b/crates/call-worker/src/session.rs
+index 3bc9f7e..fa6b23f 100644
+--- a/crates/call-worker/src/session.rs
++++ b/crates/call-worker/src/session.rs
+@@ -531,9 +531,9 @@ async fn sound_paths(
+ /// The microphone and speaker a call uses: the platform IDs it opened, or
+ /// `None` where it left libwebrtc's own default (no listed system default).
+ #[derive(Clone, Debug, Default, PartialEq, Eq)]
+-struct SoundDevices {
+-    recording: Option<String>,
+-    playout: Option<String>,
++pub(crate) struct SoundDevices {
++    pub(crate) recording: Option<String>,
++    pub(crate) playout: Option<String>,
+     /// After a failed change the call may not use `recording`, or capture
+     /// may have stopped, so the next change switches even to the same
+     /// choice.
+@@ -547,14 +547,14 @@ struct SoundDevices {
+ /// Reading them is a blocking system query, so a change during the call
+ /// uses this copy and never runs it in the event loop.
+ #[derive(Clone, Debug, Default, PartialEq, Eq)]
+-struct MediaDefaults {
+-    playout: Option<String>,
+-    recording: Option<String>,
++pub(crate) struct MediaDefaults {
++    pub(crate) playout: Option<String>,
++    pub(crate) recording: Option<String>,
+ }
+
+ impl MediaDefaults {
+     /// Reads the defaults. It blocks, so call it before the event loop.
+-    fn read() -> Self {
++    pub(crate) fn read() -> Self {
+         let (playout, recording) = sound_defaults::media_defaults();
+         Self { playout, recording }
+     }
+@@ -611,7 +611,7 @@ fn playout_id(audio: &PlatformAudio, id: &str) -> Result<PlayoutDeviceId, Failur
+
+ /// Applies the chosen microphone and speaker before the sound starts. Both
+ /// choices are checked before either device changes.
+-fn select_devices(
++pub(crate) fn select_devices(
+     audio: &PlatformAudio,
+     defaults: &MediaDefaults,
+     recording: Option<&str>,

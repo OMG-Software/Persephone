@@ -413,15 +413,18 @@ Decision:
   that the engine calls ignore their argument. Before each platform stream
   starts (`InitPlayout`, `InitRecording`, and the switches between the
   platform and the synthetic module), the proxy finds the ID in the current
-  list and selects that device.
+  list and selects that device. An ID that more than one listed device has
+  (two devices of one name and no GUID) identifies neither: such a device
+  cannot be chosen, and a chosen device whose name another device takes
+  starts no stream until the name is unique again.
 * The choice fails closed, as the rule above for a chosen device that is
   not connected requires. If the chosen device is gone, or the platform
   module refuses it, the stream does not start: the proxy never uses the
   engine's default or the device that now has the old index. This applies
   from the choice to the end of the call. The worker is not told, so the
   call has no sound in that direction, as for a lost device. A choice also
-  fails when the device's ID cannot be read; the earlier choice then
-  stays, and the join's choice fails with `DeviceNotFound`.
+  fails when the device's ID cannot be read or is not unique; the earlier
+  choice then stays, and the join's choice fails with `DeviceNotFound`.
 * On Linux, a `pulse:` choice opens through the sound server name
   (ADR-0049), and with no choice the worker reads no default. In both
   cases the worker makes no choice through the proxy, and libwebrtc's
@@ -442,8 +445,15 @@ Consequences:
   On 6 December 2026 the same run with the choice kept by its ID gave the
   same result (run PB). A unit test chooses a listed speaker and microphone
   by their IDs in three rounds, starts and stops the voice engine in two of
-  them, and opens playout after each start. No test makes a chosen device
-  go away, so the fail-closed path is not tested. Not measured yet: a full call in the AppContainer, and a
+  them, and opens playout after each start. A second test runs the proxy
+  against a fake platform module: a chosen speaker and microphone that are
+  removed before the engine starts, refused, or share their name open no
+  stream, the engine's defaults never reach the module, and a device that
+  comes back at another index opens there. With the guard removed on
+  purpose, that test failed. No real device was removed during a test.
+* Where the platform module gives no GUIDs (Linux, and perhaps macOS), two
+  devices of one name cannot be chosen through the proxy. On Linux the
+  worker uses the sound server's names instead (ADR-0049). Not measured yet: a full call in the AppContainer, and a
   chosen device on macOS.
 * The report of quieter programs stays open. A next step needs which
   programs got quieter, on which system, and the Windows Sound >

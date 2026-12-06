@@ -23,11 +23,11 @@ base build, and speech at -30 dBFS about as loud as before.**
 | Item | Value |
 | --- | --- |
 | Base | commit `3866b48` |
-| Change, 5 December | the uncommitted working tree: the Linux runs applied its whole `git diff` (SHA-256 `3fe35d650b3b71ffe13472820eee9b35d5c5a1880527a63b3f45184ed89f8aa8`), the Windows run PA its vendored part (SHA-256 `4732fb7ff96868c255b1b725cd26a0e96ee278b80292b7da65e4835d7f747b87`). On 6 December that part was applied to `3866b48` again: its seven code files are byte for byte the files of commit `908edd8` |
-| Change, 6 December (run PB) | commit `b0cece8` with the device choice kept by its ID: `src/adm_proxy.cpp` SHA-256 `d8a482bc880356cd705cc178d96440eba9b6fe5d93d05d74285d18430790f94f`, `include/livekit/adm_proxy.h` SHA-256 `79056235d3e0f3722771eaea1eb8cb5a38adb81849d8fe44c9c9a79f95841c2e`, the files of the commit that adds this row |
+| Change, 5 December | the uncommitted working tree: the Linux runs applied its whole `git diff` (SHA-256 `3fe35d650b3b71ffe13472820eee9b35d5c5a1880527a63b3f45184ed89f8aa8`), the Windows run PA its vendored part (SHA-256 `4732fb7ff96868c255b1b725cd26a0e96ee278b80292b7da65e4835d7f747b87`). On 6 December both were applied to `3866b48` again: the seven vendored code files are byte for byte the files of commit `908edd8`, and so are the other code files of the whole diff, except other tests in `native_volume_tests.rs`. The whole diff is kept as [linux/measured-change.diff](call-audio-level/linux/measured-change.diff) |
+| Change, 6 December (run PB) | commit `b0cece8` with the device choice kept by its ID: `src/adm_proxy.cpp` SHA-256 `d8a482bc880356cd705cc178d96440eba9b6fe5d93d05d74285d18430790f94f`, `include/livekit/adm_proxy.h` SHA-256 `79056235d3e0f3722771eaea1eb8cb5a38adb81849d8fe44c9c9a79f95841c2e`, the files of commit `d0a95b2`. The later rule for an ID that two devices share was checked by the tests below, not by another run on devices |
 | libwebrtc | LiveKit prebuilt `webrtc-a545de4`; source read at `webrtc-sdk/webrtc` a545de4 |
 | Rust | 1.99.1; `persephone-call-worker` debug test binary, `--locked --offline`, `-C target-feature=+crt-static` on Windows |
-| Measuring code | not committed: the temporary ignored tests `duck_measure_real_stack` (Windows) and `agc_measure_received_level` (Linux), and the Windows probe `duckprobe` (source SHA-256 `440c0468c315a60a0c091afd77bcc18bd69d64263c976d14db14f7cdf85150d3`). The probe is a crate of its own with the `windows` crate; committing it would add a dependency set that the product does not need. The method sections say what each one does, so an equivalent harness can repeat the runs |
+| Measuring code | kept in [call-audio-level/](call-audio-level/linux/measure.sh) as records of the runs, not as maintained tools. Windows: [`duckprobe`](call-audio-level/windows/duckprobe/src/main.rs) (its own crate and lock file, not a workspace member; stored with LF line ends, the built source had CRLF, SHA-256 `440c0468c315a60a0c091afd77bcc18bd69d64263c976d14db14f7cdf85150d3`), `measuring-test.diff` (the temporary test `duck_measure_real_stack`; it applies to `3866b48`, `908edd8` and `d0a95b2`), `run.sh` (the driver, with the machine's paths replaced by variables) and `an.py` (the before, during and after table). Linux: `agc_measure_received_level.rs` (the temporary test, which `build.sh` appends to `native_volume_tests.rs`), `build.sh`, `env.sh`, `measure.sh`, `calib.sh`, `gen.ps1` (the speech text), `scale.py` (the level scaling) and `measured-change.diff` (the whole diff of 5 December: 29 empty context lines lost their trailing space, which `git apply` reads the same; it applies to `3866b48`; SHA-256 of the original `3fe35d650b3b71ffe13472820eee9b35d5c5a1880527a63b3f45184ed89f8aa8`) |
 | Raw output | ignored `.local/evidence/` of the measuring machines: `call-audio-2026-12-05/windows/` (logs, the probe's source, the temporary test as a diff), `call-audio-2026-12-05/linux/` (logs, scripts, the temporary test, the speech files) and `call-audio-2026-12-06-control/` (the control and run PB) |
 
 ## Windows: other programs and the speaker endpoint
@@ -120,9 +120,15 @@ Method:
 
 * Input: about 26.5 s of synthetic English speech (Windows System.Speech,
   48 kHz, mono, 16 bit, `SpeechSynthesizer` at rate 0 reading a fixed
-  69-word weather text), scaled to an RMS of -30.00 and -40.00 dBFS over
-  the 20 ms frames above -60 dBFS (peaks -15.94 and -26.29 dBFS): the
-  script repeats a gain step of `target - measured` 20 times.
+  69-word weather text, `gen.ps1`), scaled to an RMS of -30.00 and
+  -40.00 dBFS over the 20 ms frames above -60 dBFS (peaks -15.94 and
+  -26.29 dBFS): `scale.py` repeats a gain step of `target - measured` 20
+  times. SHA-256: `speech_30.wav`
+  `39a4297c48e98791858805389281f6386a41640b4091b25a6696f8be47a3ad3e`,
+  `speech_40.wav`
+  `2c3291c97a35b2a16eacd414124191d6deac6ee2c1b400d4a64598150f1962ef`. The
+  voice differs between Windows installations, so a file made again can
+  differ; the scaling gives it the same levels.
 * Each run: `pactl load-module module-null-sink sink_name=agc_in` and
   `sink_name=agc_out`, `pactl set-default-source agc_in.monitor`,
   `pactl set-default-sink agc_out`, a loop of `paplay --device=agc_in
@@ -209,13 +215,20 @@ switches together:
 | Command | Exit | Result |
 | --- | --- | --- |
 | `cargo fmt --all -- --check` | 0 | no change |
-| `cargo test --locked --offline -p persephone-call-worker` | 0 | 350 passed, 3 ignored |
+| `cargo test --locked --offline -p persephone-call-worker` | 0 | 351 passed, 3 ignored |
 | `cargo clippy --locked --offline -p persephone-call-worker --all-targets -- -D warnings` | 0 | no warning |
 | the same test command with `-- --ignored --exact native_volume_tests::loopback_automatic_level_follows_the_request_while_the_track_is_sent --nocapture` | 0 | 1 passed: automatic gain control read inactive with both switches off, active with both on, and `agc1_digital` read `Some(false)` throughout |
 
 The new device test
 `given_chosen_devices_when_the_voice_engine_starts_and_stops_then_playout_opens_and_all_is_released`
-found 3 speakers and 3 microphones in each of its 3 rounds on this PC.
+found 3 speakers and 3 microphones in each of its 3 rounds on this PC. The
+new test
+`given_a_chosen_device_that_is_gone_refused_or_ambiguous_when_the_engine_starts_then_no_stream_opens`
+runs the proxy against a fake platform module (`webrtc-sys`
+`adm_device_choice_check.cpp`). Control: with the guard in
+`AdmProxy::InitPlayout` removed on purpose, it failed with "playout
+started with the chosen speaker gone"; the file was then restored (same
+SHA-256 as before).
 
 ## Limits
 
@@ -225,5 +238,5 @@ found 3 speakers and 3 microphones in each of its 3 rounds on this PC.
 * No API reads back the device that the platform module uses. The device
   test checks that playout opens on the kept choice after the engine's
   start, not on which endpoint; the endpoint comes from runs PA and PB.
-  No test makes a chosen device go away, so the fail-closed path is not
-  tested.
+  The fail-closed path is tested against a fake platform module only; no
+  real device was removed during a run.

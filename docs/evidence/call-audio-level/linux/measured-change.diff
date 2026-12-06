@@ -1,0 +1,1000 @@
+diff --git a/crates/call-worker/AGENTS.md b/crates/call-worker/AGENTS.md
+index 45e4b0e..c172e79 100644
+--- a/crates/call-worker/AGENTS.md
++++ b/crates/call-worker/AGENTS.md
+@@ -28,7 +28,7 @@ The contained process that runs one call (ADR-0043). It joins one LiveKit room w
+ - Remote microphone mutes (ADR-0059): send `ParticipantMuted` after each `ParticipantJoined` (`RoomChange::Joined` carries `microphone_on`), and when a remote microphone track is subscribed, muted, unmuted or unsubscribed. No microphone track counts as muted, so a participant that only listens or only shares a screen shows as muted.
+ - Device changes (ADR-0059): `SetDevices` goes through `switch_devices`. It never reads the system defaults in the event loop: `MediaDefaults::read` (a blocking COM query on Windows) runs once before the join, and "System default" during the call means the default when the call started. `resolve_devices` and `device_switch` check both devices before either changes, and `apply_switch` switches them and keeps `Call::sound_devices` naming the devices in use, also after a failure. A stored ID is not proof that the device works: `recording_lost` and `playout_lost` mark a device that a failed switch stopped, and the next change switches it again. A microphone switch counts only when capture runs after it. LiveKit 0.11 cannot start playout again, so a lost speaker stays lost: each later change answers `AudioDevice` and the user must rejoin. It answers `DevicesSet`. `SetDevices` also carries the camera choice, which the worker keeps for the next camera start (`camera_device`); on Linux without a `pulse::Session`, a sound choice equal to the join's (`joined_sound`) is no sound change. The rest of this bullet is for Windows and macOS. A missing selected device is `DeviceNotFound` and the call keeps its devices. A "System default" that names no listed device is `Unsupported` during a call. Linux does not use `switch_devices` or `Call::sound_devices`: `Call::change_devices` sends the change to `pulse::Session::switch` through `session::set_devices`, which keeps the camera choice whatever the sound answer; the Linux microphones and speakers bullet gives its results. `select_devices` is for the join only.
+ - Device tests (ADR-0059): `TestDevice` is a first message, like `ListDevices`; it connects to no server. `session::test_device` opens a sound test's device first (`sound_test::open`, off the runtime threads), then applies stage 2, then runs it (`Opened::run`, on its own thread). `sound_test.rs` listens (15 s, own level) or plays a 440 Hz tone (1.5 s). Windows: WASAPI in shared mode; `E_ACCESSDENIED` is `DeviceDenied`. Linux: one PulseAudio stream through the `libpulse.so.0` handle of `pulse.rs`, the default stream with no device name and `PA_STREAM_DONT_MOVE`; a `pulse:` choice is checked with `sound_paths` as for a `Join` and reaches the stream through `PULSE_SOURCE` or `PULSE_SINK`; any other chosen ID is `DeviceNotFound`; it must open before stage 2 (new socket); `PA_ERR_ACCESS` is `DeviceDenied`. macOS: a Core Audio HAL I/O procedure (32-bit float only) on the default device or the chosen UID; the device is found before the microphone permission is checked, so a missing device never prompts; a refused permission is `DeviceDenied`. Never request a permission in a default-run test on macOS: outside an app bundle it ends the process. The camera test takes the portal remote that the core sends before `TestDevice` (`Grant::take`), opens the camera as a call does and sends pictures on tile 0 for at most 30 s. `Leave` ends any test, which ends with `Left` or `Failed`.
+-- Microphone settings (ADR-0062): `Join` carries `auto_level` and `mic_gain`, and `SetMicrophone` changes them in a running call. `mapping::Microphone::new` is the worker's own check (a gain over 400 percent or off the step of 5 is `Protocol`; the protocol reader refuses it first). The gain goes to the voice engine's audio processing module through `native::capture_processing::set_capture_gain_percent` (a process-wide value that every live factory applies); the automatic level goes to the published microphone track through `RtcAudioTrack::set_auto_gain_control`. Both apply at once, and `apply_microphone` applies both again after each `SetDevices`. The device tests (`sound_test.rs`) do not use them. A refusal is noted, never fatal.
++- Microphone settings (ADR-0062): `Join` carries `auto_level` and `mic_gain`, and `SetMicrophone` changes them in a running call. `mapping::Microphone::new` is the worker's own check (a gain over 400 percent or off the step of 5 is `Protocol`; the protocol reader refuses it first). The gain goes to the voice engine's audio processing module through `native::capture_processing::set_capture_gain_percent` (a process-wide value that every live factory applies); the automatic level goes to the published microphone track through `RtcAudioTrack::set_auto_gain_control` and, since the ADR-0062 amendment of 2026-12-05, to `native::capture_processing::set_adaptive_level` (AGC2's adaptive digital controller, also process-wide; AGC1 alone adds at most 12 dB here). Both apply at once, and `apply_microphone` applies both again after each `SetDevices`. The device tests (`sound_test.rs`) do not use them. A refusal is noted, never fatal.
+ - Strong noise suppression (ADR-0074): `Join` and `SetMicrophone` also carry `strong_noise`. It goes to `native::capture_processing::set_strong_noise_suppression`, a process-wide switch for the RNNoise post-processor that every factory's audio processing module owns (see the `webrtc-sys` patch notes). It applies from the next 10 ms frame, at the join, at each `SetMicrophone` and again in `apply_microphone`. Only 48 kHz frames of one or two channels are denoised; any other format passes through and is counted. The diagnostic note `strong noise suppression:` reports the switch, the live denoisers, the format and the frame counts. The device tests do not use it.
+ - Audio notes (ADR-0058 amendment of 2026-11-25): `note_audio` in `session.rs` writes `Note` records of the target `persephone::call_worker::audio` while the log is on: the devices at the join (counts and how each was chosen, never an ID or name), the microphone settings with what the audio processing module reports, and every 5 seconds the own level, the playout state and each remote audio track's packets, samples and level (`measure_levels`). Keep them to counts, flags and levels. Never add an identity, a device ID or name, a key or a token.
+ - Call statistics (ADR-0066): `session/stats_probe.rs` reads `get_stats` of the own microphone, camera and screen tracks and of one audio and one video track of each remote participant (at most `MAX_PARTICIPANTS`), only while the core has sent `SetStats { on: true }` (the Auto send quality also reads the own camera track through it with the statistics view off; see the camera send quality bullet, and keep that sampling when the view is off), at most once a second, on its own task with a deadline (`StatsProbe`; one read at a time, aborted at shutdown, a report of an older series is dropped by its number). It reads transports through those tracks, not through the room, because a `Room` is not clonable into the task. It never reads an address, port, candidate type, SSRC or codec. `mapping/stats.rs` is pure: `StatsBook` turns raw counters into rates from the change since each counter's sample before, over the time between the two reads, keyed by track ID or transport (a reset, a new track, a missing earlier value, a zero interval or a connection with an unread transport gives no rate, never a wrong one) and clamps every number to the protocol bound. Turning the statistics off and on keeps the one-second spacing of reads. The message goes to `Output::offer_stats`, which keeps at most one waiting reading (newest wins) and writes it after the control messages and the waiting picture of a round. Statistics never use the control queue.
+@@ -41,7 +41,7 @@ The contained process that runs one call (ADR-0043). It joins one LiveKit room w
+ - The pinned libwebrtc must be verified first: `python tools/dev.py webrtc`. Set `LK_CUSTOM_WEBRTC` to the directory it prints for every cargo command. The build must never download libwebrtc.
+ - On Windows the prebuilt libwebrtc uses the static C runtime. Build and test this package with `RUSTFLAGS=-C target-feature=+crt-static`. `tools/dev.py` does this and builds the package apart from the rest of the workspace.
+ - On macOS, `build.rs` links the worker and its tests with `-ObjC`. Keep it: libwebrtc's Objective-C categories are dropped without it, and the first peer connection factory aborts. The `-ObjC` that webrtc-sys sets does not reach this package.
+-- `third_party/` holds vendored LiveKit crates with small marked patches (TLS 1.3 only and no proxy variables in `livekit-net`; key ring of 256 and a remote audio volume in `libwebrtc` and `webrtc-sys`; no built-in echo canceller in `webrtc-sys`, so capture never waits for playout; a microphone gain and automatic gain control in `libwebrtc` and `webrtc-sys`, ADR-0062; RNNoise as the capture post-processor in `webrtc-sys`, with its switch in `libwebrtc`, ADR-0074). Read each `PERSEPHONE-PATCH.md`. They are patch sources, not workspace members.
++- `third_party/` holds vendored LiveKit crates with small marked patches (TLS 1.3 only and no proxy variables in `livekit-net`; key ring of 256 and a remote audio volume in `libwebrtc` and `webrtc-sys`; no built-in echo canceller in `webrtc-sys`, so capture never waits for playout; a microphone gain, automatic gain control and the adaptive digital gain controller in `libwebrtc` and `webrtc-sys`, ADR-0062; RNNoise as the capture post-processor in `webrtc-sys`, with its switch in `libwebrtc`, ADR-0074). Read each `PERSEPHONE-PATCH.md`. They are patch sources, not workspace members.
+
+ ## Checks
+
+diff --git a/crates/call-worker/src/native_volume_tests.rs b/crates/call-worker/src/native_volume_tests.rs
+index ca18b2c..21a7229 100644
+--- a/crates/call-worker/src/native_volume_tests.rs
++++ b/crates/call-worker/src/native_volume_tests.rs
+@@ -222,10 +222,12 @@ fn platform_audio_offers_no_builtin_aec() {
+     }
+ }
+
+-/// The microphone gain and the strong noise suppression switch (ADR-0074)
+-/// are each one value for the whole process. Every test that sets either
+-/// holds this lock for its whole run, so no other test changes them between
+-/// a set and the read that checks it. The worker's own setters (`run` and
++/// The microphone gain, the adaptive level (ADR-0062 amendment of
++/// 2026-12-05) and the strong noise suppression switch (ADR-0074) are each
++/// one value for the whole process. Every test that sets one of them, or
++/// turns a device track's automatic gain control off, holds this lock for
++/// its whole run, so no other test changes what it reads between a set and
++/// the read that checks it. The worker's own setters (`run` and
+ /// `apply_microphone` in `session.rs`) are not reached by unit tests.
+ static GAIN_TESTS: Mutex<()> = Mutex::new(());
+
+@@ -282,6 +284,14 @@ fn gain_round() {
+             "after a gain of {percent}"
+         );
+     }
++    // The adaptive level (amendment of 2026-12-05) goes through the same
++    // registry and the same task as the gain, so it gets the same workload.
++    for on in [true, false, true, false] {
++        assert!(capture_processing::set_adaptive_level(on));
++        let read = capture_processing::capture_processing().expect("the factory is alive");
++        assert_eq!(read.adaptive_level, Some(on));
++        assert_eq!(read.gain_percent, Some(expected), "the gain stays");
++    }
+     // A track that no device feeds may refuse the options. The call must be
+     // safe either way, also after the factory's other tracks are dropped.
+     let track = local_track(&factory);
+@@ -292,6 +302,56 @@ fn gain_round() {
+     drop(factory);
+ }
+
++/// GIVEN the adaptive level asked for, or not, before a peer connection
++/// factory is made (ADR-0062 amendment of 2026-12-05)
++/// WHEN the factory is read, a peer connection starts its voice engine, and
++/// the choice changes while it lives
++/// THEN its audio processing module runs the adaptive digital gain
++/// controller (AGC2) exactly when it is asked for, and the engine's start
++/// turns AGC1 on, but never with its digital stage: that start makes AGC1's
++/// manager, which reads the flag only then.
++#[test]
++fn given_the_adaptive_level_when_a_factory_is_read_then_agc2_follows_it_and_agc1_never_compresses()
++{
++    let _gain = gain_tests();
++    for on in [true, false] {
++        assert!(capture_processing::set_adaptive_level(on));
++        let factory = PeerConnectionFactory::default();
++        let made = capture_processing::capture_processing().expect("a live factory reports");
++        assert_eq!(
++            made.adaptive_level,
++            Some(on),
++            "a factory made after the choice takes it: {made:?}"
++        );
++        assert_eq!(made.agc1_digital, Some(false), "{made:?}");
++        let peer = factory
++            .create_peer_connection(RtcConfiguration::default())
++            .expect("a peer connection starts the voice engine");
++        let started = capture_processing::capture_processing().expect("the factory is alive");
++        assert_eq!(
++            started.auto_gain_control.requested,
++            Some(true),
++            "the engine asks for gain control when it starts: {started:?}"
++        );
++        // AGC1 or AGC2 runs; with the adaptive level off, that is AGC1.
++        assert_eq!(started.auto_gain_control.active, Some(true), "{started:?}");
++        assert_eq!(started.adaptive_level, Some(on), "{started:?}");
++        assert_eq!(
++            started.agc1_digital,
++            Some(false),
++            "AGC1 runs without its digital stage: {started:?}"
++        );
++        assert!(capture_processing::set_adaptive_level(!on));
++        let changed = capture_processing::capture_processing().expect("the factory is alive");
++        assert_eq!(changed.adaptive_level, Some(!on), "{changed:?}");
++        assert_eq!(changed.agc1_digital, Some(false), "{changed:?}");
++        peer.close();
++        drop(peer);
++        drop(factory);
++    }
++    assert!(capture_processing::set_adaptive_level(false));
++}
++
+ /// GIVEN a microphone gain set before and while peer connection factories
+ /// exist
+ /// WHEN factories are made, read, changed, used for automatic gain control
+@@ -329,6 +389,9 @@ fn given_repeated_factories_when_the_gain_is_set_then_each_takes_it_and_resource
+ #[test]
+ fn given_a_device_track_when_automatic_level_changes_then_webrtc_takes_it() {
+     use livekit::prelude::{LocalAudioTrack, PlatformAudio};
++    // The track's factory is LiveKit's runtime factory, often the oldest,
++    // whose report the other gain tests read.
++    let _gain = gain_tests();
+     let Ok(audio) = PlatformAudio::new() else {
+         return;
+     };
+@@ -372,6 +435,8 @@ fn loopback_automatic_level_follows_the_request_while_the_track_is_sent() {
+         if !factory.acquire_platform_adm() {
+             return;
+         }
++        // As the worker does before the first sound (amendment of 2026-12-05).
++        assert!(capture_processing::set_adaptive_level(true));
+         factory.set_adm_recording_enabled(true);
+         // The receiving side of the loopback must not play the microphone
+         // through the speakers.
+@@ -463,6 +528,8 @@ fn loopback_automatic_level_follows_the_request_while_the_track_is_sent() {
+         );
+         let sent = report("sent, automatic level on");
+         assert_eq!(sent.auto_gain_control.active, Some(true), "{sent:?}");
++        assert_eq!(sent.adaptive_level, Some(true), "{sent:?}");
++        assert_eq!(sent.agc1_digital, Some(false), "{sent:?}");
+         assert!(
+             sent.recording,
+             "the device module reports capture: {sent:?}"
+@@ -510,6 +577,7 @@ fn loopback_automatic_level_follows_the_request_while_the_track_is_sent() {
+         eprintln!("LOOPBACK strong noise suppression off: {still:?}");
+         assert_eq!(still.frames_denoised, stopped.frames_denoised);
+         capture_processing::set_strong_noise_suppression(true);
++        assert!(capture_processing::set_adaptive_level(false));
+         sender.close();
+         receiver.close();
+         drop(track);
+diff --git a/crates/call-worker/src/session.rs b/crates/call-worker/src/session.rs
+index 3bc9f7e..7d7baba 100644
+--- a/crates/call-worker/src/session.rs
++++ b/crates/call-worker/src/session.rs
+@@ -191,9 +191,12 @@ pub async fn run(first: ToWorker, input: &mut Receiver<Input>, output: &Output)
+     // the pictures.
+     segmenter::prepare().await;
+     // The manual gain goes to the audio processing module before the first
+-    // sound is captured (ADR-0062), and so does the noise switch (ADR-0074).
++    // sound is captured (ADR-0062), and so do the noise switch (ADR-0074) and
++    // the adaptive digital gain controller of the automatic level (ADR-0062
++    // amendment of 2026-12-05).
+     let gain_set = capture_processing::set_capture_gain_percent(microphone.gain_percent);
+     capture_processing::set_strong_noise_suppression(microphone.strong_noise);
++    let adaptive_set = capture_processing::set_adaptive_level(microphone.auto_level);
+     // Read once, before the event loop: a change during the call reuses it.
+     let media_defaults = MediaDefaults::read();
+     let sound_devices = match select_devices(
+@@ -247,8 +250,8 @@ pub async fn run(first: ToWorker, input: &mut Receiver<Input>, output: &Output)
+     };
+     // The automatic level is a property of the published track, so it is set
+     // now (ADR-0062). A new track has it on, so this only changes a choice
+-    // of off.
+-    let level_set = apply_auto_level(&publication, microphone);
++    // of off. Its adaptive digital gain controller was set before capture.
++    let level_set = apply_auto_level(&publication, microphone) && adaptive_set;
+     note_microphone(microphone, gain_set, level_set);
+     // The sender's frame cryptor exists once `publish_track` returns.
+     let own_sids = vec![publication.sid()];
+@@ -3695,13 +3698,16 @@ impl Call<'_> {
+
+     /// Applies the microphone settings to the audio processing module and
+     /// the published track: the gain, the noise switch (ADR-0074), then the
+-    /// automatic level (ADR-0062). They are set again after anything that
+-    /// may have reconfigured the module (a device change). A refusal is
+-    /// noted, never fatal: the call goes on with the settings it had.
++    /// automatic level (ADR-0062): its adaptive digital gain controller in
++    /// the module and the track's own automatic gain control. They are set
++    /// again after anything that may have reconfigured the module (a device
++    /// change). A refusal is noted, never fatal: the call goes on with the
++    /// settings it had.
+     fn apply_microphone(&self) {
+         let gain_set = capture_processing::set_capture_gain_percent(self.microphone.gain_percent);
+         capture_processing::set_strong_noise_suppression(self.microphone.strong_noise);
+-        let level_set = apply_auto_level(self.publication, self.microphone);
++        let adaptive_set = capture_processing::set_adaptive_level(self.microphone.auto_level);
++        let level_set = apply_auto_level(self.publication, self.microphone) && adaptive_set;
+         note_microphone(self.microphone, gain_set, level_set);
+     }
+
+@@ -4795,46 +4801,52 @@ fn write_microphone_note(note: MicrophoneNote) {
+         gain_set,
+         level_set,
+     } = note;
++    let flag = |value: Option<bool>| match value {
++        Some(true) => "on",
++        Some(false) => "off",
++        None => "unknown",
++    };
+     let state = |component: capture_processing::Component| {
+-        let text = |value: Option<bool>| match value {
+-            Some(true) => "on",
+-            Some(false) => "off",
+-            None => "unknown",
+-        };
+         format!(
+             "asked {}, running {}",
+-            text(component.requested),
+-            text(component.active)
++            flag(component.requested),
++            flag(component.active)
+         )
+     };
+     // The setter answers for every live factory and the report is the
+     // oldest one's, so each part of the note names its scope: a factory
+     // with no module can refuse the gain while the reported one applies it.
+-    let (gain, echo, noise, agc) = match capture_processing::capture_processing() {
+-        Some(report) => (
+-            report.gain_percent.map_or_else(
+-                || "the oldest factory applies none (no audio processing module)".to_owned(),
+-                |percent| format!("the oldest factory applies {percent}%"),
++    let (gain, echo, noise, agc, adaptive, agc1_digital) =
++        match capture_processing::capture_processing() {
++            Some(report) => (
++                report.gain_percent.map_or_else(
++                    || "the oldest factory applies none (no audio processing module)".to_owned(),
++                    |percent| format!("the oldest factory applies {percent}%"),
++                ),
++                state(report.echo_cancellation),
++                state(report.noise_suppression),
++                state(report.auto_gain_control),
++                flag(report.adaptive_level),
++                flag(report.agc1_digital),
+             ),
+-            state(report.echo_cancellation),
+-            state(report.noise_suppression),
+-            state(report.auto_gain_control),
+-        ),
+-        None => {
+-            let unknown = "unknown".to_owned();
+-            (
+-                "no factory applies it".to_owned(),
+-                unknown.clone(),
+-                unknown.clone(),
+-                unknown,
+-            )
+-        }
+-    };
++            None => {
++                let unknown = "unknown".to_owned();
++                (
++                    "no factory applies it".to_owned(),
++                    unknown.clone(),
++                    unknown.clone(),
++                    unknown,
++                    "unknown",
++                    "unknown",
++                )
++            }
++        };
+     note_audio(
+         crate::diagnostics::INFO,
+         format_args!(
+             "microphone: gain {}% asked ({}), {gain}; automatic level {} asked ({}); \
+-             echo cancellation {echo}; noise suppression {noise}; automatic gain control {agc}",
++             echo cancellation {echo}; noise suppression {noise}; automatic gain control {agc} \
++             (adaptive digital {adaptive}, first-stage digital {agc1_digital})",
+             microphone.gain_percent,
+             // Queued for each factory's audio thread; what applies is what
+             // the oldest factory reports.
+diff --git a/docs/adr/0062-set-the-microphone-gain-and-automatic-level-in-calls.md b/docs/adr/0062-set-the-microphone-gain-and-automatic-level-in-calls.md
+index d2bf532..5cc23bb 100644
+--- a/docs/adr/0062-set-the-microphone-gain-and-automatic-level-in-calls.md
++++ b/docs/adr/0062-set-the-microphone-gain-and-automatic-level-in-calls.md
+@@ -271,6 +271,82 @@ ID or name, a key or a token (see the amendment to ADR-0058):
+ * Good, because it needs only the track option.
+ * Bad, because it does not meet the owner's request for a manual gain.
+
++## Amendment of 2026-12-05: the automatic level uses the adaptive digital gain controller
++
++Status of this amendment: proposed, needs owner approval. On 5 December 2026
++the owner reported that call voices are still soft on Windows and on Linux,
++in calls between two Persephone clients, and that other programs get
++quieter during a call (for that part see the amendment of 2026-12-05 to
++[ADR-0043](0043-make-audio-calls-through-matrixrtc-in-a-contained-call-worker.md)).
++
++Facts from the pinned libwebrtc source (`webrtc-sdk/webrtc` at `a545de4`,
++read on 5 December 2026):
++
++* For automatic gain control, `ApplyAudioProcessingOptions`
++  (`media/engine/audio_processing_controller.cc`) turns on AGC1
++  (`gain_controller1`) in its `kAdaptiveAnalog` mode on Windows and Linux. It
++  never changes `gain_controller2`.
++* AGC1 in that mode corrects the speech level with its digital compressor,
++  between 2 and 12 dB (`kMinCompressionGain`, `kMaxCompressionGain` in
++  `agc_manager_direct.cc`), and asks the system microphone volume for the
++  rest of the correction.
++* libwebrtc's device buffer gives the module no microphone volume and drops
++  the one it asks for: `AudioDeviceBuffer::DeliverRecordedData` passes 0 and
++  a dummy, and `AudioTransportImpl::RecordedDataIsAvailable` ignores both.
++  So the system microphone volume never changes. This answers the open
++  question in the negative consequences above: WebRTC's automatic gain
++  control does not change the system microphone volume here.
++* So a microphone that needs more than about 12 dB to reach AGC1's target
++  stays quiet.
++* The receiving side adds no reduction at the default volume of 100 percent:
++  `ChannelReceive` scales only for a gain under 0.99 or over 1.01, and the
++  mixer does not lower one stream. RNNoise (ADR-0074) runs last, after both
++  gain controllers, and can only lower the level.
++* The voice engine turns AGC1 on each time a peer connection starts it
++  (`ConnectionContext::AddRefMediaEngine`, then `WebRtcVoiceEngine::Init`),
++  not when the factory is made. AGC1's manager reads
++  `analog_gain_controller.enable_digital_adaptive` only when it is made
++  (`InitializeGainController1`), not when the flag changes later.
++
++Decision:
++
++* The automatic level turns on the adaptive digital gain controller (AGC2,
++  `gain_controller2.adaptive_digital`) with libwebrtc's defaults: 5 dB of
++  headroom, at most 50 dB of gain, at most 6 dB of change per second, and a
++  noise floor of at most -50 dBFS. Its input volume controller stays off.
++* AGC1's own digital stage is off in every factory
++  (`enable_digital_adaptive = false`), so AGC1 and AGC2 never both compress.
++  AGC1 still runs while the automatic level is on, because the voice engine
++  turns it on, but here it changes no sound. The flag is in the module's
++  first configuration (`initial_capture_config` in `webrtc-sys`), so no
++  AGC1 manager is ever made with it on, whatever the order of the engine's
++  start and the factory's tasks.
++* `webrtc-sys`: the registry of ADR-0062 also keeps the adaptive level (off
++  at the start). `set_capture_adaptive_level(bool)` stores it and applies it
++  to every live factory in the same worker-thread task as the gain
++  (`apply_capture_settings`), and a new factory takes it.
++  `capture_processing_state()` also reports whether AGC2 runs and whether
++  AGC1 compresses digitally. `libwebrtc`:
++  `native::capture_processing::set_adaptive_level`.
++* The worker sets the adaptive level wherever it sets the gain: at the join,
++  before the first sound, and in `apply_microphone`. The track's own
++  automatic gain control is still set as before. The automatic level counts
++  as set only when both were taken.
++* The diagnostic note at each microphone setting adds "adaptive digital" and
++  "first-stage digital" (AGC1's digital stage), each on, off or unknown.
++
++Consequences:
++
++* A quiet microphone is raised until speech reaches a steady level, also
++  when it needs more than 12 dB. The manual gain still applies first.
++* With the automatic level off, nothing changes: AGC1 and AGC2 are both off.
++* AGC2 can raise background sound between words up to its noise floor limit.
++  WebRTC's noise suppression runs before it and RNNoise after it.
++* No new native thread, callback, observer or strong reference. The protocol,
++  the profile record and the page do not change.
++* Not measured yet: the sent level before and after this change with a
++  known speech input, and a call between two clients by ear.
++
+ ## Links
+
+ * [ADR-0004](0004-separate-the-key-holding-core-from-the-web-view-process.md)
+diff --git a/third_party/libwebrtc-0.4.1/PERSEPHONE-PATCH.md b/third_party/libwebrtc-0.4.1/PERSEPHONE-PATCH.md
+index f685014..2d91ba2 100644
+--- a/third_party/libwebrtc-0.4.1/PERSEPHONE-PATCH.md
++++ b/third_party/libwebrtc-0.4.1/PERSEPHONE-PATCH.md
+@@ -40,8 +40,14 @@ Each change is marked `PERSEPHONE PATCH (ADR-0055)`.
+   worker thread) call the free functions of
+   `webrtc-sys`. The call worker uses them for the manual
+   microphone gain and for its diagnostic notes.
+-
+-Each change is marked `PERSEPHONE PATCH (ADR-0062)`.
++- Amendment of 2026-12-05: `set_adaptive_level(bool) -> bool` calls
++  `webrtc-sys`'s `set_capture_adaptive_level`, the adaptive digital gain
++  controller (AGC2) that the automatic level uses. `CaptureProcessing` has
++  `adaptive_level` and `agc1_digital`, each `None` when the factory has no
++  audio processing module of its own.
++
++Each change is marked `PERSEPHONE PATCH (ADR-0062)`, the last one
++`PERSEPHONE PATCH (ADR-0062 amendment of 2026-12-05)`.
+
+ ## Strong noise suppression (ADR-0074)
+
+diff --git a/third_party/libwebrtc-0.4.1/src/native/capture_processing.rs b/third_party/libwebrtc-0.4.1/src/native/capture_processing.rs
+index 7d3551c..5725705 100644
+--- a/third_party/libwebrtc-0.4.1/src/native/capture_processing.rs
++++ b/third_party/libwebrtc-0.4.1/src/native/capture_processing.rs
+@@ -19,6 +19,18 @@ pub fn set_capture_gain_percent(percent: u16) -> bool {
+     sys_pcf::set_capture_gain_percent(percent)
+ }
+
++/// PERSEPHONE PATCH (ADR-0062 amendment of 2026-12-05): turns the adaptive
++/// digital gain controller (AGC2) on or off for the audio processing module
++/// of every peer connection factory, now and later. It does the work of the
++/// automatic level: WebRTC's own automatic gain control (AGC1) adds at most
++/// 12 dB here, because the system microphone volume it asks for the rest is
++/// never applied, and its digital stage is off in every factory. Off at the
++/// start. `false` when a live factory has no audio processing module to take
++/// it; the choice is still kept for later factories.
++pub fn set_adaptive_level(on: bool) -> bool {
++    sys_pcf::set_capture_adaptive_level(on)
++}
++
+ /// One processing component as WebRTC reports it: what was asked and what
+ /// runs. `None` is unknown.
+ #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+@@ -39,6 +51,11 @@ pub struct CaptureProcessing {
+     pub echo_cancellation: Component,
+     pub noise_suppression: Component,
+     pub auto_gain_control: Component,
++    /// Whether the adaptive digital gain controller (AGC2) runs, and whether
++    /// AGC1 compresses digitally; `None` when the factory has no audio
++    /// processing module of its own.
++    pub adaptive_level: Option<bool>,
++    pub agc1_digital: Option<bool>,
+     /// The audio device module: playout prepared, playout running and capture
+     /// running.
+     pub playout_initialized: bool,
+@@ -74,6 +91,8 @@ pub fn capture_processing() -> Option<CaptureProcessing> {
+             requested: tri(state.agc_requested),
+             active: tri(state.agc_active),
+         },
++        adaptive_level: state.module.then_some(state.adaptive_level),
++        agc1_digital: state.module.then_some(state.agc1_digital),
+         playout_initialized: state.playout_initialized,
+         playing: state.playing,
+         recording: state.recording,
+diff --git a/third_party/webrtc-sys-0.3.54/PERSEPHONE-PATCH.md b/third_party/webrtc-sys-0.3.54/PERSEPHONE-PATCH.md
+index 2b05945..e114a4a 100644
+--- a/third_party/webrtc-sys-0.3.54/PERSEPHONE-PATCH.md
++++ b/third_party/webrtc-sys-0.3.54/PERSEPHONE-PATCH.md
+@@ -59,14 +59,17 @@ Each change is marked `PERSEPHONE PATCH (ADR-0043)`.
+   nothing, the factory logs an error and the old builder is used; the gain
+   cannot reach that engine's module. Check this against the libwebrtc
+   `BuiltinAudioProcessingBuilder` for each update.
+-- `PeerConnectionFactory::apply_capture_gain(percent)` posts a task to the
+-  worker thread that reads `AudioProcessing::GetConfig()`, sets
+-  `capture_level_adjustment.enabled` and `pre_gain_factor` (percent / 100),
+-  and calls `ApplyConfig`: `WebRtcVoiceEngine::ApplyOptions` reads and writes
+-  the same configuration there, so neither loses the other's change. The
+-  task holds its own reference to the APM. A thread runs its tasks in order,
+-  so the newest gain wins and a later read there sees it. It returns false
+-  when the factory has no APM of its own.
++- `PeerConnectionFactory::apply_capture_settings(percent, adaptive_level)`
++  (named `apply_capture_gain(percent)` before the amendment of 2026-12-05)
++  posts a task to the worker thread that reads
++  `AudioProcessing::GetConfig()`, sets `capture_level_adjustment.enabled` and
++  `pre_gain_factor` (percent / 100) and the adaptive level (see the
++  amendment below), and calls `ApplyConfig`:
++  `WebRtcVoiceEngine::ApplyOptions` reads and writes the same configuration
++  there, so neither loses the other's change. The task holds its own
++  reference to the APM. A thread runs its tasks in order, so the newest
++  settings win and a later read there sees them. It returns false when the
++  factory has no APM of its own.
+ - The range: the pinned `capture_levels_adjuster.h` takes any `pre_gain`
+   from 0 and multiplies each sample by it (clamped to 16 bits), so 0 to 99
+   percent lowers the sound. The lifecycle test reads the configuration back
+@@ -80,16 +83,18 @@ Each change is marked `PERSEPHONE PATCH (ADR-0043)`.
+   factory has no APM to take it) and
+   `capture_processing_state()` (read only, for the oldest factory, which in
+   the worker is LiveKit's one runtime factory: the gain
+-  the APM applies and, for echo cancellation, noise suppression and
++  the APM applies, whether AGC2 runs and AGC1 compresses digitally, and, for
++  echo cancellation, noise suppression and
+   automatic gain control, what was requested and what runs, from
+   `GetAudioProcessingState()`, and whether the audio device module has
+   playout prepared, playout running and capture running). `found` is false
+   only with no live factory. A factory with no APM of its own is found with
+   `module` false: its gain is unknown, and the rest is still read. The two
+-  per-factory members, `apply_capture_gain` and `capture_processing`, are
+-  private, with these two functions as their only friends, so no caller can
+-  skip the registry's mutex or its read record. A factory joins
+-  the registry at the end of its constructor, takes the stored gain, and
++  per-factory members, `apply_capture_settings` and `capture_processing`,
++  are private, with the registry's free functions as their only friends, so
++  no caller can skip the registry's mutex or its read record. A factory
++  joins the registry at the end of its constructor, takes the stored
++  settings, and
+   leaves it first in its destructor, so a gain change never reaches a
+   factory that is going away. The mutex guards the registry's fields only:
+   a read records the factory it picked, releases the mutex and then queries
+@@ -118,6 +123,45 @@ Each change is marked `PERSEPHONE PATCH (ADR-0043)`.
+
+ Each change is marked `PERSEPHONE PATCH (ADR-0062)`.
+
++### Amendment of 2026-12-05: the adaptive digital gain controller
++
++For automatic gain control the voice engine turns on AGC1 in its adaptive
++analog mode only, and never touches `gain_controller2`. AGC1's digital
++compressor adds at most 12 dB, and the system microphone volume that it asks
++for the rest is never applied: the device buffer passes the module no
++volume. So the automatic level now uses AGC2's adaptive digital controller.
++
++- `src/peer_connection_factory.cpp`: `initial_capture_config()` gives the
++  APM's first configuration, through
++  `BuiltinAudioProcessingBuilder(config)`: the default configuration with
++  `gain_controller1.analog_gain_controller.enable_digital_adaptive = false`,
++  so AGC1 never compresses. It is in the first configuration, so no AGC1
++  manager is ever made with it on: `InitializeGainController1` reads the
++  flag only when it makes that manager, and `WebRtcVoiceEngine::Init` turns
++  AGC1 on each time a peer connection starts the engine
++  (`ConnectionContext::AddRefMediaEngine`; a factory with no peer connection
++  has not started it). Check both against the libwebrtc of each update.
++- The registry also keeps `adaptive_level` (false at the start).
++  `set_capture_adaptive_level(bool)` stores it and posts it to every live
++  factory, as `set_capture_gain_percent` does; a new factory takes it. The
++  task sets `gain_controller2.enabled` and `adaptive_digital.enabled` to it,
++  and `input_volume_controller.enabled` to false, with libwebrtc's default
++  AGC2 parameters.
++- `CaptureProcessing` has `adaptive_level` (AGC2 and its adaptive digital
++  controller run) and `agc1_digital` (AGC1 runs and compresses digitally),
++  read from the configuration on the worker thread.
++- `src/peer_connection_factory.rs`: the bridge declares
++  `set_capture_adaptive_level` and the two fields.
++- No native object, thread, callback or observer is added.
++- Checks, in `crates/call-worker/src/native_volume_tests.rs`: `gain_round`
++  also moves the adaptive level in each round of the lifecycle workload;
++  `given_the_adaptive_level_when_a_factory_is_read_then_agc2_follows_it_and_agc1_never_compresses`
++  checks a new factory, a change while it lives, and that AGC1 runs without
++  its digital stage; the ignored loopback test checks both with a real
++  microphone track.
++
++Each change is marked `PERSEPHONE PATCH (ADR-0062 amendment of 2026-12-05)`.
++
+ ## Strong noise suppression with RNNoise (ADR-0074)
+
+ - `Cargo.toml`: `nnnoiseless` `=0.5.2` (BSD-3-Clause, a pure Rust port of
+diff --git a/third_party/webrtc-sys-0.3.54/include/livekit/adm_proxy.h b/third_party/webrtc-sys-0.3.54/include/livekit/adm_proxy.h
+index f35ef0b..b660016 100644
+--- a/third_party/webrtc-sys-0.3.54/include/livekit/adm_proxy.h
++++ b/third_party/webrtc-sys-0.3.54/include/livekit/adm_proxy.h
+@@ -167,6 +167,17 @@ class AdmProxy : public webrtc::AudioDeviceModule {
+   int32_t SetRecordingDevice(uint16_t index) override;
+   int32_t SetRecordingDevice(WindowsDeviceType device) override;
+
++  // PERSEPHONE PATCH (ADR-0043 amendment of 2026-12-05): a device that the
++  // application chooses, through AudioDeviceController. The voice engine
++  // selects its own default each time it starts (`adm_helpers::Init`: the
++  // default communications device on Windows, index 0 elsewhere), through
++  // the four setters above. After a choice that the platform module took,
++  // those setters select the chosen device in place of the engine's default,
++  // so the choice survives the engine's start. If the platform module then
++  // refuses the chosen device, the engine's own selection applies.
++  int32_t ChoosePlayoutDevice(uint16_t index);
++  int32_t ChooseRecordingDevice(uint16_t index);
++
+   int32_t PlayoutIsAvailable(bool* available) override;
+   int32_t InitPlayout() override;
+   bool PlayoutIsInitialized() const override;
+@@ -257,6 +268,12 @@ class AdmProxy : public webrtc::AudioDeviceModule {
+   // (ref_count > 0 && playout_enabled)
+   bool IsPlatformPlayoutActive() const RTC_RUN_ON(worker_thread_);
+
++  // PERSEPHONE PATCH (ADR-0043 amendment of 2026-12-05): selects the chosen
++  // device in place of the one the caller asks for. False when no device
++  // was chosen, or when the platform module refuses it.
++  bool SelectChosenPlayoutDevice() RTC_RUN_ON(worker_thread_);
++  bool SelectChosenRecordingDevice() RTC_RUN_ON(worker_thread_);
++
+   // Returns the ADM to use for recording operations.
+   // Platform ADM when recording is enabled (ref_count > 0 && recording_enabled),
+   // nullptr otherwise (recording not available in synthetic mode).
+@@ -319,6 +336,12 @@ class AdmProxy : public webrtc::AudioDeviceModule {
+       RTC_GUARDED_BY(worker_thread_);
+   std::optional<DeviceSelection> selected_recording_device_
+       RTC_GUARDED_BY(worker_thread_);
++  // PERSEPHONE PATCH (ADR-0043 amendment of 2026-12-05): the last device
++  // chosen through ChoosePlayoutDevice/ChooseRecordingDevice that the
++  // platform module took, or that waits for it.
++  std::optional<uint16_t> chosen_playout_device_ RTC_GUARDED_BY(worker_thread_);
++  std::optional<uint16_t> chosen_recording_device_
++      RTC_GUARDED_BY(worker_thread_);
+
+   // Observer registered before the Platform ADM exists, stored for the same
+   // replay-on-creation reason as the device selection.
+diff --git a/third_party/webrtc-sys-0.3.54/include/livekit/peer_connection_factory.h b/third_party/webrtc-sys-0.3.54/include/livekit/peer_connection_factory.h
+index 4fb7b37..828cdc6 100644
+--- a/third_party/webrtc-sys-0.3.54/include/livekit/peer_connection_factory.h
++++ b/third_party/webrtc-sys-0.3.54/include/livekit/peer_connection_factory.h
+@@ -85,18 +85,21 @@ class PeerConnectionFactory {
+   bool zero_playout_delay_enabled() const;
+
+  private:
+-  // PERSEPHONE PATCH (ADR-0062): the gain and the state read are safe only
+-  // through the registry: a gain change holds the registry's mutex, so a
+-  // factory that left it gets none, and a state read records the factory, so
+-  // its destructor waits for the read. So only the two registry functions
+-  // below may call these.
++  // PERSEPHONE PATCH (ADR-0062): the settings and the state read are safe
++  // only through the registry: a settings change holds the registry's
++  // mutex, so a factory that left it gets none, and a state read records
++  // the factory, so its destructor waits for the read. So only the registry
++  // functions below may call these.
+   friend bool set_capture_gain_percent(uint16_t percent);
++  friend bool set_capture_adaptive_level(bool on);
+   friend CaptureProcessing capture_processing_state();
+   // Sets the capture level adjustment (the microphone gain, applied before
+-  // any processing) of this factory's audio processing module. Runs on the
+-  // worker thread, as the voice engine does when it reads and writes the
+-  // same configuration. False when the factory has no module to take it.
+-  bool apply_capture_gain(uint16_t percent) const;
++  // any processing) and the adaptive digital gain controller (AGC2, the
++  // automatic level; amendment of 2026-12-05) of this factory's audio
++  // processing module. Runs on the worker thread, as the voice engine does
++  // when it reads and writes the same configuration. False when the factory
++  // has no module to take them.
++  bool apply_capture_settings(uint16_t percent, bool adaptive_level) const;
+   // What this factory does now: the gain of its audio processing module
+   // (`module` is false when it has none), what the voice engine reports for
+   // its processing, and what the audio device module does.
+@@ -127,6 +130,12 @@ class PeerConnectionFactory {
+ // audio processing module to take it (the gain is still kept for later
+ // factories).
+ bool set_capture_gain_percent(uint16_t percent);
++// PERSEPHONE PATCH (ADR-0062 amendment of 2026-12-05): turns the adaptive
++// digital gain controller (AGC2), which does the work of the automatic
++// level, on or off for every live factory and for factories made later. Off
++// at the start. False when a live factory has no audio processing module to
++// take it (the choice is still kept for later factories).
++bool set_capture_adaptive_level(bool on);
+ // PERSEPHONE PATCH (ADR-0062): the audio processing state of the oldest live
+ // factory, or `found == false` only when there is none. A factory with no
+ // audio processing module of its own is found, with `module == false`. In
+diff --git a/third_party/webrtc-sys-0.3.54/src/adm_proxy.cpp b/third_party/webrtc-sys-0.3.54/src/adm_proxy.cpp
+index f52cc2a..c59939a 100644
+--- a/third_party/webrtc-sys-0.3.54/src/adm_proxy.cpp
++++ b/third_party/webrtc-sys-0.3.54/src/adm_proxy.cpp
+@@ -410,9 +410,69 @@ int32_t AdmProxy::RecordingDeviceName(uint16_t index,
+   });
+ }
+
++// PERSEPHONE PATCH (ADR-0043 amendment of 2026-12-05): the voice engine
++// selects its default device through these four setters each time it starts
++// (`adm_helpers::Init`). A device that the application chose comes first.
++bool AdmProxy::SelectChosenPlayoutDevice() {
++  if (!chosen_playout_device_) {
++    return false;
++  }
++  if (platform_adm_ &&
++      platform_adm_->SetPlayoutDevice(*chosen_playout_device_) != 0) {
++    RTC_LOG(LS_WARNING) << "AdmProxy: the chosen playout device was refused; "
++                           "the requested one applies";
++    return false;
++  }
++  selected_playout_device_ = DeviceSelection(*chosen_playout_device_);
++  return true;
++}
++
++bool AdmProxy::SelectChosenRecordingDevice() {
++  if (!chosen_recording_device_) {
++    return false;
++  }
++  if (platform_adm_ &&
++      platform_adm_->SetRecordingDevice(*chosen_recording_device_) != 0) {
++    RTC_LOG(LS_WARNING) << "AdmProxy: the chosen recording device was "
++                           "refused; the requested one applies";
++    return false;
++  }
++  selected_recording_device_ = DeviceSelection(*chosen_recording_device_);
++  return true;
++}
++
++int32_t AdmProxy::ChoosePlayoutDevice(uint16_t index) {
++  return RunOnWorker([this, index] {
++    RTC_DCHECK_RUN_ON(worker_thread_);
++    const int32_t result =
++        platform_adm_ ? platform_adm_->SetPlayoutDevice(index) : 0;
++    if (result == 0) {
++      chosen_playout_device_ = index;
++      selected_playout_device_ = DeviceSelection(index);
++    }
++    return result;
++  });
++}
++
++int32_t AdmProxy::ChooseRecordingDevice(uint16_t index) {
++  return RunOnWorker([this, index] {
++    RTC_DCHECK_RUN_ON(worker_thread_);
++    const int32_t result =
++        platform_adm_ ? platform_adm_->SetRecordingDevice(index) : 0;
++    if (result == 0) {
++      chosen_recording_device_ = index;
++      selected_recording_device_ = DeviceSelection(index);
++    }
++    return result;
++  });
++}
++
+ int32_t AdmProxy::SetPlayoutDevice(uint16_t index) {
+   return RunOnWorker([this, index] {
+     RTC_DCHECK_RUN_ON(worker_thread_);
++    if (SelectChosenPlayoutDevice()) {
++      return 0;
++    }
+     selected_playout_device_ = DeviceSelection(index);
+     if (platform_adm_) {
+       return platform_adm_->SetPlayoutDevice(index);
+@@ -424,6 +484,9 @@ int32_t AdmProxy::SetPlayoutDevice(uint16_t index) {
+ int32_t AdmProxy::SetPlayoutDevice(WindowsDeviceType device) {
+   return RunOnWorker([this, device] {
+     RTC_DCHECK_RUN_ON(worker_thread_);
++    if (SelectChosenPlayoutDevice()) {
++      return 0;
++    }
+     selected_playout_device_ = DeviceSelection(device);
+     if (platform_adm_) {
+       return platform_adm_->SetPlayoutDevice(device);
+@@ -435,6 +498,9 @@ int32_t AdmProxy::SetPlayoutDevice(WindowsDeviceType device) {
+ int32_t AdmProxy::SetRecordingDevice(uint16_t index) {
+   return RunOnWorker([this, index] {
+     RTC_DCHECK_RUN_ON(worker_thread_);
++    if (SelectChosenRecordingDevice()) {
++      return 0;
++    }
+     selected_recording_device_ = DeviceSelection(index);
+     if (platform_adm_) {
+       return platform_adm_->SetRecordingDevice(index);
+@@ -446,6 +512,9 @@ int32_t AdmProxy::SetRecordingDevice(uint16_t index) {
+ int32_t AdmProxy::SetRecordingDevice(WindowsDeviceType device) {
+   return RunOnWorker([this, device] {
+     RTC_DCHECK_RUN_ON(worker_thread_);
++    if (SelectChosenRecordingDevice()) {
++      return 0;
++    }
+     selected_recording_device_ = DeviceSelection(device);
+     if (platform_adm_) {
+       return platform_adm_->SetRecordingDevice(device);
+diff --git a/third_party/webrtc-sys-0.3.54/src/audio_device_controller.cpp b/third_party/webrtc-sys-0.3.54/src/audio_device_controller.cpp
+index ea777c6..e0885e1 100644
+--- a/third_party/webrtc-sys-0.3.54/src/audio_device_controller.cpp
++++ b/third_party/webrtc-sys-0.3.54/src/audio_device_controller.cpp
+@@ -72,12 +72,15 @@ rust::String AudioDeviceController::recording_device_guid(uint16_t index) const
+   return rust::String("index:" + std::to_string(index));
+ }
+
++// PERSEPHONE PATCH (ADR-0043 amendment of 2026-12-05): each selection here is
++// the application's choice, so it goes to ChoosePlayoutDevice or
++// ChooseRecordingDevice, which the voice engine's start keeps.
+ bool AudioDeviceController::set_playout_device(uint16_t index) const {
+-  return adm_proxy_->SetPlayoutDevice(index) == 0;
++  return adm_proxy_->ChoosePlayoutDevice(index) == 0;
+ }
+
+ bool AudioDeviceController::set_recording_device(uint16_t index) const {
+-  return adm_proxy_->SetRecordingDevice(index) == 0;
++  return adm_proxy_->ChooseRecordingDevice(index) == 0;
+ }
+
+ bool AudioDeviceController::set_playout_device_by_guid(rust::String guid) const {
+@@ -94,7 +97,7 @@ bool AudioDeviceController::set_playout_device_by_guid(rust::String guid) const
+       size_t pos = 0;
+       int idx = std::stoi(target_guid.substr(6), &pos);
+       if (pos == target_guid.length() - 6 && idx >= 0 && idx < count) {
+-        return adm_proxy_->SetPlayoutDevice(static_cast<uint16_t>(idx)) == 0;
++        return adm_proxy_->ChoosePlayoutDevice(static_cast<uint16_t>(idx)) == 0;
+       }
+     } catch (...) {}
+     return false;
+@@ -106,7 +109,7 @@ bool AudioDeviceController::set_playout_device_by_guid(rust::String guid) const
+     char device_guid[webrtc::kAdmMaxGuidSize] = {0};
+     if (adm_proxy_->PlayoutDeviceName(i, name, device_guid) == 0) {
+       if (device_guid[0] != '\0' && target_guid == std::string(device_guid)) {
+-        return adm_proxy_->SetPlayoutDevice(i) == 0;
++        return adm_proxy_->ChoosePlayoutDevice(i) == 0;
+       }
+     }
+   }
+@@ -117,7 +120,7 @@ bool AudioDeviceController::set_playout_device_by_guid(rust::String guid) const
+     char device_guid[webrtc::kAdmMaxGuidSize] = {0};
+     if (adm_proxy_->PlayoutDeviceName(i, name, device_guid) == 0) {
+       if (target_guid == std::string(name)) {
+-        return adm_proxy_->SetPlayoutDevice(i) == 0;
++        return adm_proxy_->ChoosePlayoutDevice(i) == 0;
+       }
+     }
+   }
+@@ -126,7 +129,7 @@ bool AudioDeviceController::set_playout_device_by_guid(rust::String guid) const
+   // On mobile platforms, device selection is a no-op (system handles routing),
+   // so fall back to default device (index 0).
+   if (count > 0) {
+-    return adm_proxy_->SetPlayoutDevice(0) == 0;
++    return adm_proxy_->ChoosePlayoutDevice(0) == 0;
+   }
+ #endif
+
+@@ -147,7 +150,7 @@ bool AudioDeviceController::set_recording_device_by_guid(rust::String guid) cons
+       size_t pos = 0;
+       int idx = std::stoi(target_guid.substr(6), &pos);
+       if (pos == target_guid.length() - 6 && idx >= 0 && idx < count) {
+-        return adm_proxy_->SetRecordingDevice(static_cast<uint16_t>(idx)) == 0;
++        return adm_proxy_->ChooseRecordingDevice(static_cast<uint16_t>(idx)) == 0;
+       }
+     } catch (...) {}
+     return false;
+@@ -159,7 +162,7 @@ bool AudioDeviceController::set_recording_device_by_guid(rust::String guid) cons
+     char device_guid[webrtc::kAdmMaxGuidSize] = {0};
+     if (adm_proxy_->RecordingDeviceName(i, name, device_guid) == 0) {
+       if (device_guid[0] != '\0' && target_guid == std::string(device_guid)) {
+-        return adm_proxy_->SetRecordingDevice(i) == 0;
++        return adm_proxy_->ChooseRecordingDevice(i) == 0;
+       }
+     }
+   }
+@@ -170,7 +173,7 @@ bool AudioDeviceController::set_recording_device_by_guid(rust::String guid) cons
+     char device_guid[webrtc::kAdmMaxGuidSize] = {0};
+     if (adm_proxy_->RecordingDeviceName(i, name, device_guid) == 0) {
+       if (target_guid == std::string(name)) {
+-        return adm_proxy_->SetRecordingDevice(i) == 0;
++        return adm_proxy_->ChooseRecordingDevice(i) == 0;
+       }
+     }
+   }
+@@ -179,7 +182,7 @@ bool AudioDeviceController::set_recording_device_by_guid(rust::String guid) cons
+   // On mobile platforms, device selection is a no-op (system handles routing),
+   // so fall back to default device (index 0).
+   if (count > 0) {
+-    return adm_proxy_->SetRecordingDevice(0) == 0;
++    return adm_proxy_->ChooseRecordingDevice(0) == 0;
+   }
+ #endif
+
+diff --git a/third_party/webrtc-sys-0.3.54/src/peer_connection_factory.cpp b/third_party/webrtc-sys-0.3.54/src/peer_connection_factory.cpp
+index 8f3a987..9ba16fc 100644
+--- a/third_party/webrtc-sys-0.3.54/src/peer_connection_factory.cpp
++++ b/third_party/webrtc-sys-0.3.54/src/peer_connection_factory.cpp
+@@ -72,6 +72,10 @@ struct CaptureGainRegistry {
+   std::condition_variable idle;
+   std::vector<const PeerConnectionFactory*> factories;
+   uint16_t gain_percent = 100;
++  // PERSEPHONE PATCH (ADR-0062 amendment of 2026-12-05): the adaptive
++  // digital gain controller (AGC2) that the automatic level uses. Off until
++  // the call worker asks for it.
++  bool adaptive_level = false;
+   // The factory of each state read in progress, once for each read.
+   std::vector<const PeerConnectionFactory*> reading;
+ };
+@@ -87,6 +91,29 @@ int8_t tri_state(const std::optional<bool>& value) {
+   return value.has_value() ? (*value ? 1 : 0) : -1;
+ }
+
++// PERSEPHONE PATCH (ADR-0062 amendment of 2026-12-05): the first
++// configuration of each factory's audio processing module. For automatic
++// gain control the voice engine turns on AGC1 in its adaptive analog mode
++// only. That mode corrects the speech level with its digital compressor, at
++// most 12 dB (`kMaxCompressionGain`), and asks the system microphone volume
++// for the rest. libwebrtc's device buffer never reports that volume to the
++// module nor applies the one AGC1 asks for, so a microphone that needs more
++// than 12 dB stays quiet. The automatic level uses the adaptive digital
++// controller (AGC2) instead, which can add up to 50 dB and brings speech to
++// a steady level (`apply_capture_settings`). AGC1's own digital stage is
++// off, so the two never both compress. It is off here, in the first
++// configuration, so no AGC1 manager is ever made with it on: the module
++// reads it only when it makes that manager, and the voice engine turns AGC1
++// on each time a peer connection starts the engine
++// (`WebRtcVoiceEngine::Init`), so a later change might not reach a manager
++// that exists. AGC1 still runs its analog part, which changes no sound here.
++webrtc::AudioProcessing::Config initial_capture_config() {
++  webrtc::AudioProcessing::Config config;
++  config.gain_controller1.analog_gain_controller.enable_digital_adaptive =
++      false;
++  return config;
++}
++
+ // PERSEPHONE PATCH (ADR-0074): RNNoise after the audio processing module's
+ // own processing. The module calls Initialize and Process under its capture
+ // lock, on its capture thread, so the denoiser is never used by two threads
+@@ -265,10 +292,12 @@ PeerConnectionFactory::PeerConnectionFactory(
+   dependencies.audio_decoder_factory = webrtc::CreateBuiltinAudioDecoderFactory();
+   // PERSEPHONE PATCH (ADR-0062): the module is built here and handed to the
+   // voice engine, so the microphone gain can reach it. It is the module that
+-  // BuiltinAudioProcessingBuilder would have built, with one addition:
++  // BuiltinAudioProcessingBuilder would have built, with two additions:
+   // PERSEPHONE PATCH (ADR-0074): RNNoise as its capture post-processor.
++  // PERSEPHONE PATCH (ADR-0062 amendment of 2026-12-05): the first
++  // configuration from `initial_capture_config`.
+   audio_processing_ =
+-      webrtc::BuiltinAudioProcessingBuilder()
++      webrtc::BuiltinAudioProcessingBuilder(initial_capture_config())
+           .SetCapturePostProcessing(
+               std::make_unique<RnnoiseCapturePostProcessor>())
+           .Build(env_);
+@@ -298,7 +327,7 @@ PeerConnectionFactory::PeerConnectionFactory(
+   CaptureGainRegistry& registry = capture_gain_registry();
+   std::lock_guard<std::mutex> lock(registry.mutex);
+   registry.factories.push_back(this);
+-  apply_capture_gain(registry.gain_percent);
++  apply_capture_settings(registry.gain_percent, registry.adaptive_level);
+ }
+
+ PeerConnectionFactory::~PeerConnectionFactory() {
+@@ -410,22 +439,32 @@ rust::Vec<rust::String> PeerConnectionFactory::video_encoder_backend_codecs(
+ // lowers the sound.
+ //
+ // The task is posted, not waited for: the caller holds the registry mutex,
+-// and the gain has no result. The caller posts under that mutex, so the
+-// tasks reach each worker thread in the order of the registry's gain, and a
+-// thread runs its tasks in order: the newest gain is applied last, and a
+-// later read on that thread sees it. The task holds its own reference to
+-// the module, so a factory torn down before the task runs is no problem.
+-// False when this factory has no module to take the gain.
+-bool PeerConnectionFactory::apply_capture_gain(uint16_t percent) const {
++// and the settings have no result. The caller posts under that mutex, so
++// the tasks reach each worker thread in the order of the registry's
++// settings, and a thread runs its tasks in order: the newest settings are
++// applied last, and a later read on that thread sees them. The task holds
++// its own reference to the module, so a factory torn down before the task
++// runs is no problem. False when this factory has no module to take them.
++//
++// PERSEPHONE PATCH (ADR-0062 amendment of 2026-12-05): the automatic level.
++// The voice engine never touches `gain_controller2`, so the adaptive
++// digital controller (AGC2) set here stays when the engine applies its
++// options. See `initial_capture_config` for why it does the work of the
++// automatic level, and why AGC1's own digital stage is off.
++bool PeerConnectionFactory::apply_capture_settings(uint16_t percent,
++                                                   bool adaptive_level) const {
+   if (!audio_processing_ || percent > kMaxCaptureGainPercent) {
+     return false;
+   }
+   const float factor = static_cast<float>(percent) / 100.0f;
+   rtc_runtime_->worker_thread()->PostTask(
+-      [apm = audio_processing_, factor] {
++      [apm = audio_processing_, factor, adaptive_level] {
+         webrtc::AudioProcessing::Config config = apm->GetConfig();
+         config.capture_level_adjustment.enabled = factor != 1.0f;
+         config.capture_level_adjustment.pre_gain_factor = factor;
++        config.gain_controller2.enabled = adaptive_level;
++        config.gain_controller2.adaptive_digital.enabled = adaptive_level;
++        config.gain_controller2.input_volume_controller.enabled = false;
+         apm->ApplyConfig(config);
+       });
+   return true;
+@@ -465,6 +504,15 @@ CaptureProcessing PeerConnectionFactory::capture_processing() const {
+         state.gain_percent = static_cast<uint32_t>(std::lround(
+             config.capture_level_adjustment.pre_gain_factor * 100.0f));
+       }
++      // PERSEPHONE PATCH (ADR-0062 amendment of 2026-12-05).
++      state.adaptive_level = config.gain_controller2.enabled &&
++                             config.gain_controller2.adaptive_digital.enabled;
++      // AGC1 compresses digitally unless its analog part runs with the
++      // digital stage off (`initial_capture_config`).
++      const auto& analog = config.gain_controller1.analog_gain_controller;
++      state.agc1_digital =
++          config.gain_controller1.enabled &&
++          (!analog.enabled || analog.enable_digital_adaptive);
+     });
+   }
+   // The audio device module's own state, read outside the lambda above: the
+@@ -496,7 +544,20 @@ bool set_capture_gain_percent(uint16_t percent) {
+   // live factory the gain waits for the next one.
+   bool taken = true;
+   for (const PeerConnectionFactory* factory : registry.factories) {
+-    taken = factory->apply_capture_gain(percent) && taken;
++    taken = factory->apply_capture_settings(percent, registry.adaptive_level) &&
++            taken;
++  }
++  return taken;
++}
++
++// PERSEPHONE PATCH (ADR-0062 amendment of 2026-12-05): as the gain above.
++bool set_capture_adaptive_level(bool on) {
++  CaptureGainRegistry& registry = capture_gain_registry();
++  std::lock_guard<std::mutex> lock(registry.mutex);
++  registry.adaptive_level = on;
++  bool taken = true;
++  for (const PeerConnectionFactory* factory : registry.factories) {
++    taken = factory->apply_capture_settings(registry.gain_percent, on) && taken;
+   }
+   return taken;
+ }
+diff --git a/third_party/webrtc-sys-0.3.54/src/peer_connection_factory.rs b/third_party/webrtc-sys-0.3.54/src/peer_connection_factory.rs
+index 7ad34a5..e04d9cb 100644
+--- a/third_party/webrtc-sys-0.3.54/src/peer_connection_factory.rs
++++ b/third_party/webrtc-sys-0.3.54/src/peer_connection_factory.rs
+@@ -49,6 +49,11 @@ pub mod ffi {
+         pub noise_active: i8,
+         pub agc_requested: i8,
+         pub agc_active: i8,
++        /// PERSEPHONE PATCH (ADR-0062 amendment of 2026-12-05): whether the
++        /// adaptive digital gain controller (AGC2) runs, and whether AGC1
++        /// compresses digitally. Both mean nothing when `module` is false.
++        pub adaptive_level: bool,
++        pub agc1_digital: bool,
+         /// What the audio device module does now: playout prepared and
+         /// running, and capture running.
+         pub playout_initialized: bool,
+@@ -127,6 +132,8 @@ pub mod ffi {
+
+         // PERSEPHONE PATCH (ADR-0062).
+         fn set_capture_gain_percent(percent: u16) -> bool;
++        // PERSEPHONE PATCH (ADR-0062 amendment of 2026-12-05).
++        fn set_capture_adaptive_level(on: bool) -> bool;
+         fn capture_processing_state() -> CaptureProcessing;
+
+         fn create_peer_connection(

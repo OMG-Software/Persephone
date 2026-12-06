@@ -281,6 +281,36 @@ fn given_chosen_devices_when_the_voice_engine_starts_and_stops_then_playout_open
     }
 }
 
+/// GIVEN the audio device module proxy with a fake platform module whose
+/// device list changes (ADR-0043 amendment of 2026-12-05)
+/// WHEN a chosen speaker and microphone are removed before the voice engine
+/// starts, refused, or share their name with another device, and the engine
+/// then selects its defaults and starts its streams
+/// THEN no stream opens on any device and the engine's defaults never reach
+/// the platform module (fail closed); a chosen device that comes back opens
+/// at its new index; with no choice the engine's default applies. Each
+/// round makes and drops its own threads and proxies, and the process's
+/// native resources return to their level after the warm-up.
+#[test]
+fn given_a_chosen_device_that_is_gone_refused_or_ambiguous_when_the_engine_starts_then_no_stream_opens()
+ {
+    use livekit::webrtc::native::adm_device_choice;
+    adm_device_choice::check().expect("warm-up round");
+    let before = native_resources();
+    for round in 0..ROUNDS {
+        if let Err(failure) = adm_device_choice::check() {
+            panic!("round {round}: {failure}");
+        }
+    }
+    let after = native_resources();
+    if let (Some(before), Some(after)) = (before, after) {
+        assert!(
+            after <= before + ALLOWED_GROWTH,
+            "native resources grew from {before} to {after} over {ROUNDS} rounds"
+        );
+    }
+}
+
 /// The microphone gain, the adaptive level (ADR-0062 amendment of
 /// 2026-12-05) and the strong noise suppression switch (ADR-0074) are each
 /// one value for the whole process. Every test that sets one of them, or

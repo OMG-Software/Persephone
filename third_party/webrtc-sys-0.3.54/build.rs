@@ -90,6 +90,8 @@ fn main() {
         "src/video_decoder_factory.cpp",
         "src/synthetic_audio_device.cpp",
         "src/adm_proxy.cpp",
+        // PERSEPHONE PATCH (ADR-0043 amendment of 2026-12-05)
+        "src/adm_device_choice_check.cpp",
         "src/audio_resampler.cpp",
         "src/frame_cryptor.cpp",
         "src/global_task_queue.cpp",
