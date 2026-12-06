@@ -177,7 +177,9 @@ Proposed option: "a contained call worker".
   cannot be read stops the join too. On Linux the worker checks the device
   before audio starts; if it goes away after that check or during the
   call, the sound server moves the stream to its default, which the worker
-  cannot see (ADR-0049).
+  cannot see (ADR-0049). On the other systems the worker checks the device
+  when it selects it, before the call connects; the amendment of
+  2026-12-05 describes a device that leaves after that check.
 * The same record keeps the call volume, which applies at once to a
   running call. Deafen and the volume are in [ADR-0055](0055-add-deafen-and-a-call-volume-to-calls.md).
 * Amendment, 2026-11-23: echo cancellation is WebRTC's software echo
@@ -365,6 +367,199 @@ Consequences:
   nothing") decides.
 * Not measured yet: that the opt-out lifts the reduction for the session
   libwebrtc uses, and that it works inside the call AppContainer.
+
+## Amendment of 2026-12-05: the chosen device survives the voice engine's start
+
+Status of this amendment: proposed, needs owner approval. On 5 December 2026
+the owner reported that call sound is still reduced on Windows and on Linux,
+for call voices and for other programs. The sent level is the subject of the
+amendment of 2026-12-05 to
+[ADR-0062](0062-set-the-microphone-gain-and-automatic-level-in-calls.md).
+The runs are recorded in [call audio level](../evidence/call-audio-level.md).
+
+Facts:
+
+* Measured on the owner's Windows 11 PC, with an ignored test that runs
+  libwebrtc's Windows audio module as the worker does (outside the
+  AppContainer, not a full call): a 1499 Hz tone at -40 dBFS from another
+  process kept its level within 0.02 dB while the module recorded and
+  played. This held on the console and the communications default
+  speaker, with and without the ducking opt-out. On 6 December 2026, with
+  the same probe build, a WASAPI stream of the Communications category
+  lowered the other process's tone from -40.0 to -57.8 dBFS (17.8 dB), and
+  the tone stayed at -40.0 dBFS before and after without that category.
+  So the method detects ducking, and the call's audio module did not make
+  Windows lower other programs on this PC. The report of quieter programs
+  is not reproduced.
+* In the same run, the worker's selection of the console default speaker
+  returned success, but the speaker stream opened on the communications
+  default, a virtual mixer.
+* Cause, from the libwebrtc source (`webrtc-sdk/webrtc` a545de4): the voice
+  engine starts when a factory gets its first peer connection
+  (`ConnectionContext::AddRefMediaEngine`), and again after its last one
+  closed. Each start runs `adm_helpers::Init`, which selects
+  `kDefaultCommunicationDevice` on Windows and index 0 elsewhere, for the
+  speaker and the microphone. `select_devices` runs before `Room::connect`,
+  so the engine replaced the selection. The amendment of 2026-11-24 had no
+  effect at the join: a call played on the communications default speaker
+  and recorded from the communications default microphone, and a device
+  chosen for the join was not used on any system. A change during a call
+  still applied, because it comes after the start.
+
+Decision:
+
+* `webrtc-sys` (`AdmProxy`): a selection through `AudioDeviceController`,
+  which `PlatformAudio` uses, is the application's choice. The proxy keeps
+  it by the device's ID, its GUID, which it reads when the device is
+  chosen, not by its list index. A device with no GUID cannot be chosen:
+  its name is no identity, because another device can have that name after
+  it leaves. After a choice, the ADM setters that the engine calls ignore
+  their argument. Before each platform stream starts (`InitPlayout`,
+  `InitRecording`, and the switches between the platform and the synthetic
+  module), the proxy finds the GUID in the current list and selects that
+  device. A GUID that more than one listed device has identifies neither:
+  such a device cannot be chosen, and a chosen device whose GUID another
+  device also has starts no stream until the GUID is unique again.
+* The choice fails closed. The rule above for a chosen device that is not
+  connected is checked once, when `select_devices` makes the choice before
+  `Room::connect`: a device that cannot be chosen then stops the join with
+  `DeviceNotFound`. If the chosen device goes away after that check, or the
+  platform module refuses it, the stream does not start: the proxy never
+  selects the engine's default or the device that now has the old index
+  (on Windows, see the limit below). This
+  applies from the choice to the end of the call, also between the check
+  and the first peer connection, which starts the voice engine. The worker
+  is not told, so the call has no sound in that direction, as for a device
+  lost during the call. Whether a device lost in that window must stop the
+  join instead is an open owner decision (see Consequences). A choice also
+  fails when the device has no GUID, or its GUID cannot be read or is not
+  unique; the earlier choice then stays, and the join's choice fails with
+  `DeviceNotFound`.
+* Limit on Windows, read from the libwebrtc source (`webrtc-sdk/webrtc`
+  a545de4, `modules/audio_device/win/audio_device_core_win.cc`), not
+  measured: the platform module selects by index. It lists the endpoints
+  again when it selects (`SetPlayoutDevice(index)`,
+  `SetRecordingDevice(index)`) and again when it initializes the stream
+  (`InitPlayout` and `InitRecording`, through `InitSpeakerLocked` and
+  `InitMicrophoneLocked`), and the init opens the device at the selected
+  index in its own new list. The module gives no way to read the GUID of
+  the device it opens. So the proxy finds the chosen GUID again after the
+  selection and again after the init (`PlayoutDeviceName` and
+  `RecordingDeviceName` list the endpoints again too): the one device with
+  it must be at the selected index. If it is not, the list changed or a
+  second device got the GUID. After a selection the proxy selects again;
+  after an init it stops the stream and selects and initializes again. It
+  tries at most three times, and then no stream starts. Such an init has
+  opened a stream on the other device (`IAudioClient::Initialize` ran on
+  it) but has not started it: the module starts its audio client only in
+  the render and capture threads that `StartPlayout` and `StartRecording`
+  begin, and the proxy stops the stream before anything starts it. So no
+  sound plays or is recorded there. Whether Windows shows that device as
+  in use while the stream is open (for example its microphone indicator)
+  was not measured. A choice by ID (`set_playout_device_by_guid`,
+  `set_recording_device_by_guid`) takes a GUID only and gives it to the
+  proxy, not an index; it refuses an `index:` ID and a device's name, and
+  only a selection by index (`set_playout_device`, `set_recording_device`)
+  takes an index. Added on 6 December 2026, after the review of `3ae3372`:
+  the four sentences before this one; until then a choice by ID also took
+  an `index:` ID or a name and chose by index. One gap stays: a list that
+  changes and changes back between the module's listing in the init and
+  the proxy's next listing (an endpoint added and removed again, or removed
+  and added again) is not seen, and the device that the module opened
+  stays open: the call then has sound on a device that was not chosen, not
+  no sound.
+  The window is one init; its length was not measured. So on Windows the
+  choice fails closed unless the list changes twice in that window.
+  Whether this gap is accepted is an open owner decision (see
+  Consequences). Corrected on 6 December 2026, after the review of
+  `cfbdb2a`: the earlier text said that the init opens the device that the
+  selection keeps; the source shows that the init lists the endpoints
+  again, so one change after the selection could open another device until
+  the proxy checked after the init too.
+* A stream that is initialized was opened through the check, so the proxy
+  leaves it alone. libwebrtc's Windows module clears that state on each
+  `StopPlayout` and `StopRecording` (same source), so a stream that starts
+  again, at a switch back from the synthetic module or at the engine's next
+  start, is checked again.
+* On Linux, a `pulse:` choice opens through the sound server name
+  (ADR-0049), and with no choice the worker reads no default. In both
+  cases the worker makes no choice through the proxy, and libwebrtc's
+  default stream goes where it went before. libwebrtc's own list has no
+  GUIDs there, only `index:` IDs: the worker never chooses them, and the
+  proxy refuses them.
+* The worker does not change.
+* The ducking opt-out of the amendment of 2026-12-03 stays.
+
+Consequences:
+
+* The call uses the chosen speaker and microphone from the join, and with
+  no choice the console defaults, as the amendment of 2026-11-24 intended.
+  On Windows this holds unless the device list changes and changes back
+  during one init; that can open another device (see the limit in the
+  Decision).
+  On a PC whose communications default is not its console default, a call
+  with no choice uses the console default, not the communications default
+  that the engine selected before this amendment. A user who wants call
+  sound on the communications device chooses that device. Corrected on
+  6 December 2026, after the review of `3ae3372`: the earlier sentence
+  could be read as call sound moving to the communications device.
+* Measured after the change, in the same ignored test: the speaker stream
+  opened on the console default speaker, not on the communications default.
+  On 6 December 2026 the same run with the choice kept by its ID gave the
+  same result (run PB). A unit test chooses a listed speaker and microphone
+  by their IDs in three rounds, starts and stops the voice engine in two of
+  them, and opens playout after each start. A second test runs the proxy
+  against a fake platform module: a chosen speaker and microphone that are
+  removed before the engine starts, refused, replaced by a device of the
+  same name, or whose GUID another device also has open no stream, the
+  engine's defaults never reach the module, and a device that comes back
+  at another index opens there. A device with no GUID, or with a GUID that
+  another device has, cannot be chosen. With the guard removed on purpose,
+  that test failed; with the name taken as the ID again, it failed at the
+  first choice of a device with no GUID. Two cases added on 6 December
+  2026, after the review of `62c6997`: a chosen speaker and microphone
+  removed after their streams stopped open nothing when the streams start
+  again, and a list that changes during a selection still opens the chosen
+  device, or nothing when it changes at each selection. With the re-read
+  removed on purpose, that test failed (another speaker, and in a second
+  run another microphone, opened). With the check removed from the switch
+  back to the platform module, it failed, also with only the new restart
+  case run. With a fake module that keeps its initialized state after a
+  stop, it failed (playout started again on the removed speaker): the
+  proxy relies on the Windows module clearing that state. Two more cases
+  added after the review of `cfbdb2a`: a list that changes during the init
+  still opens the chosen device, or nothing when it changes at each init,
+  and a second device that gets the chosen GUID during a selection or an
+  init leaves nothing chosen or open. With the check after the init
+  removed on purpose, that test failed (another speaker, and in a second
+  run another microphone, stayed open); with the selection checking only
+  the GUID at the index, it failed (a device was chosen while a second
+  device got its GUID). No real device was removed during a test, and no
+  real list changed during a selection or an init.
+* Where the platform module gives no GUIDs (Linux, and perhaps macOS), no
+  device can be chosen through the proxy. On Linux the worker uses the
+  sound server's names instead (ADR-0049). On macOS, whether libwebrtc
+  gives GUIDs was not checked; without them, the worker lists no device to
+  choose (`index:` IDs), as before this amendment. Not measured yet: a full
+  call in the AppContainer, and a chosen device on macOS.
+* Open owner decision: the join rule stops a join whose chosen device is
+  not connected, but the worker checks that only when it selects the
+  devices. A chosen device that leaves before the first peer connection
+  starts the voice engine gives a call with no sound in that direction and
+  no error. One option keeps this, as for a device lost during the call.
+  The other makes the worker check, after the engine starts, that each
+  chosen stream opened, and stop the join with `DeviceNotFound` if one did
+  not; the worker does not make that check now. Until the owner decides,
+  the Decision above describes what the code does, not an approved rule.
+* Open owner decision: on Windows, a device list that changes and changes
+  back during one init can still give sound on a device that was not
+  chosen (see the limit in the Decision). The owner either accepts this
+  gap, or asks for a change to libwebrtc's Windows module, which the
+  project takes prebuilt, so that it selects by GUID. Until then the gap is
+  recorded, not approved.
+* The report of quieter programs stays open. A next step needs which
+  programs got quieter, on which system, and the Windows Sound >
+  Communications setting.
 
 ## Links
 

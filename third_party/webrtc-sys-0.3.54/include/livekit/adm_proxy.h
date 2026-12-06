@@ -16,7 +16,9 @@
 
 #pragma once
 
+#include <functional>
 #include <optional>
+#include <string>
 #include <utility>
 #include <variant>
 
@@ -89,9 +91,16 @@ namespace livekit_ffi {
 ///
 class AdmProxy : public webrtc::AudioDeviceModule {
  public:
+  // PERSEPHONE PATCH (ADR-0043 amendment of 2026-12-05): makes the platform
+  // module in place of `CreateAudioDeviceModule`. Only the device choice
+  // check (`adm_device_choice_check.cpp`) passes one, with a fake module.
+  using PlatformAdmMaker =
+      std::function<webrtc::scoped_refptr<webrtc::AudioDeviceModule>()>;
+
   /// Must be constructed on the worker thread.
   explicit AdmProxy(const webrtc::Environment& env,
-                    webrtc::Thread* worker_thread);
+                    webrtc::Thread* worker_thread,
+                    PlatformAdmMaker make_platform_adm = nullptr);
   ~AdmProxy() override;
 
   // ===========================================================================
@@ -166,6 +175,29 @@ class AdmProxy : public webrtc::AudioDeviceModule {
   int32_t SetPlayoutDevice(WindowsDeviceType device) override;
   int32_t SetRecordingDevice(uint16_t index) override;
   int32_t SetRecordingDevice(WindowsDeviceType device) override;
+
+  // PERSEPHONE PATCH (ADR-0043 amendment of 2026-12-05): a device that the
+  // application chooses, through AudioDeviceController. The voice engine
+  // selects its own default each time it starts (`adm_helpers::Init`: the
+  // default communications device on Windows, index 0 elsewhere), through
+  // the four setters above. A choice is kept by the device's ID (its GUID),
+  // read when it is chosen, so a change of the device list never moves it
+  // to another device. A device with no GUID cannot be chosen: its name is
+  // no identity, because another device can have it after it leaves. An ID
+  // that more than one listed device has identifies neither.
+  // After a choice, those setters ignore the engine's default. The chosen
+  // device is found again by its ID before each platform stream starts. If
+  // it is gone, shares its ID, or the platform module refuses it, the stream
+  // does not start: no other device is used in its place (fail closed). A
+  // choice fails, and the earlier one stays, when the platform module is not
+  // there, the device has no GUID, its GUID is not unique, or the module
+  // refuses the device.
+  int32_t ChoosePlayoutDevice(uint16_t index);
+  int32_t ChooseRecordingDevice(uint16_t index);
+  // The same choice by the device's ID (its GUID), with no index read in
+  // between that a changed device list could make name another device.
+  int32_t ChoosePlayoutDeviceById(const std::string& id);
+  int32_t ChooseRecordingDeviceById(const std::string& id);
 
   int32_t PlayoutIsAvailable(bool* available) override;
   int32_t InitPlayout() override;
@@ -257,6 +289,47 @@ class AdmProxy : public webrtc::AudioDeviceModule {
   // (ref_count > 0 && playout_enabled)
   bool IsPlatformPlayoutActive() const RTC_RUN_ON(worker_thread_);
 
+  // PERSEPHONE PATCH (ADR-0043 amendment of 2026-12-05): finds the chosen
+  // device by its ID in the platform module's current list and selects it.
+  // True when no device was chosen, when the platform stream is already
+  // initialized (it was opened through the check of InitPlatformPlayout or
+  // InitPlatformRecording), or when the chosen device is selected. False
+  // when it is gone, shares its ID with another device, or is refused.
+  bool SelectChosenPlayoutDevice() RTC_RUN_ON(worker_thread_);
+  bool SelectChosenRecordingDevice() RTC_RUN_ON(worker_thread_);
+  // Initializes the platform stream on the chosen device: selects it,
+  // initializes, and then finds the ID again; when the one device with it
+  // is not at the selected index, stops the stream and tries again, a few
+  // times. -1 when the device is gone, not unique or refused, or the list
+  // changed at each try: no stream is then initialized. With no choice, the
+  // platform module's own InitPlayout or InitRecording.
+  int32_t InitPlatformPlayout() RTC_RUN_ON(worker_thread_);
+  int32_t InitPlatformRecording() RTC_RUN_ON(worker_thread_);
+  // Selects the one listed device with this ID, then finds the ID again; a
+  // list that changed in between is tried again, a few times. The selected
+  // index; none when the device is gone, not unique or refused, or the list
+  // changed at each try: the module may then hold another selection, so the
+  // caller must not start the platform stream.
+  std::optional<uint16_t> SelectPlayoutById(const std::string& id)
+      RTC_RUN_ON(worker_thread_);
+  std::optional<uint16_t> SelectRecordingById(const std::string& id)
+      RTC_RUN_ON(worker_thread_);
+  // Selects the device with this ID and keeps it as the choice; -1, and the
+  // earlier choice stays, when it cannot be selected.
+  int32_t KeepPlayoutChoice(std::string id) RTC_RUN_ON(worker_thread_);
+  int32_t KeepRecordingChoice(std::string id) RTC_RUN_ON(worker_thread_);
+  // The ID of the platform device at `index`: its GUID. Empty when the
+  // device has no GUID or the module cannot name it.
+  std::string PlatformPlayoutDeviceId(uint16_t index) RTC_RUN_ON(worker_thread_);
+  std::string PlatformRecordingDeviceId(uint16_t index)
+      RTC_RUN_ON(worker_thread_);
+  // The index of the one listed device with this ID; none when no device or
+  // more than one device has it.
+  std::optional<uint16_t> FindPlayoutDevice(const std::string& id)
+      RTC_RUN_ON(worker_thread_);
+  std::optional<uint16_t> FindRecordingDevice(const std::string& id)
+      RTC_RUN_ON(worker_thread_);
+
   // Returns the ADM to use for recording operations.
   // Platform ADM when recording is enabled (ref_count > 0 && recording_enabled),
   // nullptr otherwise (recording not available in synthetic mode).
@@ -280,6 +353,8 @@ class AdmProxy : public webrtc::AudioDeviceModule {
 
   const webrtc::Environment env_;
   webrtc::Thread* const worker_thread_;
+  // PERSEPHONE PATCH (ADR-0043 amendment of 2026-12-05): see PlatformAdmMaker.
+  const PlatformAdmMaker make_platform_adm_;
 
   // All mutable state below is owned by the worker thread.
 
@@ -318,6 +393,13 @@ class AdmProxy : public webrtc::AudioDeviceModule {
   std::optional<DeviceSelection> selected_playout_device_
       RTC_GUARDED_BY(worker_thread_);
   std::optional<DeviceSelection> selected_recording_device_
+      RTC_GUARDED_BY(worker_thread_);
+  // PERSEPHONE PATCH (ADR-0043 amendment of 2026-12-05): the last device
+  // chosen through ChoosePlayoutDevice/ChooseRecordingDevice that the
+  // platform module took: the device's ID.
+  std::optional<std::string> chosen_playout_device_
+      RTC_GUARDED_BY(worker_thread_);
+  std::optional<std::string> chosen_recording_device_
       RTC_GUARDED_BY(worker_thread_);
 
   // Observer registered before the Platform ADM exists, stored for the same

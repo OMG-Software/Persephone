@@ -89,4 +89,10 @@ class AudioDeviceController {
   webrtc::scoped_refptr<AdmProxy> adm_proxy_;
 };
 
+// PERSEPHONE PATCH (ADR-0043 amendment of 2026-12-05): checks the device
+// choice in AdmProxy against a fake platform module
+// (`adm_device_choice_check.cpp`). Empty when every case holds, else the
+// first failure. For tests only.
+rust::String adm_device_choice_check();
+
 }  // namespace livekit_ffi

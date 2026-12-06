@@ -191,9 +191,12 @@ pub async fn run(first: ToWorker, input: &mut Receiver<Input>, output: &Output) 
     // the pictures.
     segmenter::prepare().await;
     // The manual gain goes to the audio processing module before the first
-    // sound is captured (ADR-0062), and so does the noise switch (ADR-0074).
+    // sound is captured (ADR-0062), and so do the noise switch (ADR-0074) and
+    // the adaptive digital gain controller of the automatic level (ADR-0062
+    // amendment of 2026-12-05).
     let gain_set = capture_processing::set_capture_gain_percent(microphone.gain_percent);
     capture_processing::set_strong_noise_suppression(microphone.strong_noise);
+    let adaptive_set = capture_processing::set_adaptive_level(microphone.auto_level);
     // Read once, before the event loop: a change during the call reuses it.
     let media_defaults = MediaDefaults::read();
     let sound_devices = match select_devices(
@@ -247,8 +250,8 @@ pub async fn run(first: ToWorker, input: &mut Receiver<Input>, output: &Output) 
     };
     // The automatic level is a property of the published track, so it is set
     // now (ADR-0062). A new track has it on, so this only changes a choice
-    // of off.
-    let level_set = apply_auto_level(&publication, microphone);
+    // of off. Its adaptive digital gain controller was set before capture.
+    let level_set = apply_auto_level(&publication, microphone) && adaptive_set;
     note_microphone(microphone, gain_set, level_set);
     // The sender's frame cryptor exists once `publish_track` returns.
     let own_sids = vec![publication.sid()];
@@ -3695,13 +3698,16 @@ impl Call<'_> {
 
     /// Applies the microphone settings to the audio processing module and
     /// the published track: the gain, the noise switch (ADR-0074), then the
-    /// automatic level (ADR-0062). They are set again after anything that
-    /// may have reconfigured the module (a device change). A refusal is
-    /// noted, never fatal: the call goes on with the settings it had.
+    /// automatic level (ADR-0062): its adaptive digital gain controller in
+    /// the module and the track's own automatic gain control. They are set
+    /// again after anything that may have reconfigured the module (a device
+    /// change). A refusal is noted, never fatal: the call goes on with the
+    /// settings it had.
     fn apply_microphone(&self) {
         let gain_set = capture_processing::set_capture_gain_percent(self.microphone.gain_percent);
         capture_processing::set_strong_noise_suppression(self.microphone.strong_noise);
-        let level_set = apply_auto_level(self.publication, self.microphone);
+        let adaptive_set = capture_processing::set_adaptive_level(self.microphone.auto_level);
+        let level_set = apply_auto_level(self.publication, self.microphone) && adaptive_set;
         note_microphone(self.microphone, gain_set, level_set);
     }
 
@@ -4795,46 +4801,52 @@ fn write_microphone_note(note: MicrophoneNote) {
         gain_set,
         level_set,
     } = note;
+    let flag = |value: Option<bool>| match value {
+        Some(true) => "on",
+        Some(false) => "off",
+        None => "unknown",
+    };
     let state = |component: capture_processing::Component| {
-        let text = |value: Option<bool>| match value {
-            Some(true) => "on",
-            Some(false) => "off",
-            None => "unknown",
-        };
         format!(
             "asked {}, running {}",
-            text(component.requested),
-            text(component.active)
+            flag(component.requested),
+            flag(component.active)
         )
     };
     // The setter answers for every live factory and the report is the
     // oldest one's, so each part of the note names its scope: a factory
     // with no module can refuse the gain while the reported one applies it.
-    let (gain, echo, noise, agc) = match capture_processing::capture_processing() {
-        Some(report) => (
-            report.gain_percent.map_or_else(
-                || "the oldest factory applies none (no audio processing module)".to_owned(),
-                |percent| format!("the oldest factory applies {percent}%"),
+    let (gain, echo, noise, agc, adaptive, agc1_digital) =
+        match capture_processing::capture_processing() {
+            Some(report) => (
+                report.gain_percent.map_or_else(
+                    || "the oldest factory applies none (no audio processing module)".to_owned(),
+                    |percent| format!("the oldest factory applies {percent}%"),
+                ),
+                state(report.echo_cancellation),
+                state(report.noise_suppression),
+                state(report.auto_gain_control),
+                flag(report.adaptive_level),
+                flag(report.agc1_digital),
             ),
-            state(report.echo_cancellation),
-            state(report.noise_suppression),
-            state(report.auto_gain_control),
-        ),
-        None => {
-            let unknown = "unknown".to_owned();
-            (
-                "no factory applies it".to_owned(),
-                unknown.clone(),
-                unknown.clone(),
-                unknown,
-            )
-        }
-    };
+            None => {
+                let unknown = "unknown".to_owned();
+                (
+                    "no factory applies it".to_owned(),
+                    unknown.clone(),
+                    unknown.clone(),
+                    unknown,
+                    "unknown",
+                    "unknown",
+                )
+            }
+        };
     note_audio(
         crate::diagnostics::INFO,
         format_args!(
             "microphone: gain {}% asked ({}), {gain}; automatic level {} asked ({}); \
-             echo cancellation {echo}; noise suppression {noise}; automatic gain control {agc}",
+             echo cancellation {echo}; noise suppression {noise}; automatic gain control {agc} \
+             (adaptive digital {adaptive}, first-stage digital {agc1_digital})",
             microphone.gain_percent,
             // Queued for each factory's audio thread; what applies is what
             // the oldest factory reports.

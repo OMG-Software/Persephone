@@ -49,6 +49,177 @@ Each change is marked `PERSEPHONE PATCH (ADR-0055)`.
 
 Each change is marked `PERSEPHONE PATCH (ADR-0043)`.
 
+## A chosen device survives the voice engine's start (ADR-0043 amendment of 2026-12-05)
+
+- Why: the voice engine starts when a factory gets its first peer
+  connection (`ConnectionContext::AddRefMediaEngine`), and again after its
+  last one closed. Each start runs `adm_helpers::Init`, which selects
+  `kDefaultCommunicationDevice` on Windows and index 0 elsewhere, through
+  the ADM's `SetPlayoutDevice` and `SetRecordingDevice`. The call worker
+  selects its devices before it connects, so the engine replaced them.
+- `include/livekit/adm_proxy.h`, `src/adm_proxy.cpp`: `AdmProxy` keeps
+  `chosen_playout_device_` and `chosen_recording_device_`: the device's
+  ID, its GUID. A device with no GUID has no ID: its name is no identity,
+  because another device can have that name after it leaves, so it is
+  never chosen. `FindPlayoutDevice` and `FindRecordingDevice` give the
+  index of the one listed device with an ID, and none when no device or
+  more than one has it. The new `ChoosePlayoutDevice` and
+  `ChooseRecordingDevice` read the ID at the index and check that it names
+  this one device; `ChoosePlayoutDeviceById` and `ChooseRecordingDeviceById`
+  take the ID itself. Both keep the ID when `SelectPlayoutById` or
+  `SelectRecordingById` (below) selects it. A choice fails (-1) when there
+  is no platform module, the ID is empty, the device has no GUID, its GUID
+  is not unique, or the module refuses the device; the earlier choice then
+  stays.
+  The platform modules of Linux (PulseAudio, ALSA) give no GUIDs, so no
+  device is chosen through the proxy there; the call worker never chooses
+  their `index:` IDs, and the controller (below) refuses them.
+- After a choice, the four `SetPlayoutDevice`/`SetRecordingDevice`
+  overrides, which the engine calls, ignore their argument and answer 0, so
+  `adm_helpers::Init` goes on to the other device.
+- The platform module of Windows selects by index and lists the endpoints
+  again both in `SetPlayoutDevice(index)`/`SetRecordingDevice(index)` and
+  in `InitPlayout`/`InitRecording` (`InitSpeakerLocked`,
+  `InitMicrophoneLocked`); the init opens the device at the selected index
+  in its own new list (libwebrtc source, not measured). It gives no way to
+  read the GUID of the device it opens.
+- `SelectPlayoutById` and `SelectRecordingById` find the ID in the current
+  list, select that index, and then find the ID again: the one device with
+  it must still be at that index. If not, the list changed during the
+  selection or a second device got the ID: they select again, at most
+  `kSelectionTries` (3) times, then fail. They give the selected index.
+- `InitPlatformPlayout` and `InitPlatformRecording` initialize the
+  platform stream on the chosen device: they select it through the above,
+  initialize, and find the ID again. If the one device with it is not at
+  the selected index, the module may have opened a stream on another
+  device: initialized, not started. They stop that stream before anything
+  starts it, and try again, at most 3 times, then fail. The Windows module
+  starts its audio client only in the render and capture threads that
+  `StartPlayout` and `StartRecording` begin (libwebrtc source), so nothing
+  plays or records on the other device; whether Windows shows that device
+  as in use while it is open was not measured. With no choice they call the
+  module's own init. `InitPlayout`, `InitRecording`, `SwitchPlayoutMode` and
+  `SwitchRecordingAdm` use them, and the switches start a stream only after
+  a successful init. If the device is gone, not unique or refused, or the
+  list changed at each try, no platform stream starts (fail closed): never
+  the engine's default, and never the device that now has the old index. A
+  list that changes and changes back between the module's listing in the
+  init and the proxy's next listing is not seen, and another device can
+  then stay open (ADR-0043, amendment of 2026-12-05).
+- `SelectChosenPlayoutDevice` and `SelectChosenRecordingDevice` select the
+  chosen ID for the engine's setters. A stream that is already initialized
+  was opened through the check above, so it is left alone. The Windows
+  module clears that state on each `StopPlayout` and `StopRecording`
+  (libwebrtc source), so a stream that starts again is checked again.
+- `AdmProxy`'s constructor takes an optional `PlatformAdmMaker`, which
+  makes the platform module in place of `CreateAudioDeviceModule`. Only the
+  check below passes one; the factory passes none.
+- `src/audio_device_controller.cpp`: `set_playout_device_by_guid` and
+  `set_recording_device_by_guid` take a GUID only and give it as it is to
+  `ChoosePlayoutDeviceById` or `ChooseRecordingDeviceById`, which refuse a
+  GUID that no device or more than one device has. They refuse an empty
+  ID and an `index:` ID, and they no longer take a device's name: neither
+  is an identity. Upstream took both and chose by index. On iOS and
+  Android the upstream fallback to device 0 stays. A selection by index
+  (`set_playout_device`, `set_recording_device`) calls
+  `ChoosePlayoutDevice` or `ChooseRecordingDevice`.
+- `src/adm_device_choice_check.cpp` (new, in `build.rs`), with
+  `adm_device_choice_check()` in `include/livekit/audio_device_controller.h`
+  and the bridge in `src/audio_device_controller.rs`: a check of the proxy
+  against a fake platform module (`AudioDeviceModuleDefault` with a device
+  list that the check changes, a silent `AudioTransport`, and its own
+  worker thread). The fake clears its initialized state when a stream
+  stops, as the Windows module does, and opens the device at the selected
+  index in its current list. It can put a new device at the top of its list,
+  or a given device at its end, during a selection or an open, as a list
+  change during the Windows module's own listing would. It makes the voice
+  engine's calls (`adm_helpers::Init`'s defaults, then the stream starts
+  and a switch to the synthetic module and back) for ten cases: no platform
+  module; a
+  chosen speaker and microphone removed before the engine starts, then back
+  at another index; refused; the identity (devices with no GUID and a GUID
+  that two devices share cannot be chosen, two devices of one name with
+  their own GUIDs are two devices, a chosen headset replaced by another of
+  the same name opens nothing until it comes back, and a chosen GUID that a
+  second device gets opens nothing until it is unique again); a chosen
+  speaker and microphone removed after their streams stopped (nothing opens
+  at the switch back or at the engine's next start, though the module's old
+  index now names another device); a list that changes during the
+  selection (an empty or unknown ID cannot be chosen, a choice by ID and a
+  stream start with one change open the chosen device, and a change at each
+  selection opens nothing); a list that changes during the init (one
+  change still opens the chosen device, and a change at each init leaves
+  nothing open or started: each init opens the device at the old index,
+  and the proxy stops it before any start); a second device that gets the
+  chosen GUID during a selection or an init (nothing is chosen, nothing
+  stays open, and
+  the chosen device opens when its GUID is unique again); a chosen
+  microphone removed while it records
+  (switching recording off and on, an engine start that fails, and the
+  platform module released and taken again open nothing, though the
+  module's old index now names another microphone; it opens when it comes
+  back); and no choice. It returns the first failure.
+  Nothing calls it except the call worker's tests.
+- No native object, thread, callback or observer is added to the
+  product's path: two `std::optional<std::string>` fields guarded by the
+  worker thread, and an empty `std::function`. The check's thread, proxy,
+  fake module and transport live inside one call of the check.
+- Check, in `crates/call-worker/src/native_volume_tests.rs`:
+  `given_a_chosen_device_that_is_gone_refused_or_ambiguous_when_the_engine_starts_then_no_stream_opens`
+  runs the check (a warm-up and 24 rounds) and checks that native resources
+  return to their level. With the guard in `InitPlayout` removed on
+  purpose, it failed ("playout started with the chosen speaker gone"); with
+  the name taken as the ID again, it failed ("a device with no GUID was
+  chosen"). On 6 December 2026, on the source before the check after the
+  init (`1f15abe`, `cfbdb2a`): with the re-read in `SelectPlayoutById`
+  removed, it failed ("another speaker opened when the list changed during
+  the selection"), and in `SelectRecordingById` the same for the
+  microphone; with the check removed from `SwitchPlayoutMode`, it failed,
+  also with only the restart case run ("playout started again with the
+  chosen speaker gone"); with the fake keeping its initialized state after
+  a stop, it failed the same way. With the check removed from
+  `SwitchRecordingAdm`, it passed, also with the case of a microphone
+  removed while it records: that branch is not reached with `recording_`
+  set. `SwitchRecordingAdm` runs only when the recording module can change
+  (`set_recording_enabled` with a new value, the first
+  `AcquirePlatformAdm`, the last `ReleasePlatformAdm`). Each call that
+  leaves the platform module unavailable for recording sets `recording_` to
+  false, and `StartRecording` sets it only while the platform module is
+  the recording module (also when the start fails, and a failed selection
+  leaves it set). So a call that makes the platform module available again
+  always finds it false, and the check there is a second guard. With both
+  the check and the clearing removed, the new case failed; with only the
+  clearing removed, it passed, because the check held. So no case tests
+  that check alone, and none can through the proxy's calls: the
+  microphone case checks that no switch opens a stream, and it fails only
+  when both guards are gone. On the source with the check after the init:
+  with that check removed from `InitPlatformPlayout`, it failed ("another
+  speaker stayed open when the list changed during the init"), and from
+  `InitPlatformRecording` the same for the microphone; with
+  `SelectPlayoutById` or `SelectRecordingById` checking only the GUID at
+  the index, it failed ("a device was chosen while a second device got its
+  GUID"); with the check after the selection removed from
+  `SelectPlayoutById`, it failed ("a stream opened on another device": the
+  check after the init closed each wrong device again, but the case counts
+  the opens).
+  `given_chosen_devices_when_the_voice_engine_starts_and_stops_then_playout_opens_and_all_is_released`
+  is the workload with the real platform module: three factories, an index
+  past each list refused, a listed speaker and microphone chosen by ID (a
+  device with no GUID refused), the engine started (twice) and stopped,
+  playout opened on the kept choice and stopped, and the platform module
+  released. It runs only where the platform module lists devices.
+  `given_a_chosen_microphone_when_the_voice_engine_starts_then_recording_opens_on_it`
+  is the same workload for recording (chosen by ID, the engine started,
+  recording initialized, started and stopped). It is ignored, because it
+  opens the microphone; run it by choice with
+  `-- --ignored chosen_microphone`. The tests of that file run one at a
+  time (`native_tests`), so no test counts another test's native objects.
+  No API reads back the device that the
+  real platform module uses: the endpoint that the stream opens on is a
+  measurement (ADR-0043, amendment of 2026-12-05).
+
+Each change is marked `PERSEPHONE PATCH (ADR-0043 amendment of 2026-12-05)`.
+
 ## Microphone gain and automatic gain control (ADR-0062)
 
 - `include/livekit/peer_connection_factory.h`, `src/peer_connection_factory.cpp`
@@ -59,14 +230,17 @@ Each change is marked `PERSEPHONE PATCH (ADR-0043)`.
   nothing, the factory logs an error and the old builder is used; the gain
   cannot reach that engine's module. Check this against the libwebrtc
   `BuiltinAudioProcessingBuilder` for each update.
-- `PeerConnectionFactory::apply_capture_gain(percent)` posts a task to the
-  worker thread that reads `AudioProcessing::GetConfig()`, sets
-  `capture_level_adjustment.enabled` and `pre_gain_factor` (percent / 100),
-  and calls `ApplyConfig`: `WebRtcVoiceEngine::ApplyOptions` reads and writes
-  the same configuration there, so neither loses the other's change. The
-  task holds its own reference to the APM. A thread runs its tasks in order,
-  so the newest gain wins and a later read there sees it. It returns false
-  when the factory has no APM of its own.
+- `PeerConnectionFactory::apply_capture_settings(percent, adaptive_level)`
+  (named `apply_capture_gain(percent)` before the amendment of 2026-12-05)
+  posts a task to the worker thread that reads
+  `AudioProcessing::GetConfig()`, sets `capture_level_adjustment.enabled` and
+  `pre_gain_factor` (percent / 100) and the adaptive level (see the
+  amendment below), and calls `ApplyConfig`:
+  `WebRtcVoiceEngine::ApplyOptions` reads and writes the same configuration
+  there, so neither loses the other's change. The task holds its own
+  reference to the APM. A thread runs its tasks in order, so the newest
+  settings win and a later read there sees them. It returns false when the
+  factory has no APM of its own.
 - The range: the pinned `capture_levels_adjuster.h` takes any `pre_gain`
   from 0 and multiplies each sample by it (clamped to 16 bits), so 0 to 99
   percent lowers the sound. The lifecycle test reads the configuration back
@@ -80,16 +254,18 @@ Each change is marked `PERSEPHONE PATCH (ADR-0043)`.
   factory has no APM to take it) and
   `capture_processing_state()` (read only, for the oldest factory, which in
   the worker is LiveKit's one runtime factory: the gain
-  the APM applies and, for echo cancellation, noise suppression and
+  the APM applies, whether AGC2 runs and AGC1 compresses digitally, and, for
+  echo cancellation, noise suppression and
   automatic gain control, what was requested and what runs, from
   `GetAudioProcessingState()`, and whether the audio device module has
   playout prepared, playout running and capture running). `found` is false
   only with no live factory. A factory with no APM of its own is found with
   `module` false: its gain is unknown, and the rest is still read. The two
-  per-factory members, `apply_capture_gain` and `capture_processing`, are
-  private, with these two functions as their only friends, so no caller can
-  skip the registry's mutex or its read record. A factory joins
-  the registry at the end of its constructor, takes the stored gain, and
+  per-factory members, `apply_capture_settings` and `capture_processing`,
+  are private, with the registry's free functions as their only friends, so
+  no caller can skip the registry's mutex or its read record. A factory
+  joins the registry at the end of its constructor, takes the stored
+  settings, and
   leaves it first in its destructor, so a gain change never reaches a
   factory that is going away. The mutex guards the registry's fields only:
   a read records the factory it picked, releases the mutex and then queries
@@ -117,6 +293,45 @@ Each change is marked `PERSEPHONE PATCH (ADR-0043)`.
   gain follow the requests, and capture runs with no playout).
 
 Each change is marked `PERSEPHONE PATCH (ADR-0062)`.
+
+### Amendment of 2026-12-05: the adaptive digital gain controller
+
+For automatic gain control the voice engine turns on AGC1 in its adaptive
+analog mode only, and never touches `gain_controller2`. AGC1's digital
+compressor adds at most 12 dB, and the system microphone volume that it asks
+for the rest is never applied: the device buffer passes the module no
+volume. So the automatic level now uses AGC2's adaptive digital controller.
+
+- `src/peer_connection_factory.cpp`: `initial_capture_config()` gives the
+  APM's first configuration, through
+  `BuiltinAudioProcessingBuilder(config)`: the default configuration with
+  `gain_controller1.analog_gain_controller.enable_digital_adaptive = false`,
+  so AGC1 never compresses. It is in the first configuration, so no AGC1
+  manager is ever made with it on: `InitializeGainController1` reads the
+  flag only when it makes that manager, and `WebRtcVoiceEngine::Init` turns
+  AGC1 on each time a peer connection starts the engine
+  (`ConnectionContext::AddRefMediaEngine`; a factory with no peer connection
+  has not started it). Check both against the libwebrtc of each update.
+- The registry also keeps `adaptive_level` (false at the start).
+  `set_capture_adaptive_level(bool)` stores it and posts it to every live
+  factory, as `set_capture_gain_percent` does; a new factory takes it. The
+  task sets `gain_controller2.enabled` and `adaptive_digital.enabled` to it,
+  and `input_volume_controller.enabled` to false, with libwebrtc's default
+  AGC2 parameters.
+- `CaptureProcessing` has `adaptive_level` (AGC2 and its adaptive digital
+  controller run) and `agc1_digital` (AGC1 runs and compresses digitally),
+  read from the configuration on the worker thread.
+- `src/peer_connection_factory.rs`: the bridge declares
+  `set_capture_adaptive_level` and the two fields.
+- No native object, thread, callback or observer is added.
+- Checks, in `crates/call-worker/src/native_volume_tests.rs`: `gain_round`
+  also moves the adaptive level in each round of the lifecycle workload;
+  `given_the_adaptive_level_when_a_factory_is_read_then_agc2_follows_it_and_agc1_never_compresses`
+  checks a new factory, a change while it lives, and that AGC1 runs without
+  its digital stage; the ignored loopback test checks both with a real
+  microphone track.
+
+Each change is marked `PERSEPHONE PATCH (ADR-0062 amendment of 2026-12-05)`.
 
 ## Strong noise suppression with RNNoise (ADR-0074)
 

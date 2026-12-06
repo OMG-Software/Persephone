@@ -66,6 +66,10 @@ pub mod ffi {
         fn release_platform_adm(self: &AudioDeviceController);
         fn platform_adm_ref_count(self: &AudioDeviceController) -> i32;
         fn is_platform_adm_active(self: &AudioDeviceController) -> bool;
+
+        // PERSEPHONE PATCH (ADR-0043 amendment of 2026-12-05): the device
+        // choice check against a fake platform module; tests only.
+        fn adm_device_choice_check() -> String;
     }
 }
 

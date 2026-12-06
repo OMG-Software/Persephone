@@ -14,6 +14,9 @@
 
 #[cfg(target_os = "android")]
 pub mod android;
+// PERSEPHONE PATCH (ADR-0043 amendment of 2026-12-05): the device choice
+// check of the webrtc-sys AdmProxy.
+pub mod adm_device_choice;
 pub mod apm;
 pub mod audio_mixer;
 pub mod audio_resampler;
