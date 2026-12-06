@@ -58,19 +58,36 @@ Each change is marked `PERSEPHONE PATCH (ADR-0043)`.
   the ADM's `SetPlayoutDevice` and `SetRecordingDevice`. The call worker
   selects its devices before it connects, so the engine replaced them.
 - `include/livekit/adm_proxy.h`, `src/adm_proxy.cpp`: `AdmProxy` keeps
-  `chosen_playout_device_` and `chosen_recording_device_`, set by the new
-  `ChoosePlayoutDevice` and `ChooseRecordingDevice` when the platform module
-  takes the index (or when there is none yet). The four
-  `SetPlayoutDevice`/`SetRecordingDevice` overrides, which the engine calls,
-  select the chosen index in place of their argument. If the platform module
-  refuses it, the argument applies, as before the patch.
+  `chosen_playout_device_` and `chosen_recording_device_` (`ChosenDevice`:
+  the device's ID, its GUID else its name, and the index where it was last
+  found). The new `ChoosePlayoutDevice` and `ChooseRecordingDevice` read
+  the ID and set them when the platform module takes the index. A choice
+  fails (-1) when there is no platform module, the ID cannot be read, or
+  the module refuses the index; the earlier choice then stays.
+- After a choice, the four `SetPlayoutDevice`/`SetRecordingDevice`
+  overrides, which the engine calls, ignore their argument and answer 0, so
+  `adm_helpers::Init` goes on to the other device.
+- `SelectChosenPlayoutDevice` and `SelectChosenRecordingDevice` find the ID
+  in the current list (the last index first, then every index) and select
+  that device. `InitPlayout`, `InitRecording`, `SwitchPlayoutMode` and
+  `SwitchRecordingAdm` call them first. If the device is gone or refused,
+  no platform stream starts (fail closed): never the engine's default, and
+  never the device that now has the old index. A stream that is already
+  initialized was opened through this check, so it is left alone.
 - `src/audio_device_controller.cpp`: every selection (by index, by ID and by
   name) calls `ChoosePlayoutDevice` or `ChooseRecordingDevice`.
 - No native object, thread, callback or observer is added: two
-  `std::optional<uint16_t>` fields guarded by the worker thread.
-- Check: no API reads back the device that the platform module uses, so
-  there is no automated test. The evidence is a measurement of the endpoint
-  that the stream opens on (ADR-0043, amendment of 2026-12-05).
+  `std::optional<ChosenDevice>` fields guarded by the worker thread.
+- Check:
+  `given_chosen_devices_when_the_voice_engine_starts_and_stops_then_playout_opens_and_all_is_released`
+  in `crates/call-worker/src/native_volume_tests.rs` is the repeated
+  workload: three factories, an index past each list refused, a listed
+  speaker and microphone chosen by ID, the engine started (twice) and
+  stopped, playout opened on the kept choice and stopped, and the platform
+  module released. It runs only where the platform module lists devices.
+  No API reads back the device that the platform module uses, and no test
+  makes a chosen device go away. The endpoint that the stream opens on is a
+  measurement (ADR-0043, amendment of 2026-12-05).
 
 Each change is marked `PERSEPHONE PATCH (ADR-0043 amendment of 2026-12-05)`.
 

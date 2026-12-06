@@ -7,25 +7,28 @@ of 2026-12-05 to
 [ADR-0043](../adr/0043-make-audio-calls-through-matrixrtc-in-a-contained-call-worker.md)
 and [ADR-0062](../adr/0062-set-the-microphone-gain-and-automatic-level-in-calls.md).
 No full call was run. Each measurement runs the worker's audio stack in an
-ignored test outside the call AppContainer.
+ignored test outside the call AppContainer. After the review of 6 December
+2026, the ducking control and one Windows run (PB, with the device choice
+kept by its ID) were run again; those parts are labelled.
 
 **Result: the audio module did not make Windows lower other programs on the
 owner's PC. The worker's device choice was lost when the voice engine
 started, so call sound played on the communications default device (here a
 virtual mixer); with the `webrtc-sys` change it opens on the chosen device.
-On Linux, quiet speech (-40 dBFS RMS) arrived 8.4 dB louder with the
-adaptive digital gain controller, and speech at -30 dBFS about as loud as
-before.**
+On Linux, quiet speech (-40 dBFS RMS) arrived 8.4 dB louder than with the
+base build, and speech at -30 dBFS about as loud as before.**
 
 ## Source
 
 | Item | Value |
 | --- | --- |
 | Base | commit `3866b48` |
-| Change | the uncommitted working tree of 5 December: the Linux runs applied its whole `git diff` (SHA-256 `3fe35d650b3b71ffe13472820eee9b35d5c5a1880527a63b3f45184ed89f8aa8`), the Windows run PA its vendored part (SHA-256 `4732fb7ff96868c255b1b725cd26a0e96ee278b80292b7da65e4835d7f747b87`). Later changes touch only `native_volume_tests.rs` and documents; the vendored code and `session.rs` are the same as measured |
+| Change, 5 December | the uncommitted working tree: the Linux runs applied its whole `git diff` (SHA-256 `3fe35d650b3b71ffe13472820eee9b35d5c5a1880527a63b3f45184ed89f8aa8`), the Windows run PA its vendored part (SHA-256 `4732fb7ff96868c255b1b725cd26a0e96ee278b80292b7da65e4835d7f747b87`). On 6 December that part was applied to `3866b48` again: its seven code files are byte for byte the files of commit `908edd8` |
+| Change, 6 December (run PB) | commit `b0cece8` with the device choice kept by its ID: `src/adm_proxy.cpp` SHA-256 `d8a482bc880356cd705cc178d96440eba9b6fe5d93d05d74285d18430790f94f`, `include/livekit/adm_proxy.h` SHA-256 `79056235d3e0f3722771eaea1eb8cb5a38adb81849d8fe44c9c9a79f95841c2e`, the files of the commit that adds this row |
 | libwebrtc | LiveKit prebuilt `webrtc-a545de4`; source read at `webrtc-sdk/webrtc` a545de4 |
 | Rust | 1.99.1; `persephone-call-worker` debug test binary, `--locked --offline`, `-C target-feature=+crt-static` on Windows |
-| Raw output | ignored `.local/evidence/call-audio-2026-12-05/`: `windows/` (logs, the probe's source, the temporary test as a diff) and `linux/` (logs, scripts, the temporary test, the speech files) |
+| Measuring code | not committed: the temporary ignored tests `duck_measure_real_stack` (Windows) and `agc_measure_received_level` (Linux), and the Windows probe `duckprobe` (source SHA-256 `440c0468c315a60a0c091afd77bcc18bd69d64263c976d14db14f7cdf85150d3`). The probe is a crate of its own with the `windows` crate; committing it would add a dependency set that the product does not need. The method sections say what each one does, so an equivalent harness can repeat the runs |
+| Raw output | ignored `.local/evidence/` of the measuring machines: `call-audio-2026-12-05/windows/` (logs, the probe's source, the temporary test as a diff), `call-audio-2026-12-05/linux/` (logs, scripts, the temporary test, the speech files) and `call-audio-2026-12-06-control/` (the control and run PB) |
 
 ## Windows: other programs and the speaker endpoint
 
@@ -46,8 +49,12 @@ Method:
   another process and reads its level from the loopback of an endpoint in
   250 ms windows (Goertzel). Nine seconds into the test it lists the audio
   sessions of each endpoint.
-* Driver: `run.sh <tag> <DUCK_OPTOUT 0|1> [console|comms]`. `DUCK_OPTOUT=1`
-  calls the worker's `ducking::opt_out` first.
+* Driver: `run.sh <tag> <DUCK_OPTOUT 0|1> [console|comms]`: start
+  `duckprobe watch 32 <endpoint>`, wait 5 s, start the test
+  (`--ignored --exact native_volume_tests::duck_measure_real_stack
+  --nocapture`), wait 9 s, run `duckprobe sessions`. `DUCK_OPTOUT=1` calls
+  the worker's `ducking::opt_out` first. Run PB used the same steps
+  (`run_pb.sh`) with a test binary built from the PB source.
 
 Tone level (dBFS) before, while, and after the test recorded and played:
 
@@ -58,11 +65,15 @@ Tone level (dBFS) before, while, and after the test recorded and played:
 | CA | base | no | communications | -40.0 (22) | -40.0 (64) | -40.0 (33) |
 | CB | base | yes | communications | -40.0 (19) | -40.0 (65) | -40.0 (36) |
 | PA | change | no | console | -40.0 (17) | -40.0 (65) | -40.0 (38) |
+| PB (6 December) | change, ID kept | no | console | -40.0 (19) | -40.0 (64) | -40.0 (35) |
 
 * A repeat of run A varied by at most 0.02 dB.
-* Control: in an earlier probe of the same day (another build of the
-  probe, not rerun for this record), a WASAPI stream of the Communications
-  category lowered the tone by 18 dB.
+* Control, run on 6 December 2026 with the same probe build:
+  `duckprobe g`, `duckprobe p` and `duckprobe g` again, each exit 0. With
+  the probe's own speaker stream (scenario g) the other process's tone read
+  -40.0 dBFS before and after. While that stream had the Communications
+  category (scenario p), the tone read -57.8 dBFS. So the probe detects
+  ducking, here 17.8 dB. An earlier probe of 5 December had shown 18 dB.
 
 Speaker session of the test process, from the session list:
 
@@ -70,6 +81,7 @@ Speaker session of the test process, from the session list:
 | --- | --- | --- | --- |
 | A, CB | base | no session | active, volume 1.0 |
 | PA | change | active, volume 1.0 | no active session |
+| PB (6 December) | change, ID kept | active, volume 1.0 | no session |
 
 In every run the selection calls returned success. The microphone session
 was on the headset, which is both microphone defaults here; its session
@@ -81,7 +93,8 @@ Observed facts:
 * The tone kept its level in every run, with and without the opt-out.
 * At base, the speaker stream opened on the communications default although
   the console default was selected. With the change it opened on the
-  selected console default.
+  selected console default, in run PA and in run PB, which keeps the choice
+  by its ID.
 
 Inference:
 
@@ -106,10 +119,18 @@ for both.
 Method:
 
 * Input: about 26.5 s of synthetic English speech (Windows System.Speech,
-  48 kHz, mono, 16 bit), scaled to an RMS of -30.00 and -40.00 dBFS over
-  the 20 ms frames above -60 dBFS (peaks -15.94 and -26.29 dBFS). Each run
-  loads a null sink `agc_in`, makes its monitor the default source, and
-  plays the file in a loop into it.
+  48 kHz, mono, 16 bit, `SpeechSynthesizer` at rate 0 reading a fixed
+  69-word weather text), scaled to an RMS of -30.00 and -40.00 dBFS over
+  the 20 ms frames above -60 dBFS (peaks -15.94 and -26.29 dBFS): the
+  script repeats a gain step of `target - measured` 20 times.
+* Each run: `pactl load-module module-null-sink sink_name=agc_in` and
+  `sink_name=agc_out`, `pactl set-default-source agc_in.monitor`,
+  `pactl set-default-sink agc_out`, a loop of `paplay --device=agc_in
+  <file>`, then `cargo +1.99.1 test --locked -p persephone-call-worker --
+  --ignored --exact --nocapture
+  native_volume_tests::agc_measure_received_level` (with
+  `AGC_NO_RNNOISE=1` or `AGC_OFF=1` for those rows), then both modules are
+  unloaded.
 * A temporary ignored test (`agc_measure_received_level`, not committed)
   makes a factory with the platform module, recording on, playout off and
   no device chosen, sends a device microphone track with automatic gain
@@ -156,9 +177,10 @@ Inference:
 
 * The base gain of about 11 dB fits AGC1's digital compressor limit of 12 dB
   and a system microphone volume that never changes.
-* The change helps a microphone whose speech is quieter than about -30 dBFS
-  RMS. One speech file, one patched series and no input quieter than
-  -40 dBFS were measured.
+* With the change, speech at -40 dBFS RMS arrived 8.4 dB louder than with
+  the base build. Only two input levels (-30 and -40 dBFS RMS), one speech
+  file and one patched series were measured; no input quieter than
+  -40 dBFS.
 
 ## Automated checks
 
@@ -177,12 +199,31 @@ Earlier forms of the new test
 failed in 2 of 4 full runs: it read the oldest live factory, which can be
 another test's. It now checks only what holds for every factory, and then
 passed the six runs above. The ignored loopback test, which checks the
-adaptive level with a real microphone track, was not run on Windows.
+adaptive level with a real microphone track, was not run on Windows on
+5 December.
+
+Rerun on 6 December 2026, after the review, with the device choice kept by
+its ID and the loopback test corrected to move both automatic level
+switches together:
+
+| Command | Exit | Result |
+| --- | --- | --- |
+| `cargo fmt --all -- --check` | 0 | no change |
+| `cargo test --locked --offline -p persephone-call-worker` | 0 | 350 passed, 3 ignored |
+| `cargo clippy --locked --offline -p persephone-call-worker --all-targets -- -D warnings` | 0 | no warning |
+| the same test command with `-- --ignored --exact native_volume_tests::loopback_automatic_level_follows_the_request_while_the_track_is_sent --nocapture` | 0 | 1 passed: automatic gain control read inactive with both switches off, active with both on, and `agc1_digital` read `Some(false)` throughout |
+
+The new device test
+`given_chosen_devices_when_the_voice_engine_starts_and_stops_then_playout_opens_and_all_is_released`
+found 3 speakers and 3 microphones in each of its 3 rounds on this PC.
 
 ## Limits
 
 * No call between two clients was run, and nothing was judged by ear.
 * The Windows runs used the owner's devices and ran outside the call
   AppContainer. macOS was not tested.
-* No API reads back the device that the platform module uses, so no
-  automated test covers the kept device choice.
+* No API reads back the device that the platform module uses. The device
+  test checks that playout opens on the kept choice after the engine's
+  start, not on which endpoint; the endpoint comes from runs PA and PB.
+  No test makes a chosen device go away, so the fail-closed path is not
+  tested.

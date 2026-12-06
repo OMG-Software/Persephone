@@ -1,7 +1,8 @@
 //! Native lifecycle workloads for the vendored patches: the remote audio
 //! volume (ADR-0055), the hidden built-in echo canceller (ADR-0043), the
-//! microphone gain and automatic gain control (ADR-0062) and strong noise
-//! suppression with RNNoise (ADR-0074).
+//! kept device choice (ADR-0043 amendment of 2026-12-05), the microphone
+//! gain and automatic gain control (ADR-0062) and strong noise suppression
+//! with RNNoise (ADR-0074).
 //!
 //! `third_party/webrtc-sys-0.3.54/AGENTS.md` asks every new C++-reachable
 //! feature for a repeated initialize, use, disconnect or drop, and shutdown
@@ -219,6 +220,64 @@ fn platform_audio_offers_no_builtin_aec() {
             .expect("configuring audio processing");
         assert!(!audio.is_hardware_aec_available());
         drop(audio);
+    }
+}
+
+/// GIVEN a factory with the platform audio module (ADR-0043 amendment of
+/// 2026-12-05)
+/// WHEN a listed speaker and microphone are chosen by their IDs, the voice
+/// engine starts at a peer connection, which selects its own default
+/// devices, playout is initialized and stopped, the connection closes and
+/// the factory drops, three times (once with no peer connection)
+/// THEN an index past each list is refused, each listed device is taken,
+/// playout opens on the kept choice after the engine's start, and the
+/// platform module is released. A machine with no audio device has no
+/// platform module or no device to check. No sound is played or recorded.
+#[test]
+fn given_chosen_devices_when_the_voice_engine_starts_and_stops_then_playout_opens_and_all_is_released()
+ {
+    for round in 0..3 {
+        let factory = PeerConnectionFactory::default();
+        if !factory.acquire_platform_adm() {
+            return;
+        }
+        let speakers = u16::try_from(factory.playout_devices()).unwrap_or(0);
+        let microphones = u16::try_from(factory.recording_devices()).unwrap_or(0);
+        eprintln!("DEVICE CHOICE round {round}: {speakers} speakers, {microphones} microphones");
+        // A device with no ID is never chosen.
+        assert!(!factory.set_playout_device(speakers));
+        assert!(!factory.set_recording_device(microphones));
+        if let Some(last) = microphones.checked_sub(1) {
+            let id = factory.recording_device_guid(last);
+            assert!(
+                factory.set_recording_device_by_guid(&id),
+                "microphone {last}"
+            );
+        }
+        let speaker = speakers.checked_sub(1);
+        if let Some(last) = speaker {
+            let id = factory.playout_device_guid(last);
+            assert!(factory.set_playout_device_by_guid(&id), "speaker {last}");
+        }
+        // Partial start: a choice and no peer connection.
+        if round != 1 {
+            let peer = factory
+                .create_peer_connection(RtcConfiguration::default())
+                .expect("peer connection");
+            if speaker.is_some() {
+                factory.set_adm_playout_enabled(true);
+                // The chosen speaker is found again by its ID and opened,
+                // not refused, after the engine selected its default.
+                assert!(factory.init_playout(), "round {round}");
+                assert!(factory.playout_is_initialized());
+                assert!(factory.stop_playout());
+                factory.set_adm_playout_enabled(false);
+            }
+            peer.close();
+        }
+        factory.release_platform_adm();
+        assert_eq!(factory.platform_adm_ref_count(), 0);
+        drop(factory);
     }
 }
 
@@ -539,14 +598,22 @@ fn loopback_automatic_level_follows_the_request_while_the_track_is_sent() {
             sent.recording,
             "the device module reports capture: {sent:?}"
         );
+        // The automatic level moves both switches together, as the worker's
+        // `apply_microphone` does: AGC2 alone keeps automatic gain control
+        // active.
         assert!(track.set_auto_gain_control(false));
+        assert!(capture_processing::set_adaptive_level(false));
         tokio::time::sleep(Duration::from_millis(300)).await;
         let off = report("automatic level off");
         assert_eq!(off.auto_gain_control.active, Some(false), "{off:?}");
+        assert_eq!(off.adaptive_level, Some(false), "{off:?}");
         assert!(track.set_auto_gain_control(true));
+        assert!(capture_processing::set_adaptive_level(true));
         tokio::time::sleep(Duration::from_millis(300)).await;
         let on = report("automatic level on again");
         assert_eq!(on.auto_gain_control.active, Some(true), "{on:?}");
+        assert_eq!(on.adaptive_level, Some(true), "{on:?}");
+        assert_eq!(on.agc1_digital, Some(false), "{on:?}");
         assert!(capture_processing::set_capture_gain_percent(250));
         tokio::time::sleep(Duration::from_millis(300)).await;
         let loud = report("gain 250");
@@ -559,10 +626,12 @@ fn loopback_automatic_level_follows_the_request_while_the_track_is_sent() {
         // A later automatic level change makes the voice engine read and
         // write the configuration again: the gain must survive it.
         assert!(track.set_auto_gain_control(false));
+        assert!(capture_processing::set_adaptive_level(false));
         tokio::time::sleep(Duration::from_millis(300)).await;
         let kept = report("gain 250, automatic level off");
         assert_eq!(kept.gain_percent, Some(250), "{kept:?}");
         assert_eq!(kept.auto_gain_control.active, Some(false), "{kept:?}");
+        assert_eq!(kept.adaptive_level, Some(false), "{kept:?}");
         assert!(capture_processing::set_capture_gain_percent(100));
         // Strong noise suppression (ADR-0074).
         capture_processing::set_strong_noise_suppression(true);

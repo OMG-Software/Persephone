@@ -351,9 +351,9 @@ Consequences:
   change (9.6 dB with RNNoise off). Speech at -30 dBFS RMS arrived 1.2 dB
   quieter. After the change both inputs arrived within 1.2 dB of each
   other. Before it, the level followed the input, about 11 dB above the
-  level with the automatic level off. So the change raises speech that is
-  quieter than about -30 dBFS RMS at the microphone, and does not make
-  louder speech louder.
+  level with the automatic level off. So, at the two input levels
+  measured, the change raised speech at -40 dBFS RMS and did not make
+  speech at -30 dBFS RMS louder.
 * Not measured yet: Windows and macOS, input quieter than -40 dBFS, peaks
   and clipping, and a call between two clients by ear.
 

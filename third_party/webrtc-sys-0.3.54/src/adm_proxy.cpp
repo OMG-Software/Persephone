@@ -288,7 +288,9 @@ void AdmProxy::SwitchPlayoutMode() {
     if (synthetic_adm_) {
       synthetic_adm_->StopPlayout();
     }
-    if (platform_adm_) {
+    // PERSEPHONE PATCH (ADR-0043 amendment of 2026-12-05): a chosen device
+    // that is gone starts no platform stream (fail closed).
+    if (platform_adm_ && SelectChosenPlayoutDevice()) {
       platform_adm_->InitPlayout();
       platform_adm_->StartPlayout();
     }
@@ -311,9 +313,13 @@ void AdmProxy::SwitchRecordingAdm() {
 
   // Start if new ADM supports recording
   auto* adm = RecordingAdm();
+  // PERSEPHONE PATCH (ADR-0043 amendment of 2026-12-05): a chosen device
+  // that is gone starts no platform stream (fail closed).
   if (adm) {
-    adm->InitRecording();
-    adm->StartRecording();
+    if (SelectChosenRecordingDevice()) {
+      adm->InitRecording();
+      adm->StartRecording();
+    }
   } else {
     recording_ = false;
   }
@@ -411,43 +417,110 @@ int32_t AdmProxy::RecordingDeviceName(uint16_t index,
 }
 
 // PERSEPHONE PATCH (ADR-0043 amendment of 2026-12-05): the voice engine
-// selects its default device through these four setters each time it starts
-// (`adm_helpers::Init`). A device that the application chose comes first.
+// selects its default device through the four setters below each time it
+// starts (`adm_helpers::Init`). A device that the application chose is kept
+// by its ID, found again before each platform stream starts, and never
+// replaced by another device.
+std::string AdmProxy::PlatformPlayoutDeviceId(uint16_t index) {
+  char name[webrtc::kAdmMaxDeviceNameSize] = {0};
+  char guid[webrtc::kAdmMaxGuidSize] = {0};
+  if (!platform_adm_ || platform_adm_->PlayoutDeviceName(index, name, guid) != 0) {
+    return std::string();
+  }
+  name[webrtc::kAdmMaxDeviceNameSize - 1] = '\0';
+  guid[webrtc::kAdmMaxGuidSize - 1] = '\0';
+  return std::string(guid[0] != '\0' ? guid : name);
+}
+
+std::string AdmProxy::PlatformRecordingDeviceId(uint16_t index) {
+  char name[webrtc::kAdmMaxDeviceNameSize] = {0};
+  char guid[webrtc::kAdmMaxGuidSize] = {0};
+  if (!platform_adm_ ||
+      platform_adm_->RecordingDeviceName(index, name, guid) != 0) {
+    return std::string();
+  }
+  name[webrtc::kAdmMaxDeviceNameSize - 1] = '\0';
+  guid[webrtc::kAdmMaxGuidSize - 1] = '\0';
+  return std::string(guid[0] != '\0' ? guid : name);
+}
+
 bool AdmProxy::SelectChosenPlayoutDevice() {
   if (!chosen_playout_device_) {
+    return true;
+  }
+  if (!platform_adm_) {
     return false;
   }
-  if (platform_adm_ &&
-      platform_adm_->SetPlayoutDevice(*chosen_playout_device_) != 0) {
-    RTC_LOG(LS_WARNING) << "AdmProxy: the chosen playout device was refused; "
-                           "the requested one applies";
+  if (platform_adm_->PlayoutIsInitialized()) {
+    return true;
+  }
+  // The index where the device was last found comes first, so two devices
+  // with the same name keep their order. PlayoutDevices() reads the list
+  // again.
+  const int16_t count = platform_adm_->PlayoutDevices();
+  std::optional<uint16_t> found;
+  const uint16_t last = chosen_playout_device_->index;
+  if (last < count &&
+      PlatformPlayoutDeviceId(last) == chosen_playout_device_->id) {
+    found = last;
+  }
+  for (int16_t i = 0; !found && i < count; ++i) {
+    if (PlatformPlayoutDeviceId(i) == chosen_playout_device_->id) {
+      found = static_cast<uint16_t>(i);
+    }
+  }
+  if (!found || platform_adm_->SetPlayoutDevice(*found) != 0) {
+    RTC_LOG(LS_WARNING) << "AdmProxy: the chosen playout device is gone or "
+                           "refused; playout does not start";
     return false;
   }
-  selected_playout_device_ = DeviceSelection(*chosen_playout_device_);
+  chosen_playout_device_->index = *found;
+  selected_playout_device_ = DeviceSelection(*found);
   return true;
 }
 
 bool AdmProxy::SelectChosenRecordingDevice() {
   if (!chosen_recording_device_) {
+    return true;
+  }
+  if (!platform_adm_) {
     return false;
   }
-  if (platform_adm_ &&
-      platform_adm_->SetRecordingDevice(*chosen_recording_device_) != 0) {
-    RTC_LOG(LS_WARNING) << "AdmProxy: the chosen recording device was "
-                           "refused; the requested one applies";
+  if (platform_adm_->RecordingIsInitialized()) {
+    return true;
+  }
+  const int16_t count = platform_adm_->RecordingDevices();
+  std::optional<uint16_t> found;
+  const uint16_t last = chosen_recording_device_->index;
+  if (last < count &&
+      PlatformRecordingDeviceId(last) == chosen_recording_device_->id) {
+    found = last;
+  }
+  for (int16_t i = 0; !found && i < count; ++i) {
+    if (PlatformRecordingDeviceId(i) == chosen_recording_device_->id) {
+      found = static_cast<uint16_t>(i);
+    }
+  }
+  if (!found || platform_adm_->SetRecordingDevice(*found) != 0) {
+    RTC_LOG(LS_WARNING) << "AdmProxy: the chosen recording device is gone or "
+                           "refused; recording does not start";
     return false;
   }
-  selected_recording_device_ = DeviceSelection(*chosen_recording_device_);
+  chosen_recording_device_->index = *found;
+  selected_recording_device_ = DeviceSelection(*found);
   return true;
 }
 
 int32_t AdmProxy::ChoosePlayoutDevice(uint16_t index) {
   return RunOnWorker([this, index] {
     RTC_DCHECK_RUN_ON(worker_thread_);
-    const int32_t result =
-        platform_adm_ ? platform_adm_->SetPlayoutDevice(index) : 0;
+    std::string id = PlatformPlayoutDeviceId(index);
+    if (id.empty()) {
+      return -1;
+    }
+    const int32_t result = platform_adm_->SetPlayoutDevice(index);
     if (result == 0) {
-      chosen_playout_device_ = index;
+      chosen_playout_device_ = ChosenDevice{index, std::move(id)};
       selected_playout_device_ = DeviceSelection(index);
     }
     return result;
@@ -457,20 +530,28 @@ int32_t AdmProxy::ChoosePlayoutDevice(uint16_t index) {
 int32_t AdmProxy::ChooseRecordingDevice(uint16_t index) {
   return RunOnWorker([this, index] {
     RTC_DCHECK_RUN_ON(worker_thread_);
-    const int32_t result =
-        platform_adm_ ? platform_adm_->SetRecordingDevice(index) : 0;
+    std::string id = PlatformRecordingDeviceId(index);
+    if (id.empty()) {
+      return -1;
+    }
+    const int32_t result = platform_adm_->SetRecordingDevice(index);
     if (result == 0) {
-      chosen_recording_device_ = index;
+      chosen_recording_device_ = ChosenDevice{index, std::move(id)};
       selected_recording_device_ = DeviceSelection(index);
     }
     return result;
   });
 }
 
+// After a choice, these setters ignore the engine's default and answer 0,
+// so `adm_helpers::Init` goes on to the other device. A chosen device that
+// is gone is refused when its stream would start (InitPlayout,
+// InitRecording and the mode switches).
 int32_t AdmProxy::SetPlayoutDevice(uint16_t index) {
   return RunOnWorker([this, index] {
     RTC_DCHECK_RUN_ON(worker_thread_);
-    if (SelectChosenPlayoutDevice()) {
+    if (chosen_playout_device_) {
+      SelectChosenPlayoutDevice();
       return 0;
     }
     selected_playout_device_ = DeviceSelection(index);
@@ -484,7 +565,8 @@ int32_t AdmProxy::SetPlayoutDevice(uint16_t index) {
 int32_t AdmProxy::SetPlayoutDevice(WindowsDeviceType device) {
   return RunOnWorker([this, device] {
     RTC_DCHECK_RUN_ON(worker_thread_);
-    if (SelectChosenPlayoutDevice()) {
+    if (chosen_playout_device_) {
+      SelectChosenPlayoutDevice();
       return 0;
     }
     selected_playout_device_ = DeviceSelection(device);
@@ -498,7 +580,8 @@ int32_t AdmProxy::SetPlayoutDevice(WindowsDeviceType device) {
 int32_t AdmProxy::SetRecordingDevice(uint16_t index) {
   return RunOnWorker([this, index] {
     RTC_DCHECK_RUN_ON(worker_thread_);
-    if (SelectChosenRecordingDevice()) {
+    if (chosen_recording_device_) {
+      SelectChosenRecordingDevice();
       return 0;
     }
     selected_recording_device_ = DeviceSelection(index);
@@ -512,7 +595,8 @@ int32_t AdmProxy::SetRecordingDevice(uint16_t index) {
 int32_t AdmProxy::SetRecordingDevice(WindowsDeviceType device) {
   return RunOnWorker([this, device] {
     RTC_DCHECK_RUN_ON(worker_thread_);
-    if (SelectChosenRecordingDevice()) {
+    if (chosen_recording_device_) {
+      SelectChosenRecordingDevice();
       return 0;
     }
     selected_recording_device_ = DeviceSelection(device);
@@ -538,6 +622,10 @@ int32_t AdmProxy::InitPlayout() {
   return RunOnWorker([this] {
     RTC_DCHECK_RUN_ON(worker_thread_);
     if (IsPlatformPlayoutActive()) {
+      // PERSEPHONE PATCH (ADR-0043 amendment of 2026-12-05): fail closed.
+      if (!SelectChosenPlayoutDevice()) {
+        return -1;
+      }
       return platform_adm_->InitPlayout();
     }
     // Synthetic mode
@@ -578,6 +666,10 @@ int32_t AdmProxy::InitRecording() {
       // Recording not available (no platform ADM or recording disabled)
       // Return success to avoid breaking WebRTC's initialization flow
       return 0;
+    }
+    // PERSEPHONE PATCH (ADR-0043 amendment of 2026-12-05): fail closed.
+    if (!SelectChosenRecordingDevice()) {
+      return -1;
     }
     return adm->InitRecording();
   });

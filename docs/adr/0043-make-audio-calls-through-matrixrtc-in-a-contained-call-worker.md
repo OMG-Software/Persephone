@@ -382,12 +382,13 @@ Facts:
   AppContainer, not a full call): a 1499 Hz tone at -40 dBFS from another
   process kept its level within 0.02 dB while the module recorded and
   played. This held on the console and the communications default
-  speaker, with and without the ducking opt-out. In an earlier probe of the
-  same day, a WASAPI stream of the Communications category lowered a tone
-  from another process by 18 dB, so the method detects ducking. So the
-  call's audio module did not make Windows lower other programs on this
-  PC. The report of quieter programs is not
-  reproduced.
+  speaker, with and without the ducking opt-out. On 6 December 2026, with
+  the same probe build, a WASAPI stream of the Communications category
+  lowered the other process's tone from -40.0 to -57.8 dBFS (17.8 dB), and
+  the tone stayed at -40.0 dBFS before and after without that category.
+  So the method detects ducking, and the call's audio module did not make
+  Windows lower other programs on this PC. The report of quieter programs
+  is not reproduced.
 * In the same run, the worker's selection of the console default speaker
   returned success, but the speaker stream opened on the communications
   default, a virtual mixer.
@@ -406,10 +407,27 @@ Facts:
 Decision:
 
 * `webrtc-sys` (`AdmProxy`): a selection through `AudioDeviceController`,
-  which `PlatformAudio` uses, is the application's choice. The ADM setters
-  that the engine calls select the chosen device in place of their
-  argument. If the platform module refuses the chosen device, the argument
-  applies, as before. The worker does not change.
+  which `PlatformAudio` uses, is the application's choice. The proxy keeps
+  it by the device's ID (its GUID, else its name), which it reads when the
+  device is chosen, not by its list index. After a choice, the ADM setters
+  that the engine calls ignore their argument. Before each platform stream
+  starts (`InitPlayout`, `InitRecording`, and the switches between the
+  platform and the synthetic module), the proxy finds the ID in the current
+  list and selects that device.
+* The choice fails closed, as the rule above for a chosen device that is
+  not connected requires. If the chosen device is gone, or the platform
+  module refuses it, the stream does not start: the proxy never uses the
+  engine's default or the device that now has the old index. This applies
+  from the choice to the end of the call. The worker is not told, so the
+  call has no sound in that direction, as for a lost device. A choice also
+  fails when the device's ID cannot be read; the earlier choice then
+  stays, and the join's choice fails with `DeviceNotFound`.
+* On Linux, a `pulse:` choice opens through the sound server name
+  (ADR-0049), and with no choice the worker reads no default. In both
+  cases the worker makes no choice through the proxy, and libwebrtc's
+  default stream goes where it went before. Only a choice from libwebrtc's
+  own list (`index:` IDs) goes through the proxy there.
+* The worker does not change.
 * The ducking opt-out of the amendment of 2026-12-03 stays.
 
 Consequences:
@@ -421,8 +439,12 @@ Consequences:
   it.
 * Measured after the change, in the same ignored test: the speaker stream
   opened on the console default speaker, not on the communications default.
-  Not measured yet: a full call in the AppContainer, and a chosen device on
-  Linux and macOS.
+  On 6 December 2026 the same run with the choice kept by its ID gave the
+  same result (run PB). A unit test chooses a listed speaker and microphone
+  by their IDs in three rounds, starts and stops the voice engine in two of
+  them, and opens playout after each start. No test makes a chosen device
+  go away, so the fail-closed path is not tested. Not measured yet: a full call in the AppContainer, and a
+  chosen device on macOS.
 * The report of quieter programs stays open. A next step needs which
   programs got quieter, on which system, and the Windows Sound >
   Communications setting.

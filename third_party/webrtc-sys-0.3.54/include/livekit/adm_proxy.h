@@ -17,6 +17,7 @@
 #pragma once
 
 #include <optional>
+#include <string>
 #include <utility>
 #include <variant>
 
@@ -171,10 +172,15 @@ class AdmProxy : public webrtc::AudioDeviceModule {
   // application chooses, through AudioDeviceController. The voice engine
   // selects its own default each time it starts (`adm_helpers::Init`: the
   // default communications device on Windows, index 0 elsewhere), through
-  // the four setters above. After a choice that the platform module took,
-  // those setters select the chosen device in place of the engine's default,
-  // so the choice survives the engine's start. If the platform module then
-  // refuses the chosen device, the engine's own selection applies.
+  // the four setters above. A choice is kept by the device's ID (its GUID,
+  // else its name), read when it is chosen, so a change of the device list
+  // never moves it to another device. After a choice, those setters ignore
+  // the engine's default. The chosen device is found again by its ID before
+  // each platform stream starts. If it is gone, or the platform module
+  // refuses it, the stream does not start: no other device is used in its
+  // place (fail closed). A choice fails, and the earlier one stays, when the
+  // platform module is not there, the ID cannot be read, or the module
+  // refuses the device.
   int32_t ChoosePlayoutDevice(uint16_t index);
   int32_t ChooseRecordingDevice(uint16_t index);
 
@@ -268,11 +274,19 @@ class AdmProxy : public webrtc::AudioDeviceModule {
   // (ref_count > 0 && playout_enabled)
   bool IsPlatformPlayoutActive() const RTC_RUN_ON(worker_thread_);
 
-  // PERSEPHONE PATCH (ADR-0043 amendment of 2026-12-05): selects the chosen
-  // device in place of the one the caller asks for. False when no device
-  // was chosen, or when the platform module refuses it.
+  // PERSEPHONE PATCH (ADR-0043 amendment of 2026-12-05): finds the chosen
+  // device by its ID in the platform module's current list and selects it.
+  // True when no device was chosen, when the platform stream is already
+  // initialized (it was opened through this check), or when the chosen
+  // device is selected. False when it is gone or refused: the caller must
+  // not start the platform stream.
   bool SelectChosenPlayoutDevice() RTC_RUN_ON(worker_thread_);
   bool SelectChosenRecordingDevice() RTC_RUN_ON(worker_thread_);
+  // The ID of the platform device at `index`: its GUID, else its name.
+  // Empty when the module cannot name the device.
+  std::string PlatformPlayoutDeviceId(uint16_t index) RTC_RUN_ON(worker_thread_);
+  std::string PlatformRecordingDeviceId(uint16_t index)
+      RTC_RUN_ON(worker_thread_);
 
   // Returns the ADM to use for recording operations.
   // Platform ADM when recording is enabled (ref_count > 0 && recording_enabled),
@@ -338,9 +352,14 @@ class AdmProxy : public webrtc::AudioDeviceModule {
       RTC_GUARDED_BY(worker_thread_);
   // PERSEPHONE PATCH (ADR-0043 amendment of 2026-12-05): the last device
   // chosen through ChoosePlayoutDevice/ChooseRecordingDevice that the
-  // platform module took, or that waits for it.
-  std::optional<uint16_t> chosen_playout_device_ RTC_GUARDED_BY(worker_thread_);
-  std::optional<uint16_t> chosen_recording_device_
+  // platform module took: its ID, and its index when it was last found.
+  struct ChosenDevice {
+    uint16_t index;
+    std::string id;
+  };
+  std::optional<ChosenDevice> chosen_playout_device_
+      RTC_GUARDED_BY(worker_thread_);
+  std::optional<ChosenDevice> chosen_recording_device_
       RTC_GUARDED_BY(worker_thread_);
 
   // Observer registered before the Platform ADM exists, stored for the same
