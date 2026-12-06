@@ -27,7 +27,7 @@ base build, and speech at -30 dBFS about as loud as before.**
 | Change, 6 December (run PB) | commit `b0cece8` with the device choice kept by its ID: `src/adm_proxy.cpp` SHA-256 `d8a482bc880356cd705cc178d96440eba9b6fe5d93d05d74285d18430790f94f`, `include/livekit/adm_proxy.h` SHA-256 `79056235d3e0f3722771eaea1eb8cb5a38adb81849d8fe44c9c9a79f95841c2e`, the files of commit `d0a95b2`. The later rule for an ID that two devices share was checked by the tests below, not by another run on devices |
 | libwebrtc | LiveKit prebuilt `webrtc-a545de4`; source read at `webrtc-sdk/webrtc` a545de4 |
 | Rust | 1.99.1; `persephone-call-worker` debug test binary, `--locked --offline`, `-C target-feature=+crt-static` on Windows |
-| Measuring code | kept in [call-audio-level/](call-audio-level/linux/measure.sh) as records of the runs, not as maintained tools. Windows: [`duckprobe`](call-audio-level/windows/duckprobe/src/main.rs) (its own crate and lock file, not a workspace member; stored with LF line ends, the built source had CRLF, SHA-256 `440c0468c315a60a0c091afd77bcc18bd69d64263c976d14db14f7cdf85150d3`), `measuring-test.diff` (the temporary test `duck_measure_real_stack`; it applies to `3866b48`, `908edd8` and `d0a95b2`), `run.sh` (the driver, with the machine's paths replaced by variables; corrected after the runs, see the second correction below) and `an.py` (the before, during and after table). Linux: `agc_measure_received_level.rs` (the temporary test, which `build.sh` appends to `native_volume_tests.rs`), `env.sh`, `build.sh`, `measure.sh` and `calib.sh` (these three corrected after the runs, `measure.sh` and `calib.sh` three times; see the corrections below), `gen.ps1` (the speech text), `scale.py` (the level scaling) and `measured-change.diff` (the whole diff of 5 December: 29 empty context lines lost their trailing space, which `git apply` reads the same; it applies to `3866b48`; SHA-256 of the original `3fe35d650b3b71ffe13472820eee9b35d5c5a1880527a63b3f45184ed89f8aa8`) |
+| Measuring code | kept in [call-audio-level/](call-audio-level/linux/measure.sh) as records of the runs, not as maintained tools. Windows: [`duckprobe`](call-audio-level/windows/duckprobe/src/main.rs) (its own crate and lock file, not a workspace member; stored with LF line ends, the built source had CRLF, SHA-256 `440c0468c315a60a0c091afd77bcc18bd69d64263c976d14db14f7cdf85150d3`), `measuring-test.diff` (the temporary test `duck_measure_real_stack`; it applies to `3866b48`, `908edd8` and `d0a95b2`), `run.sh` (the driver, with the machine's paths replaced by variables; corrected after the runs, see the second correction below) and `an.py` (the before, during and after table). Linux: `agc_measure_received_level.rs` (the temporary test, which `build.sh` appends to `native_volume_tests.rs`), `env.sh`, `build.sh`, `measure.sh` and `calib.sh` (these three corrected after the runs, `measure.sh` three times and `calib.sh` four times; see the corrections below), `gen.ps1` (the speech text), `scale.py` (the level scaling) and `measured-change.diff` (the whole diff of 5 December: 29 empty context lines lost their trailing space, which `git apply` reads the same; it applies to `3866b48`; SHA-256 of the original `3fe35d650b3b71ffe13472820eee9b35d5c5a1880527a63b3f45184ed89f8aa8`) |
 | Raw output | ignored `.local/evidence/` of the measuring machines: `call-audio-2026-12-05/windows/` (logs, the probe's source, the temporary test as a diff), `call-audio-2026-12-05/linux/` (logs, scripts, the temporary test, the speech files) and `call-audio-2026-12-06-control/` (the control and run PB) |
 
 ## Windows: other programs and the speaker endpoint
@@ -498,6 +498,30 @@ stub test that takes 20.5 s (`vm-fixtest4.sh`, output in
 After every case no test `paplay`, stub test, `parec` or test sink was
 left, and the saved defaults were `auto_null`. A test that runs past
 300 s was not tried.
+
+Fourth correction of 6 December 2026, after the review of commit
+`3fccbaf` (`calib.sh` only; no measurement was rerun): `calib.sh` ignored
+the status of the capture, so a `parec` that wrote enough data and then
+failed gave `CALIB_DONE`. A capture that works ends only by its 12 s
+timeout, with status 124. Now any other status fails the calibration
+(`CAPTURE_FAILED`, exit 3). As committed at `3fccbaf`: SHA-256
+`25cf5dbdf520989c158e61a85ab00e040e1ecc4fa04b2799931eeaf664573c09`.
+Corrected: SHA-256
+`5b6794e60c9f9cdaced9fef68a09cff0aaa360b44b3d7f04e99b2253a91c8fd3`.
+
+Check on the Linux test VM, with a stub `parec` that writes 1000000 bytes
+of noise and then exits (`vm-fixtest5.sh`, output in
+`vm-script-test-5.log`, both in the ignored
+`call-audio-2026-12-06-control/`):
+
+| Case | As committed at `3fccbaf` | Corrected |
+| --- | --- | --- |
+| the real `parec` | `CALIB_DONE`, exit 0 (active RMS -29.3 and -39.4 dBFS) | the same |
+| stub `parec` exits 1 | `CALIB_DONE`, exit 0, a level of -4.8 dBFS from the noise | exit 3, `CAPTURE_FAILED`, status 1 |
+| stub `parec` exits 0 before the timeout | `CALIB_DONE`, exit 0, -4.8 dBFS | exit 3, `CAPTURE_FAILED`, status 0 |
+
+After every case no test `paplay`, `parec` or test sink was left, and the
+saved defaults were `auto_null`.
 
 ## Limits
 

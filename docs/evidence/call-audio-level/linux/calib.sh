@@ -8,6 +8,8 @@
 # it stops when paplay fails and rejects a capture made while it failed.
 # Corrected a third time on 6 December 2026, after the review of commit
 # 2ef8f15: it stops the capture as soon as paplay fails.
+# Corrected a fourth time on 6 December 2026, after the review of commit
+# 3fccbaf: it fails a capture that did not end by its timeout.
 export XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}
 pactl info >/dev/null 2>&1 || { systemctl --user start pipewire pipewire-pulse wireplumber; sleep 3; }
 old_source=$(pactl get-default-source) || { echo NO_DEFAULTS; exit 3; }
@@ -65,13 +67,15 @@ for wav in speech_30.wav speech_40.wav; do
   sleep 2
   # A loop that has stopped already could not play the file.
   kill -0 "$loop" 2>/dev/null || exit 3
-  # timeout stops parec, so its status is 124; the size is checked instead:
-  # at least 10 s of 16-bit mono at 48 kHz. A playback failure stops the
+  # A capture that works ends only by the timeout, so its status is 124;
+  # any other status is a failed capture. The size is checked too: at
+  # least 10 s of 16-bit mono at 48 kHz. A playback failure stops the
   # capture, and cleanup then fails with PLAYBACK_FAILED.
   timeout 12 parec --device=agc_in.monitor --channels=1 --format=s16le --rate=48000 > "$raw" &
   step=$!
-  wait_step "$step"; step=
+  wait_step "$step"; rc=$?; step=
   cleanup || exit 3
+  [ "$rc" -eq 124 ] || { echo "CAPTURE_FAILED $wav status=$rc"; exit 3; }
   size=$(stat -c %s "$raw") && [ "$size" -ge 960000 ] || { echo "CAPTURE_SHORT $wav ${size:-0} bytes"; exit 3; }
   python3 - "$raw" "$wav" <<'PY' || { echo "CALC_FAILED $wav"; exit 3; }
 import sys,array,math
