@@ -316,6 +316,26 @@ exited 3 (`CALC_FAILED`). No test process or test sink was left. The runs
 of 5 December had left the VM's saved defaults on `agc_out` and `agc_in`;
 the check set them back to `auto_null`.
 
+Third check on 6 December 2026, after the review of commit `335f4e6`: the
+device test exercised playout only. A new ignored test,
+`given_a_chosen_microphone_when_the_voice_engine_starts_then_recording_opens_on_it`,
+chooses the last listed microphone by its GUID, starts the voice engine
+and initializes, starts and stops recording, three times. It is ignored
+because it opens the microphone. Run on the owner's Windows PC
+(`native_volume_tests.rs` SHA-256
+`87db8d6bcb2af2da021f919b7975ba768c3946c2ba40e70a46ebe5257b0dc443`):
+
+| Command | Exit | Result |
+| --- | --- | --- |
+| `cargo fmt --all -- --check` | 0 | no change |
+| the test command with `-- --ignored --exact native_volume_tests::given_a_chosen_microphone_when_the_voice_engine_starts_then_recording_opens_on_it --nocapture` | 0 | 1 passed; recording opened in each of 3 rounds, 3 microphones listed |
+| the test command | 0 | 351 passed, 4 ignored |
+| the clippy command | 0 | no warning |
+
+No API reads back which endpoint recording opened on, and no negative
+control was run for this test; the fake-module test checks that a gone,
+refused or replaced microphone opens nothing.
+
 ## Limits
 
 * No call between two clients was run, and nothing was judged by ear.

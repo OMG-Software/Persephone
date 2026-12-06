@@ -295,6 +295,59 @@ fn given_chosen_devices_when_the_voice_engine_starts_and_stops_then_playout_open
     }
 }
 
+/// GIVEN a factory with the platform audio module and a listed microphone
+/// with a GUID (ADR-0043 amendment of 2026-12-05)
+/// WHEN that microphone is chosen by its ID, the voice engine starts at a
+/// peer connection, which selects its own default devices, and recording is
+/// initialized, started and stopped at once, three times
+/// THEN recording opens on the kept choice after the engine's start, and the
+/// platform module is released. Which endpoint opened is not read back (no
+/// API gives it); the fake-module test checks that a gone, refused or
+/// replaced microphone opens nothing.
+///
+/// Run by choice, as it opens the microphone and records for a moment
+/// (a default-run test must not: on macOS a permission request ends a test
+/// process outside an app bundle): `cargo test --locked -p
+/// persephone-call-worker -- --ignored chosen_microphone`. A machine with
+/// no microphone with a GUID (Linux) checks nothing.
+#[test]
+#[ignore = "records from the microphone"]
+fn given_a_chosen_microphone_when_the_voice_engine_starts_then_recording_opens_on_it() {
+    let _native = native_tests();
+    for round in 0..3 {
+        let factory = PeerConnectionFactory::default();
+        if !factory.acquire_platform_adm() {
+            return;
+        }
+        let microphones = u16::try_from(factory.recording_devices()).unwrap_or(0);
+        let id = microphones
+            .checked_sub(1)
+            .map(|last| factory.recording_device_guid(last))
+            .filter(|id| !id.starts_with("index:"));
+        let Some(id) = id else {
+            factory.release_platform_adm();
+            return;
+        };
+        assert!(factory.set_recording_device_by_guid(&id), "round {round}");
+        let peer = factory
+            .create_peer_connection(RtcConfiguration::default())
+            .expect("peer connection");
+        factory.set_adm_recording_enabled(true);
+        // The chosen microphone is found again by its ID and opened, not
+        // refused, after the engine selected its default.
+        assert!(factory.init_recording(), "round {round}");
+        assert!(factory.recording_is_initialized());
+        assert!(factory.start_recording(), "round {round}");
+        assert!(factory.stop_recording());
+        eprintln!("CHOSEN MICROPHONE round {round}: recording opened, of {microphones}");
+        factory.set_adm_recording_enabled(false);
+        peer.close();
+        factory.release_platform_adm();
+        assert_eq!(factory.platform_adm_ref_count(), 0);
+        drop(factory);
+    }
+}
+
 /// GIVEN the audio device module proxy with a fake platform module whose
 /// device list changes (ADR-0043 amendment of 2026-12-05)
 /// WHEN a chosen speaker and microphone are removed before the voice engine

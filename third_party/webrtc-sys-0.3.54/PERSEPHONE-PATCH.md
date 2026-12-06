@@ -117,9 +117,14 @@ Each change is marked `PERSEPHONE PATCH (ADR-0043)`.
   past each list refused, a listed speaker and microphone chosen by ID (a
   device with no GUID refused), the engine started (twice) and stopped,
   playout opened on the kept choice and stopped, and the platform module
-  released. It runs only where the platform module lists devices. The
-  tests of that file run one at a time (`native_tests`), so no test counts
-  another test's native objects. No API reads back the device that the
+  released. It runs only where the platform module lists devices.
+  `given_a_chosen_microphone_when_the_voice_engine_starts_then_recording_opens_on_it`
+  is the same workload for recording (chosen by ID, the engine started,
+  recording initialized, started and stopped). It is ignored, because it
+  opens the microphone; run it by choice with
+  `-- --ignored chosen_microphone`. The tests of that file run one at a
+  time (`native_tests`), so no test counts another test's native objects.
+  No API reads back the device that the
   real platform module uses: the endpoint that the stream opens on is a
   measurement (ADR-0043, amendment of 2026-12-05).
 
