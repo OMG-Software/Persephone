@@ -677,6 +677,9 @@ Logs `fix4-*.log` and `control3-*.log` are in the ignored
 Two cases were added to the fake-module check. In
 `ListChangesDuringTheInit` a device comes while the module opens a stream: with one change the chosen
 device opens, and with a change at each init nothing stays open or starts.
+(Clarified after the review of `3ae3372`, see the fifth rerun: each of
+those inits opens the device at the old index, and the proxy stops it
+before any start.)
 In `SecondDeviceGetsTheChosenGuid` a second device gets the chosen GUID
 during a selection or an init: nothing is chosen and nothing stays open,
 also when the module opened the chosen device itself, and the chosen
@@ -706,6 +709,80 @@ restored after it (same SHA-256 as above):
 
 The controls of the third rerun and of its correction ran on the earlier
 source, before the check after the init.
+
+Fifth rerun on 6 December 2026, after the review of commit `3ae3372`
+(device choice only; no measurement was rerun). One clarification, one
+correction of ADR-0043 and one code change:
+
+* Clarification of the fourth rerun: "nothing stays open or starts" is the
+  state at the end of the case. When the list changes during an init,
+  that init has already opened a stream on the device at the old index:
+  `InitPlayout` and `InitRecording` call `IAudioClient::Initialize` on it
+  (`webrtc-sdk/webrtc` a545de4, `audio_device_core_win.cc` lines 1966 and
+  2253). They do not start it: the module calls `Start` on the audio
+  client only in `DoRenderThread` and `DoCaptureThread` (lines 2751 and
+  3161), which `StartPlayout` and `StartRecording` begin. The proxy stops
+  a stream that fails the check before `InitPlatformPlayout` or
+  `InitPlatformRecording` returns, and the module refuses `StartPlayout`
+  and `StartRecording` for a stream that is not initialized (lines 2478
+  and 2326), so no sound plays or is recorded on that device. In the
+  fake check, each such init opens the other device, and the case checks
+  the state at its end. Whether Windows shows the other device as in use
+  during that open (for example its microphone indicator) was not
+  measured. ADR-0043 and the patch notes now say this.
+* Correction of ADR-0043: a Consequences sentence could be read as call
+  sound moving to the communications device. With no choice the call uses
+  the console default; a user who wants the communications device chooses
+  it.
+* `set_playout_device_by_guid` and `set_recording_device_by_guid`
+  (`third_party/webrtc-sys-0.3.54/src/audio_device_controller.cpp`) also
+  took an `index:` ID and a device name, and chose by index through
+  `ChoosePlayoutDevice` or `ChooseRecordingDevice`. So a caller that kept
+  such an ID could choose another device after a list change. They now
+  take a GUID only and give it as it is to `ChoosePlayoutDeviceById` or
+  `ChooseRecordingDeviceById`; they refuse an empty ID, an `index:` ID and
+  a name. A selection by index stays with `set_playout_device` and
+  `set_recording_device`. The call worker sent neither to them: LiveKit
+  0.11.0's `PlatformAudio` sends a listed `index:` ID to the by-index
+  setters, and the worker chooses only listed IDs, which are GUIDs on
+  Windows; on Linux it makes no choice through libwebrtc.
+
+The real-device test `given_chosen_devices_when_the_voice_engine_starts_and_stops_then_playout_opens_and_all_is_released`
+now also checks that `index:0` and the name of the first device are
+refused as IDs while devices are listed.
+
+Source: `third_party/webrtc-sys-0.3.54/src/audio_device_controller.cpp`
+SHA-256
+`ac531cdf3d1fb22fb278fd0e8c1044883eec1506c81b86129e5bc5b01b5b48e5`,
+`crates/call-worker/src/native_volume_tests.rs` SHA-256
+`58bcae3344b34ce9a3ddd3c6255adfede31b1712766950eabb840630f3f2db2b`;
+`third_party/webrtc-sys-0.3.54/src/adm_proxy.cpp` unchanged (SHA-256 as
+in the fourth rerun). Logs `fix5-*.log` and `control5-*.log` are in the
+ignored `call-audio-2026-12-06-control/`. With the commands of the first
+table:
+
+| Command | Exit | Result |
+| --- | --- | --- |
+| `cargo fmt --all -- --check` | 0 | no change |
+| the test command, three runs | 0 | 351 passed, 4 ignored each time |
+| the clippy command | 0 | no warning |
+| the test command with the filter `given_chosen_devices_when_the_voice_engine` and `--nocapture` | 0 | 1 passed: 3 speakers and 3 microphones in each of 3 rounds |
+| the test command with `-- --ignored chosen_microphone --nocapture` (opens the microphone) | 0 | 1 passed: recording opened in each of 3 rounds, of 3 microphones |
+
+A first run of these checks found the new assertions not formatted
+(`cargo fmt` exit 1; the other checks passed). The logs of that run are
+in `fix5-first/`; the table above is the run after `cargo fmt --all`.
+These checks ran on Windows only; Linux was not rerun.
+
+Controls with the filter `given_chosen_devices_when_the_voice_engine`,
+each with `third_party/webrtc-sys-0.3.54/src/audio_device_controller.cpp`
+replaced on purpose and restored after it (same SHA-256 as above):
+
+| Change | Exit | Result |
+| --- | --- | --- |
+| the controller of `3ae3372` | 101 | failed: "speaker index:0" (`index:0` was taken) |
+| the controller of `3ae3372` with its `index:` branch refusing, so only its name fallback is left | 101 | failed: "speaker 0 by name" (the name was taken) |
+| none, after the controls | 0 | passed |
 
 ## Limits
 

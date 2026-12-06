@@ -232,8 +232,9 @@ fn platform_audio_offers_no_builtin_aec() {
 /// engine starts at a peer connection, which selects its own default
 /// devices, playout is initialized and stopped, the connection closes and
 /// the factory drops, three times (once with no peer connection)
-/// THEN an index past each list is refused, each listed device with a GUID
-/// is taken and each one without (the `index:` IDs on Linux) is refused,
+/// THEN an index past each list is refused, the ID `index:0` and the name of
+/// the first device are refused as IDs, each listed device with a GUID is
+/// taken and each one without (the `index:` IDs on Linux) is refused,
 /// playout opens on the kept choice after the engine's start, and the
 /// platform module is released. A machine with no audio device has no
 /// platform module or no device to check. No sound is played or recorded.
@@ -253,6 +254,30 @@ fn given_chosen_devices_when_the_voice_engine_starts_and_stops_then_playout_open
         // only an `index:` ID here: its name is no identity.
         assert!(!factory.set_playout_device(speakers));
         assert!(!factory.set_recording_device(microphones));
+        // A choice by ID takes a GUID only: an `index:` ID and a device's
+        // name are refused, also while that device is listed.
+        if speakers > 0 {
+            assert!(
+                !factory.set_playout_device_by_guid("index:0"),
+                "speaker index:0"
+            );
+            let name = factory.playout_device_name(0);
+            assert!(
+                !factory.set_playout_device_by_guid(&name),
+                "speaker 0 by name"
+            );
+        }
+        if microphones > 0 {
+            assert!(
+                !factory.set_recording_device_by_guid("index:0"),
+                "microphone index:0"
+            );
+            let name = factory.recording_device_name(0);
+            assert!(
+                !factory.set_recording_device_by_guid(&name),
+                "microphone 0 by name"
+            );
+        }
         if let Some(last) = microphones.checked_sub(1) {
             let id = factory.recording_device_guid(last);
             let has_guid = !id.starts_with("index:");

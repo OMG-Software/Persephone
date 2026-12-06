@@ -448,15 +448,26 @@ Decision:
   `RecordingDeviceName` list the endpoints again too): the one device with
   it must be at the selected index. If it is not, the list changed or a
   second device got the GUID. After a selection the proxy selects again;
-  after an init it stops the stream, which clears the init before anything
-  plays or records, and selects and initializes again. It tries at most
-  three times, and then no stream starts. A choice by GUID
-  (`set_playout_device_by_guid`, `set_recording_device_by_guid`) gives the
-  proxy the GUID, not an index. One gap stays: a list that changes and
-  changes back between the module's listing in the init and the proxy's
-  next listing (an endpoint added and removed again, or removed and added
-  again) is not seen, and the device that the module opened stays open:
-  the call then has sound on a device that was not chosen, not no sound.
+  after an init it stops the stream and selects and initializes again. It
+  tries at most three times, and then no stream starts. Such an init has
+  opened a stream on the other device (`IAudioClient::Initialize` ran on
+  it) but has not started it: the module starts its audio client only in
+  the render and capture threads that `StartPlayout` and `StartRecording`
+  begin, and the proxy stops the stream before anything starts it. So no
+  sound plays or is recorded there. Whether Windows shows that device as
+  in use while the stream is open (for example its microphone indicator)
+  was not measured. A choice by ID (`set_playout_device_by_guid`,
+  `set_recording_device_by_guid`) takes a GUID only and gives it to the
+  proxy, not an index; it refuses an `index:` ID and a device's name, and
+  only a selection by index (`set_playout_device`, `set_recording_device`)
+  takes an index. Added on 6 December 2026, after the review of `3ae3372`:
+  the four sentences before this one; until then a choice by ID also took
+  an `index:` ID or a name and chose by index. One gap stays: a list that
+  changes and changes back between the module's listing in the init and
+  the proxy's next listing (an endpoint added and removed again, or removed
+  and added again) is not seen, and the device that the module opened
+  stays open: the call then has sound on a device that was not chosen, not
+  no sound.
   The window is one init; its length was not measured. So on Windows the
   choice fails closed unless the list changes twice in that window.
   Whether this gap is accepted is an open owner decision (see
@@ -486,9 +497,12 @@ Consequences:
   On Windows this holds unless the device list changes and changes back
   during one init; that can open another device (see the limit in the
   Decision).
-  On a PC whose communications default is another device, call sound moves
-  to that other device. A user who wants the communications device chooses
-  it.
+  On a PC whose communications default is not its console default, a call
+  with no choice uses the console default, not the communications default
+  that the engine selected before this amendment. A user who wants call
+  sound on the communications device chooses that device. Corrected on
+  6 December 2026, after the review of `3ae3372`: the earlier sentence
+  could be read as call sound moving to the communications device.
 * Measured after the change, in the same ignored test: the speaker stream
   opened on the console default speaker, not on the communications default.
   On 6 December 2026 the same run with the choice kept by its ID gave the

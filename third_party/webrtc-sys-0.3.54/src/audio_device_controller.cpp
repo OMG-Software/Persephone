@@ -84,54 +84,25 @@ bool AudioDeviceController::set_recording_device(uint16_t index) const {
 }
 
 bool AudioDeviceController::set_playout_device_by_guid(rust::String guid) const {
-  int16_t count = adm_proxy_->PlayoutDevices();
-  std::string target_guid = std::string(guid.c_str());
-
-  if (target_guid.empty()) {
+  // PERSEPHONE PATCH (ADR-0043 amendment of 2026-12-05): a choice by ID
+  // takes only a device's own GUID, given to the proxy as it is, so no
+  // index read in between can name another device. An `index:` ID names
+  // whichever device has that index when it is read, and a name can belong
+  // to another device, so neither is an identity: both are refused here.
+  // Selection by index stays with set_playout_device. The proxy refuses a
+  // GUID that no device or more than one device has.
+  const std::string target_guid(guid.c_str());
+  if (target_guid.empty() || target_guid.rfind("index:", 0) == 0) {
     return false;
   }
-
-  // Handle synthetic index-based GUIDs (e.g. "index:1")
-  if (target_guid.rfind("index:", 0) == 0) {
-    try {
-      size_t pos = 0;
-      int idx = std::stoi(target_guid.substr(6), &pos);
-      if (pos == target_guid.length() - 6 && idx >= 0 && idx < count) {
-        return adm_proxy_->ChoosePlayoutDevice(static_cast<uint16_t>(idx)) == 0;
-      }
-    } catch (...) {}
-    return false;
-  }
-
-  // Try to find a device matching the GUID (only match non-empty device GUIDs)
-  for (int16_t i = 0; i < count; i++) {
-    char name[webrtc::kAdmMaxDeviceNameSize] = {0};
-    char device_guid[webrtc::kAdmMaxGuidSize] = {0};
-    if (adm_proxy_->PlayoutDeviceName(i, name, device_guid) == 0) {
-      if (device_guid[0] != '\0' && target_guid == std::string(device_guid)) {
-        // PERSEPHONE PATCH (ADR-0043 amendment of 2026-12-05): the GUID goes
-        // to the proxy as it is, so the proxy keeps that ID and no index
-        // read in between can name another device.
-        return adm_proxy_->ChoosePlayoutDeviceById(target_guid) == 0;
-      }
-    }
-  }
-
-  // Fallback: match by device name if no GUID matched
-  for (int16_t i = 0; i < count; i++) {
-    char name[webrtc::kAdmMaxDeviceNameSize] = {0};
-    char device_guid[webrtc::kAdmMaxGuidSize] = {0};
-    if (adm_proxy_->PlayoutDeviceName(i, name, device_guid) == 0) {
-      if (target_guid == std::string(name)) {
-        return adm_proxy_->ChoosePlayoutDevice(i) == 0;
-      }
-    }
+  if (adm_proxy_->ChoosePlayoutDeviceById(target_guid) == 0) {
+    return true;
   }
 
 #if defined(WEBRTC_IOS) || defined(WEBRTC_ANDROID)
   // On mobile platforms, device selection is a no-op (system handles routing),
   // so fall back to default device (index 0).
-  if (count > 0) {
+  if (adm_proxy_->PlayoutDevices() > 0) {
     return adm_proxy_->ChoosePlayoutDevice(0) == 0;
   }
 #endif
@@ -140,54 +111,25 @@ bool AudioDeviceController::set_playout_device_by_guid(rust::String guid) const 
 }
 
 bool AudioDeviceController::set_recording_device_by_guid(rust::String guid) const {
-  int16_t count = adm_proxy_->RecordingDevices();
-  std::string target_guid = std::string(guid.c_str());
-
-  if (target_guid.empty()) {
+  // PERSEPHONE PATCH (ADR-0043 amendment of 2026-12-05): a choice by ID
+  // takes only a device's own GUID, given to the proxy as it is, so no
+  // index read in between can name another device. An `index:` ID names
+  // whichever device has that index when it is read, and a name can belong
+  // to another device, so neither is an identity: both are refused here.
+  // Selection by index stays with set_recording_device. The proxy refuses a
+  // GUID that no device or more than one device has.
+  const std::string target_guid(guid.c_str());
+  if (target_guid.empty() || target_guid.rfind("index:", 0) == 0) {
     return false;
   }
-
-  // Handle synthetic index-based GUIDs (e.g. "index:1")
-  if (target_guid.rfind("index:", 0) == 0) {
-    try {
-      size_t pos = 0;
-      int idx = std::stoi(target_guid.substr(6), &pos);
-      if (pos == target_guid.length() - 6 && idx >= 0 && idx < count) {
-        return adm_proxy_->ChooseRecordingDevice(static_cast<uint16_t>(idx)) == 0;
-      }
-    } catch (...) {}
-    return false;
-  }
-
-  // Try to find a device matching the GUID (only match non-empty device GUIDs)
-  for (int16_t i = 0; i < count; i++) {
-    char name[webrtc::kAdmMaxDeviceNameSize] = {0};
-    char device_guid[webrtc::kAdmMaxGuidSize] = {0};
-    if (adm_proxy_->RecordingDeviceName(i, name, device_guid) == 0) {
-      if (device_guid[0] != '\0' && target_guid == std::string(device_guid)) {
-        // PERSEPHONE PATCH (ADR-0043 amendment of 2026-12-05): the GUID goes
-        // to the proxy as it is, so the proxy keeps that ID and no index
-        // read in between can name another device.
-        return adm_proxy_->ChooseRecordingDeviceById(target_guid) == 0;
-      }
-    }
-  }
-
-  // Fallback: match by device name if no GUID matched
-  for (int16_t i = 0; i < count; i++) {
-    char name[webrtc::kAdmMaxDeviceNameSize] = {0};
-    char device_guid[webrtc::kAdmMaxGuidSize] = {0};
-    if (adm_proxy_->RecordingDeviceName(i, name, device_guid) == 0) {
-      if (target_guid == std::string(name)) {
-        return adm_proxy_->ChooseRecordingDevice(i) == 0;
-      }
-    }
+  if (adm_proxy_->ChooseRecordingDeviceById(target_guid) == 0) {
+    return true;
   }
 
 #if defined(WEBRTC_IOS) || defined(WEBRTC_ANDROID)
   // On mobile platforms, device selection is a no-op (system handles routing),
   // so fall back to default device (index 0).
-  if (count > 0) {
+  if (adm_proxy_->RecordingDevices() > 0) {
     return adm_proxy_->ChooseRecordingDevice(0) == 0;
   }
 #endif

@@ -73,7 +73,7 @@ Each change is marked `PERSEPHONE PATCH (ADR-0043)`.
   stays.
   The platform modules of Linux (PulseAudio, ALSA) give no GUIDs, so no
   device is chosen through the proxy there; the call worker never chooses
-  their `index:` IDs.
+  their `index:` IDs, and the controller (below) refuses them.
 - After a choice, the four `SetPlayoutDevice`/`SetRecordingDevice`
   overrides, which the engine calls, ignore their argument and answer 0, so
   `adm_helpers::Init` goes on to the other device.
@@ -91,9 +91,13 @@ Each change is marked `PERSEPHONE PATCH (ADR-0043)`.
 - `InitPlatformPlayout` and `InitPlatformRecording` initialize the
   platform stream on the chosen device: they select it through the above,
   initialize, and find the ID again. If the one device with it is not at
-  the selected index, the module may have opened another device: they
-  stop the stream, which clears the init before anything plays or records,
-  and try again, at most 3 times, then fail. With no choice they call the
+  the selected index, the module may have opened a stream on another
+  device: initialized, not started. They stop that stream before anything
+  starts it, and try again, at most 3 times, then fail. The Windows module
+  starts its audio client only in the render and capture threads that
+  `StartPlayout` and `StartRecording` begin (libwebrtc source), so nothing
+  plays or records on the other device; whether Windows shows that device
+  as in use while it is open was not measured. With no choice they call the
   module's own init. `InitPlayout`, `InitRecording`, `SwitchPlayoutMode` and
   `SwitchRecordingAdm` use them, and the switches start a stream only after
   a successful init. If the device is gone, not unique or refused, or the
@@ -110,9 +114,14 @@ Each change is marked `PERSEPHONE PATCH (ADR-0043)`.
 - `AdmProxy`'s constructor takes an optional `PlatformAdmMaker`, which
   makes the platform module in place of `CreateAudioDeviceModule`. Only the
   check below passes one; the factory passes none.
-- `src/audio_device_controller.cpp`: a selection by a listed GUID calls
-  `ChoosePlayoutDeviceById` or `ChooseRecordingDeviceById` with that GUID;
-  a selection by index, by an `index:` ID or by name calls
+- `src/audio_device_controller.cpp`: `set_playout_device_by_guid` and
+  `set_recording_device_by_guid` take a GUID only and give it as it is to
+  `ChoosePlayoutDeviceById` or `ChooseRecordingDeviceById`, which refuse a
+  GUID that no device or more than one device has. They refuse an empty
+  ID and an `index:` ID, and they no longer take a device's name: neither
+  is an identity. Upstream took both and chose by index. On iOS and
+  Android the upstream fallback to device 0 stays. A selection by index
+  (`set_playout_device`, `set_recording_device`) calls
   `ChoosePlayoutDevice` or `ChooseRecordingDevice`.
 - `src/adm_device_choice_check.cpp` (new, in `build.rs`), with
   `adm_device_choice_check()` in `include/livekit/audio_device_controller.h`
@@ -140,8 +149,10 @@ Each change is marked `PERSEPHONE PATCH (ADR-0043)`.
   stream start with one change open the chosen device, and a change at each
   selection opens nothing); a list that changes during the init (one
   change still opens the chosen device, and a change at each init leaves
-  nothing open or started); a second device that gets the chosen GUID
-  during a selection or an init (nothing is chosen, nothing stays open, and
+  nothing open or started: each init opens the device at the old index,
+  and the proxy stops it before any start); a second device that gets the
+  chosen GUID during a selection or an init (nothing is chosen, nothing
+  stays open, and
   the chosen device opens when its GUID is unique again); a chosen
   microphone removed while it records
   (switching recording off and on, an engine start that fails, and the
