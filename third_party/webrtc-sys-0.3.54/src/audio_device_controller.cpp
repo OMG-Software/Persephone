@@ -109,7 +109,10 @@ bool AudioDeviceController::set_playout_device_by_guid(rust::String guid) const 
     char device_guid[webrtc::kAdmMaxGuidSize] = {0};
     if (adm_proxy_->PlayoutDeviceName(i, name, device_guid) == 0) {
       if (device_guid[0] != '\0' && target_guid == std::string(device_guid)) {
-        return adm_proxy_->ChoosePlayoutDevice(i) == 0;
+        // PERSEPHONE PATCH (ADR-0043 amendment of 2026-12-05): the GUID goes
+        // to the proxy as it is, so the proxy keeps that ID and no index
+        // read in between can name another device.
+        return adm_proxy_->ChoosePlayoutDeviceById(target_guid) == 0;
       }
     }
   }
@@ -162,7 +165,10 @@ bool AudioDeviceController::set_recording_device_by_guid(rust::String guid) cons
     char device_guid[webrtc::kAdmMaxGuidSize] = {0};
     if (adm_proxy_->RecordingDeviceName(i, name, device_guid) == 0) {
       if (device_guid[0] != '\0' && target_guid == std::string(device_guid)) {
-        return adm_proxy_->ChooseRecordingDevice(i) == 0;
+        // PERSEPHONE PATCH (ADR-0043 amendment of 2026-12-05): the GUID goes
+        // to the proxy as it is, so the proxy keeps that ID and no index
+        // read in between can name another device.
+        return adm_proxy_->ChooseRecordingDeviceById(target_guid) == 0;
       }
     }
   }

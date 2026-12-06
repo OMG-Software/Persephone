@@ -351,14 +351,17 @@ fn given_a_chosen_microphone_when_the_voice_engine_starts_then_recording_opens_o
 /// GIVEN the audio device module proxy with a fake platform module whose
 /// device list changes (ADR-0043 amendment of 2026-12-05)
 /// WHEN a chosen speaker and microphone are removed before the voice engine
-/// starts, refused, replaced by a device of the same name, or share their
-/// GUID with another device, and the engine then selects its defaults and
-/// starts its streams
+/// starts or after their streams stopped, refused, replaced by a device of
+/// the same name, or share their GUID with another device, or a device
+/// comes during the module's selection, and the engine then selects its
+/// defaults and starts its streams
 /// THEN no stream opens on any device and the engine's defaults never reach
 /// the platform module (fail closed); a device with no GUID, or with a GUID
 /// that another device has, cannot be chosen; a chosen device that comes
-/// back opens at its new index; with no choice the engine's default
-/// applies. Each round makes and drops its own threads and proxies, and the
+/// back opens at its new index; a list that changed during one selection
+/// still opens the chosen device, and one that changes during each
+/// selection opens nothing; with no choice the engine's default applies.
+/// Each round makes and drops its own threads and proxies, and the
 /// process's native resources return to their level after the warm-up.
 #[test]
 fn given_a_chosen_device_that_is_gone_refused_or_ambiguous_when_the_engine_starts_then_no_stream_opens()

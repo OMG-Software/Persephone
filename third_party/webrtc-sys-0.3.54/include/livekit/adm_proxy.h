@@ -194,6 +194,10 @@ class AdmProxy : public webrtc::AudioDeviceModule {
   // refuses the device.
   int32_t ChoosePlayoutDevice(uint16_t index);
   int32_t ChooseRecordingDevice(uint16_t index);
+  // The same choice by the device's ID (its GUID), with no index read in
+  // between that a changed device list could make name another device.
+  int32_t ChoosePlayoutDeviceById(const std::string& id);
+  int32_t ChooseRecordingDeviceById(const std::string& id);
 
   int32_t PlayoutIsAvailable(bool* available) override;
   int32_t InitPlayout() override;
@@ -293,6 +297,17 @@ class AdmProxy : public webrtc::AudioDeviceModule {
   // device, or is refused: the caller must not start the platform stream.
   bool SelectChosenPlayoutDevice() RTC_RUN_ON(worker_thread_);
   bool SelectChosenRecordingDevice() RTC_RUN_ON(worker_thread_);
+  // Selects the one listed device with this ID, then reads the ID at the
+  // selected index again; a list that changed in between is tried again, a
+  // few times. False when the device is gone, not unique or refused, or the
+  // list changed at each try: the module may then hold another selection,
+  // so the caller must not start the platform stream.
+  bool SelectPlayoutById(const std::string& id) RTC_RUN_ON(worker_thread_);
+  bool SelectRecordingById(const std::string& id) RTC_RUN_ON(worker_thread_);
+  // Selects the device with this ID and keeps it as the choice; -1, and the
+  // earlier choice stays, when it cannot be selected.
+  int32_t KeepPlayoutChoice(std::string id) RTC_RUN_ON(worker_thread_);
+  int32_t KeepRecordingChoice(std::string id) RTC_RUN_ON(worker_thread_);
   // The ID of the platform device at `index`: its GUID. Empty when the
   // device has no GUID or the module cannot name it.
   std::string PlatformPlayoutDeviceId(uint16_t index) RTC_RUN_ON(worker_thread_);

@@ -523,6 +523,69 @@ of noise and then exits (`vm-fixtest5.sh`, output in
 After every case no test `paplay`, `parec` or test sink was left, and the
 saved defaults were `auto_null`.
 
+Third rerun on 6 December 2026, after the review of commit `62c6997`
+(device choice only; no measurement was rerun). Two findings:
+
+* A stream that the proxy found initialized skipped the check of the
+  chosen device. libwebrtc's Windows module (`webrtc-sdk/webrtc` a545de4,
+  `audio_device_core_win.cc`) clears that state on each `StopPlayout` and
+  `StopRecording`, so a stream that starts again is checked again; the
+  proxy got only a comment for this. The fake module clears the state
+  in the same way, and a new case removes a chosen device after its stream
+  stopped, with a third device at the old index.
+* The Windows module lists the endpoints again when it selects an index,
+  so a list change after the proxy's reading could open another device.
+  The proxy now reads the GUID at the selected index again and selects
+  again, at most three times, and a choice by GUID goes to the proxy as
+  the GUID (`ChoosePlayoutDeviceById`, `ChooseRecordingDeviceById`). A list
+  that changes and changes back between the two readings is still not
+  seen (ADR-0043 records this limit).
+
+Source: `src/adm_proxy.cpp` SHA-256
+`d464891cb77b95d6818caccb8e338e1f29a9d17858ebc1e2afcfebc9e3c5cf9a`,
+`include/livekit/adm_proxy.h` SHA-256
+`afcb6fe00880d4fbaca69c8480ba4b6b3f36faac95b312f3fdefe97d1ac410c6`,
+`src/audio_device_controller.cpp` SHA-256
+`ab2067ac4fbad509706b158dedc7352eced87804c2bf9c72c5bdd5f06b1e5da7`,
+`src/adm_device_choice_check.cpp` SHA-256
+`0e5b435a2a264b58a24b768e1111fdc820ea91b646f26c280a9920ef421cbae4`,
+`crates/call-worker/src/native_volume_tests.rs` SHA-256
+`54e128a4e88dea2748e38ec702244281e229e543c801da57109a0cf0208f5932`.
+Logs `fix-retry-*.log` and `control-*.log` are in the ignored
+`call-audio-2026-12-06-control/`.
+
+With the commands of the first table:
+
+| Command | Exit | Result |
+| --- | --- | --- |
+| `cargo fmt --all -- --check` | 0 | no change |
+| the test command, three runs | 0 | 351 passed, 4 ignored each time |
+| the clippy command | 0 | no warning |
+| the test command with `-- --ignored chosen_microphone --nocapture` (opens the microphone) | 0 | 1 passed: recording opened in each of 3 rounds, of 3 microphones |
+
+The device test with the real platform module, which chooses a speaker
+and a microphone by their GUIDs and so goes through the new choice by ID,
+passed in each of the three runs.
+
+Controls, each with one line changed on purpose and the file restored
+after it (same SHA-256 as above), with the filter
+`given_a_chosen_device_that_is_gone`:
+
+| Change | Exit | Result |
+| --- | --- | --- |
+| no re-read in `SelectPlayoutById` | 101 | failed at the warm-up: "another speaker opened when the list changed during the selection" |
+| no re-read in `SelectRecordingById` | 101 | failed at the warm-up: "another microphone opened when the list changed during the selection" |
+| the fake keeps its initialized state after a stop | 101 | failed at the warm-up: "playout started again with the chosen speaker gone" |
+| no check in `SwitchPlayoutMode` | 101 | failed at the warm-up: "a stream opened on another device" (an older case, at the release and acquire of the platform module) |
+| the same, with only the new restart case in the check's list | 101 | failed at the warm-up: "playout started again with the chosen speaker gone" |
+| no check in `SwitchRecordingAdm` | 0 | passed (see below) |
+
+The last control cannot fail through the proxy's calls: `recording_` is
+set only while the platform module records, and each switch that makes it
+unavailable sets `recording_` to false, so no switch that brings it back
+reaches the checked branch. The check there is defensive. After the
+controls, the check passed again on the source above.
+
 ## Limits
 
 * No call between two clients was run, and nothing was judged by ear.
@@ -532,4 +595,6 @@ saved defaults were `auto_null`.
   test checks that playout opens on the kept choice after the engine's
   start, not on which endpoint; the endpoint comes from runs PA and PB.
   The fail-closed path is tested against a fake platform module only; no
-  real device was removed during a run.
+  real device was removed during a run, and no real device list changed
+  during a selection, so the re-read after a selection was not tried on
+  real endpoints.

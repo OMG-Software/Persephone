@@ -479,6 +479,50 @@ std::optional<uint16_t> AdmProxy::FindRecordingDevice(const std::string& id) {
   return found;
 }
 
+// libwebrtc's Windows module lists the endpoints again in Set*Device(index)
+// and keeps the device at that index in its new list. So after it selects,
+// the proxy reads the ID at that index again. A list that changed between
+// the two readings shows another ID there; the device is then found and
+// selected again, at most kSelectionTries times. A list that changes and
+// changes back between the two readings is not seen.
+constexpr int kSelectionTries = 3;
+
+bool AdmProxy::SelectPlayoutById(const std::string& id) {
+  for (int i = 0; i < kSelectionTries; ++i) {
+    const std::optional<uint16_t> found = FindPlayoutDevice(id);
+    if (!found || platform_adm_->SetPlayoutDevice(*found) != 0) {
+      return false;
+    }
+    if (PlatformPlayoutDeviceId(*found) == id) {
+      selected_playout_device_ = DeviceSelection(*found);
+      return true;
+    }
+  }
+  RTC_LOG(LS_WARNING) << "AdmProxy: the playout device list changed during "
+                         "each selection";
+  return false;
+}
+
+bool AdmProxy::SelectRecordingById(const std::string& id) {
+  for (int i = 0; i < kSelectionTries; ++i) {
+    const std::optional<uint16_t> found = FindRecordingDevice(id);
+    if (!found || platform_adm_->SetRecordingDevice(*found) != 0) {
+      return false;
+    }
+    if (PlatformRecordingDeviceId(*found) == id) {
+      selected_recording_device_ = DeviceSelection(*found);
+      return true;
+    }
+  }
+  RTC_LOG(LS_WARNING) << "AdmProxy: the recording device list changed during "
+                         "each selection";
+  return false;
+}
+
+// A stream that is initialized was opened through this check. Stopping a
+// stream clears that state (libwebrtc's Windows module does so on every
+// path of StopPlayout and StopRecording), so a stream that starts again is
+// checked again.
 bool AdmProxy::SelectChosenPlayoutDevice() {
   if (!chosen_playout_device_) {
     return true;
@@ -489,13 +533,11 @@ bool AdmProxy::SelectChosenPlayoutDevice() {
   if (platform_adm_->PlayoutIsInitialized()) {
     return true;
   }
-  const std::optional<uint16_t> found = FindPlayoutDevice(*chosen_playout_device_);
-  if (!found || platform_adm_->SetPlayoutDevice(*found) != 0) {
+  if (!SelectPlayoutById(*chosen_playout_device_)) {
     RTC_LOG(LS_WARNING) << "AdmProxy: the chosen playout device is gone, not "
                            "unique or refused; playout does not start";
     return false;
   }
-  selected_playout_device_ = DeviceSelection(*found);
   return true;
 }
 
@@ -509,15 +551,28 @@ bool AdmProxy::SelectChosenRecordingDevice() {
   if (platform_adm_->RecordingIsInitialized()) {
     return true;
   }
-  const std::optional<uint16_t> found =
-      FindRecordingDevice(*chosen_recording_device_);
-  if (!found || platform_adm_->SetRecordingDevice(*found) != 0) {
+  if (!SelectRecordingById(*chosen_recording_device_)) {
     RTC_LOG(LS_WARNING) << "AdmProxy: the chosen recording device is gone, not "
                            "unique or refused; recording does not start";
     return false;
   }
-  selected_recording_device_ = DeviceSelection(*found);
   return true;
+}
+
+int32_t AdmProxy::KeepPlayoutChoice(std::string id) {
+  if (id.empty() || !platform_adm_ || !SelectPlayoutById(id)) {
+    return -1;
+  }
+  chosen_playout_device_ = std::move(id);
+  return 0;
+}
+
+int32_t AdmProxy::KeepRecordingChoice(std::string id) {
+  if (id.empty() || !platform_adm_ || !SelectRecordingById(id)) {
+    return -1;
+  }
+  chosen_recording_device_ = std::move(id);
+  return 0;
 }
 
 int32_t AdmProxy::ChoosePlayoutDevice(uint16_t index) {
@@ -527,12 +582,7 @@ int32_t AdmProxy::ChoosePlayoutDevice(uint16_t index) {
     if (id.empty() || FindPlayoutDevice(id) != index) {
       return -1;
     }
-    const int32_t result = platform_adm_->SetPlayoutDevice(index);
-    if (result == 0) {
-      chosen_playout_device_ = std::move(id);
-      selected_playout_device_ = DeviceSelection(index);
-    }
-    return result;
+    return KeepPlayoutChoice(std::move(id));
   });
 }
 
@@ -543,12 +593,21 @@ int32_t AdmProxy::ChooseRecordingDevice(uint16_t index) {
     if (id.empty() || FindRecordingDevice(id) != index) {
       return -1;
     }
-    const int32_t result = platform_adm_->SetRecordingDevice(index);
-    if (result == 0) {
-      chosen_recording_device_ = std::move(id);
-      selected_recording_device_ = DeviceSelection(index);
-    }
-    return result;
+    return KeepRecordingChoice(std::move(id));
+  });
+}
+
+int32_t AdmProxy::ChoosePlayoutDeviceById(const std::string& id) {
+  return RunOnWorker([this, &id] {
+    RTC_DCHECK_RUN_ON(worker_thread_);
+    return KeepPlayoutChoice(id);
+  });
+}
+
+int32_t AdmProxy::ChooseRecordingDeviceById(const std::string& id) {
+  return RunOnWorker([this, &id] {
+    RTC_DCHECK_RUN_ON(worker_thread_);
+    return KeepRecordingChoice(id);
   });
 }
 

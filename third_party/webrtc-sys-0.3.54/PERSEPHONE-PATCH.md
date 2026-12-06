@@ -64,50 +64,70 @@ Each change is marked `PERSEPHONE PATCH (ADR-0043)`.
   never chosen. `FindPlayoutDevice` and `FindRecordingDevice` give the
   index of the one listed device with an ID, and none when no device or
   more than one has it. The new `ChoosePlayoutDevice` and
-  `ChooseRecordingDevice` read the ID and keep it when that ID names this
-  one device and the platform module takes the index. A choice fails (-1)
-  when there is no platform module, the device has no GUID, its GUID is not
-  unique, or the module refuses the index; the earlier choice then stays.
+  `ChooseRecordingDevice` read the ID at the index and check that it names
+  this one device; `ChoosePlayoutDeviceById` and `ChooseRecordingDeviceById`
+  take the ID itself. Both keep the ID when `SelectPlayoutById` or
+  `SelectRecordingById` (below) selects it. A choice fails (-1) when there
+  is no platform module, the ID is empty, the device has no GUID, its GUID
+  is not unique, or the module refuses the device; the earlier choice then
+  stays.
   The platform modules of Linux (PulseAudio, ALSA) give no GUIDs, so no
   device is chosen through the proxy there; the call worker never chooses
   their `index:` IDs.
 - After a choice, the four `SetPlayoutDevice`/`SetRecordingDevice`
   overrides, which the engine calls, ignore their argument and answer 0, so
   `adm_helpers::Init` goes on to the other device.
-- `SelectChosenPlayoutDevice` and `SelectChosenRecordingDevice` find the ID
-  in the current list and select that device. `InitPlayout`,
-  `InitRecording`, `SwitchPlayoutMode` and `SwitchRecordingAdm` call them
-  first. If the device is gone, not unique or refused, no platform stream
-  starts (fail closed): never the engine's default, and never the device
-  that now has the old index. A stream that is already initialized was
-  opened through this check, so it is left alone. Limit on Windows, read
-  from the libwebrtc source and not measured: the platform module's
-  `SetPlayoutDevice(index)` and `SetRecordingDevice(index)` list the
-  endpoints again and keep the device at that index in the new list. If
-  an endpoint is added or removed between the proxy's reading of the list
-  and the module's, another device can open. The module gives no way to
-  read the GUID of the device it keeps, so the proxy cannot check it
-  (ADR-0043, amendment of 2026-12-05).
+- `SelectPlayoutById` and `SelectRecordingById` find the ID in the current
+  list, select that index, and then read the ID at that index again. The
+  platform module of Windows lists the endpoints again in
+  `SetPlayoutDevice(index)` and `SetRecordingDevice(index)` and keeps the
+  device at that index in its new list (libwebrtc source, not measured), and
+  it gives no way to read the GUID of the device it keeps. Another ID at
+  the index means that the list changed during the selection: they select
+  again, at most `kSelectionTries` (3) times, then fail. A list that
+  changes and changes back between the two readings is not seen, and
+  another device can then open (ADR-0043, amendment of 2026-12-05).
+- `SelectChosenPlayoutDevice` and `SelectChosenRecordingDevice` select the
+  chosen ID through them. `InitPlayout`, `InitRecording`,
+  `SwitchPlayoutMode` and `SwitchRecordingAdm` call them first. If the
+  device is gone, not unique or refused, or the list changed during each
+  selection, no platform stream starts (fail closed): never the engine's
+  default, and never the device that now has the old index. A stream that
+  is already initialized was opened through this check, so it is left
+  alone. The Windows module clears that state on each `StopPlayout` and
+  `StopRecording` (libwebrtc source), so a stream that starts again is
+  checked again.
 - `AdmProxy`'s constructor takes an optional `PlatformAdmMaker`, which
   makes the platform module in place of `CreateAudioDeviceModule`. Only the
   check below passes one; the factory passes none.
-- `src/audio_device_controller.cpp`: every selection (by index, by ID and by
-  name) calls `ChoosePlayoutDevice` or `ChooseRecordingDevice`.
+- `src/audio_device_controller.cpp`: a selection by a listed GUID calls
+  `ChoosePlayoutDeviceById` or `ChooseRecordingDeviceById` with that GUID;
+  a selection by index, by an `index:` ID or by name calls
+  `ChoosePlayoutDevice` or `ChooseRecordingDevice`.
 - `src/adm_device_choice_check.cpp` (new, in `build.rs`), with
   `adm_device_choice_check()` in `include/livekit/audio_device_controller.h`
   and the bridge in `src/audio_device_controller.rs`: a check of the proxy
   against a fake platform module (`AudioDeviceModuleDefault` with a device
   list that the check changes, a silent `AudioTransport`, and its own
-  worker thread). It makes the voice engine's calls (`adm_helpers::Init`'s
-  defaults, then the stream starts and a switch to the synthetic module and
-  back) for five cases: no platform module; a chosen speaker and microphone
-  removed before the engine starts, then back at another index; refused;
-  the identity (devices with no GUID and a GUID that two devices share
-  cannot be chosen, two devices of one name with their own GUIDs are two
-  devices, a chosen headset replaced by another of the same name opens
-  nothing until it comes back, and a chosen GUID that a second device gets
-  opens nothing until it is unique again); and no choice. It returns the
-  first failure. Nothing calls it except the call worker's tests.
+  worker thread). The fake clears its initialized state when a stream
+  stops, as the Windows module does, and can put a new device at the top of
+  its list during a selection, as a list change during the Windows module's
+  own listing would. It makes the voice engine's calls
+  (`adm_helpers::Init`'s defaults, then the stream starts and a switch to
+  the synthetic module and back) for seven cases: no platform module; a
+  chosen speaker and microphone removed before the engine starts, then back
+  at another index; refused; the identity (devices with no GUID and a GUID
+  that two devices share cannot be chosen, two devices of one name with
+  their own GUIDs are two devices, a chosen headset replaced by another of
+  the same name opens nothing until it comes back, and a chosen GUID that a
+  second device gets opens nothing until it is unique again); a chosen
+  speaker and microphone removed after their streams stopped (nothing opens
+  at the switch back or at the engine's next start, though the module's old
+  index now names another device); a list that changes during the
+  selection (an empty or unknown ID cannot be chosen, a choice by ID and a
+  stream start with one change open the chosen device, and a change at each
+  selection opens nothing); and no choice. It returns the first failure.
+  Nothing calls it except the call worker's tests.
 - No native object, thread, callback or observer is added to the
   product's path: two `std::optional<std::string>` fields guarded by the
   worker thread, and an empty `std::function`. The check's thread, proxy,
@@ -118,7 +138,17 @@ Each change is marked `PERSEPHONE PATCH (ADR-0043)`.
   return to their level. With the guard in `InitPlayout` removed on
   purpose, it failed ("playout started with the chosen speaker gone"); with
   the name taken as the ID again, it failed ("a device with no GUID was
-  chosen").
+  chosen"). On 6 December 2026: with the re-read in `SelectPlayoutById`
+  removed, it failed ("another speaker opened when the list changed during
+  the selection"), and in `SelectRecordingById` the same for the
+  microphone; with the check removed from `SwitchPlayoutMode`, it failed,
+  also with only the restart case run ("playout started again with the
+  chosen speaker gone"); with the fake keeping its initialized state after
+  a stop, it failed the same way. With the check removed from
+  `SwitchRecordingAdm`, it passed: that branch cannot run through the
+  proxy's calls, because `recording_` is set only while the platform module
+  records, and each switch that brings the platform module back starts with
+  it false. The check there is defensive.
   `given_chosen_devices_when_the_voice_engine_starts_and_stops_then_playout_opens_and_all_is_released`
   is the workload with the real platform module: three factories, an index
   past each list refused, a listed speaker and microphone chosen by ID (a
