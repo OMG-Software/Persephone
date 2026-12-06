@@ -47,9 +47,14 @@ struct Side {
   bool started = false;
   int inits = 0;
   std::string opened;
-  // Devices still to come during a selection (see ChangeDuringSelection).
+  // Devices still to come during a selection or an open (see
+  // ChangeDuringSelection, ChangeDuringOpen, AddDuringSelection and
+  // AddDuringOpen).
   int changes = 0;
+  int open_changes = 0;
   int plugged = 0;
+  std::optional<FakeDevice> added;
+  std::optional<FakeDevice> open_added;
 };
 
 class ListedFakeAdm
@@ -82,6 +87,24 @@ class ListedFakeAdm
   void ChangeDuringSelection(Kind kind, int times) {
     webrtc::MutexLock lock(&mutex_);
     sides_[kind].changes = times;
+  }
+  // The same in each of the next `times` opens, as when libwebrtc's Windows
+  // module lists the endpoints again in InitPlayout and InitRecording
+  // (InitSpeakerLocked, InitMicrophoneLocked) and opens the device at the
+  // selected index in its new list.
+  void ChangeDuringOpen(Kind kind, int times) {
+    webrtc::MutexLock lock(&mutex_);
+    sides_[kind].open_changes = times;
+  }
+  // In the next selection by index, or the next open, `device` joins the
+  // end of the list.
+  void AddDuringSelection(Kind kind, FakeDevice device) {
+    webrtc::MutexLock lock(&mutex_);
+    sides_[kind].added = std::move(device);
+  }
+  void AddDuringOpen(Kind kind, FakeDevice device) {
+    webrtc::MutexLock lock(&mutex_);
+    sides_[kind].open_added = std::move(device);
   }
   Side Read(Kind kind) const {
     webrtc::MutexLock lock(&mutex_);
@@ -126,6 +149,23 @@ class ListedFakeAdm
   bool Recording() const override { return Read(kRecording).started; }
 
  private:
+  // One change that is due: a new device at the top of the list, and a
+  // device that joins its end.
+  static void Change(Side& side,
+                     int& changes,
+                     std::optional<FakeDevice>& added) {
+    if (changes > 0) {
+      --changes;
+      ++side.plugged;
+      side.devices.insert(
+          side.devices.begin(),
+          {"Plugged", "{p" + std::to_string(side.plugged) + "}"});
+    }
+    if (added) {
+      side.devices.push_back(std::move(*added));
+      added.reset();
+    }
+  }
   int16_t Count(Kind kind) const {
     webrtc::MutexLock lock(&mutex_);
     return static_cast<int16_t>(sides_[kind].devices.size());
@@ -145,11 +185,8 @@ class ListedFakeAdm
   int32_t Select(Kind kind, uint16_t index) {
     webrtc::MutexLock lock(&mutex_);
     Side& side = sides_[kind];
-    if (!side.initialized && side.changes > 0) {
-      --side.changes;
-      ++side.plugged;
-      side.devices.insert(side.devices.begin(),
-                          {"Plugged", "{p" + std::to_string(side.plugged) + "}"});
+    if (!side.initialized) {
+      Change(side, side.changes, side.added);
     }
     if (side.initialized || index >= side.devices.size() ||
         side.refused == index) {
@@ -177,6 +214,7 @@ class ListedFakeAdm
     if (side.initialized) {
       return 0;
     }
+    Change(side, side.open_changes, side.open_added);
     if (side.selected_default) {
       side.opened = "default";
     } else if (side.selected && *side.selected < side.devices.size()) {
@@ -514,6 +552,111 @@ std::string ListChangesDuringTheSelection() {
   return {};
 }
 
+// A device that comes while the module opens a stream moves the chosen
+// device to another index, and the module opens the device at the selected
+// index in its new list. The proxy finds the chosen device again after the
+// init, stops the stream when it moved, and selects and inits again, so
+// the chosen device opens, or nothing stays open.
+std::string ListChangesDuringTheInit() {
+  Bench bench({{"Speaker A", "{a}"}, {"Speaker B", "{b}"}},
+              {{"Mic A", "{ma}"}, {"Mic B", "{mb}"}});
+  AdmProxy& proxy = bench.proxy();
+  ListedFakeAdm& fake = bench.fake();
+  CHECK_THAT(proxy.AcquirePlatformAdm(), "the platform module was not made");
+  proxy.set_playout_enabled(true);
+  proxy.set_recording_enabled(true);
+  CHECK_THAT(proxy.ChoosePlayoutDevice(1) == 0 &&
+                 proxy.ChooseRecordingDevice(1) == 0,
+             "the devices were not chosen");
+  std::string engine = EngineStarts(proxy);
+  CHECK_THAT(engine.empty(), engine);
+  // One device comes during the first init of each stream.
+  fake.ChangeDuringOpen(kPlayout, 1);
+  fake.ChangeDuringOpen(kRecording, 1);
+  CHECK_THAT(proxy.InitPlayout() == 0 && fake.Read(kPlayout).initialized &&
+                 fake.Read(kPlayout).opened == "{b}",
+             "another speaker stayed open when the list changed during the "
+             "init");
+  CHECK_THAT(proxy.InitRecording() == 0 &&
+                 fake.Read(kRecording).initialized &&
+                 fake.Read(kRecording).opened == "{mb}",
+             "another microphone stayed open when the list changed during "
+             "the init");
+  CHECK_THAT(proxy.StartPlayout() == 0 && proxy.StartRecording() == 0,
+             "the chosen devices did not start");
+  proxy.StopPlayout();
+  proxy.StopRecording();
+  // A device comes during every init: nothing stays open.
+  fake.ChangeDuringOpen(kPlayout, 10);
+  fake.ChangeDuringOpen(kRecording, 10);
+  CHECK_THAT(proxy.InitPlayout() != 0 && proxy.InitRecording() != 0,
+             "a stream opened while the list changed during every init");
+  CHECK_THAT(!fake.Read(kPlayout).initialized &&
+                 !fake.Read(kRecording).initialized,
+             "a stream stayed open on another device");
+  CHECK_THAT(proxy.StartPlayout() != 0 && proxy.StartRecording() != 0 &&
+                 !fake.Read(kPlayout).started &&
+                 !fake.Read(kRecording).started,
+             "a stream started on another device");
+  proxy.ReleasePlatformAdm();
+  return {};
+}
+
+// A second device that gets the chosen GUID while the module selects or
+// opens: the GUID is no longer unique, so nothing is chosen and nothing
+// stays open, also when the module opened the chosen device itself.
+std::string SecondDeviceGetsTheChosenGuid() {
+  Bench bench({{"Speaker A", "{a}"}, {"Speaker B", "{b}"}},
+              {{"Mic A", "{ma}"}, {"Mic B", "{mb}"}});
+  AdmProxy& proxy = bench.proxy();
+  ListedFakeAdm& fake = bench.fake();
+  CHECK_THAT(proxy.AcquirePlatformAdm(), "the platform module was not made");
+  proxy.set_playout_enabled(true);
+  proxy.set_recording_enabled(true);
+  fake.AddDuringSelection(kPlayout, {"Speaker B2", "{b}"});
+  fake.AddDuringSelection(kRecording, {"Mic B2", "{mb}"});
+  CHECK_THAT(proxy.ChoosePlayoutDeviceById("{b}") != 0 &&
+                 proxy.ChooseRecordingDeviceById("{mb}") != 0,
+             "a device was chosen while a second device got its GUID");
+  fake.Remove(kPlayout, 2);
+  fake.Remove(kRecording, 2);
+  CHECK_THAT(proxy.ChoosePlayoutDeviceById("{b}") == 0 &&
+                 proxy.ChooseRecordingDeviceById("{mb}") == 0,
+             "the devices were not chosen by their IDs");
+  std::string engine = EngineStarts(proxy);
+  CHECK_THAT(engine.empty(), engine);
+  // During the selection before each stream starts.
+  fake.AddDuringSelection(kPlayout, {"Speaker B2", "{b}"});
+  fake.AddDuringSelection(kRecording, {"Mic B2", "{mb}"});
+  CHECK_THAT(proxy.InitPlayout() != 0 && proxy.InitRecording() != 0,
+             "a stream opened while a second device got its GUID");
+  CHECK_THAT(fake.Read(kPlayout).inits == 0 && fake.Read(kRecording).inits == 0,
+             "a stream opened while a second device got its GUID");
+  fake.Remove(kPlayout, 2);
+  fake.Remove(kRecording, 2);
+  // During the init: the module opens the chosen device, but its GUID is
+  // no longer unique.
+  fake.AddDuringOpen(kPlayout, {"Speaker B2", "{b}"});
+  fake.AddDuringOpen(kRecording, {"Mic B2", "{mb}"});
+  CHECK_THAT(proxy.InitPlayout() != 0 && proxy.InitRecording() != 0,
+             "a stream stayed open while a second device got its GUID");
+  CHECK_THAT(!fake.Read(kPlayout).initialized &&
+                 !fake.Read(kRecording).initialized,
+             "a stream stayed open while a second device got its GUID");
+  // The second device leaves: the chosen devices open.
+  fake.Remove(kPlayout, 2);
+  fake.Remove(kRecording, 2);
+  CHECK_THAT(proxy.InitPlayout() == 0 && fake.Read(kPlayout).opened == "{b}" &&
+                 proxy.InitRecording() == 0 &&
+                 fake.Read(kRecording).opened == "{mb}",
+             "the chosen devices did not open when their GUIDs were unique "
+             "again");
+  proxy.StopPlayout();
+  proxy.StopRecording();
+  proxy.ReleasePlatformAdm();
+  return {};
+}
+
 // A chosen microphone that leaves while it records, then the switches that
 // change whether the platform module records: recording off and on, and
 // the platform module released and taken again, also after a failed start
@@ -585,7 +728,8 @@ std::string NoChoice() {
 rust::String adm_device_choice_check() {
   for (auto check : {NoPlatformModule, GoneBeforeTheEngineStarts, Refused,
                      IdentityIsTheGuid, GoneAfterTheStreamStopped,
-                     ListChangesDuringTheSelection,
+                     ListChangesDuringTheSelection, ListChangesDuringTheInit,
+                     SecondDeviceGetsTheChosenGuid,
                      MicrophoneGoneWhileRecording, NoChoice}) {
     std::string failure = check();
     if (!failure.empty()) {

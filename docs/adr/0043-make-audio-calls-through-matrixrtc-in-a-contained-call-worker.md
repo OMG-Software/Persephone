@@ -437,24 +437,34 @@ Decision:
   `DeviceNotFound`.
 * Limit on Windows, read from the libwebrtc source (`webrtc-sdk/webrtc`
   a545de4, `modules/audio_device/win/audio_device_core_win.cc`), not
-  measured: the platform module's `SetPlayoutDevice(index)` and
-  `SetRecordingDevice(index)` list the endpoints again and keep the device
-  at that index in the new list, and `InitPlayout` and `InitRecording`
-  open the device kept. The module gives no way to read the GUID of the
-  device it keeps. So after each selection the proxy reads the GUID at that
-  index again (`PlayoutDeviceName` and `RecordingDeviceName` list the
-  endpoints again too). If another GUID is there, the list changed during
-  the selection: the proxy finds the chosen GUID again and selects again,
-  at most three times, and then starts no stream. A choice by GUID
+  measured: the platform module selects by index. It lists the endpoints
+  again when it selects (`SetPlayoutDevice(index)`,
+  `SetRecordingDevice(index)`) and again when it initializes the stream
+  (`InitPlayout` and `InitRecording`, through `InitSpeakerLocked` and
+  `InitMicrophoneLocked`), and the init opens the device at the selected
+  index in its own new list. The module gives no way to read the GUID of
+  the device it opens. So the proxy finds the chosen GUID again after the
+  selection and again after the init (`PlayoutDeviceName` and
+  `RecordingDeviceName` list the endpoints again too): the one device with
+  it must be at the selected index. If it is not, the list changed or a
+  second device got the GUID. After a selection the proxy selects again;
+  after an init it stops the stream, which clears the init before anything
+  plays or records, and selects and initializes again. It tries at most
+  three times, and then no stream starts. A choice by GUID
   (`set_playout_device_by_guid`, `set_recording_device_by_guid`) gives the
   proxy the GUID, not an index. One gap stays: a list that changes and
-  changes back between the proxy's two readings (an endpoint added and
-  removed again, or removed and added again) is not seen, and the device
-  that the module kept opens: the call then has sound on a device that was
-  not chosen, not no sound. The window is one selection; its length was not
-  measured. So on Windows the choice fails closed unless the list changes
-  twice in that window. Whether this gap is accepted is an open owner
-  decision (see Consequences).
+  changes back between the module's listing in the init and the proxy's
+  next listing (an endpoint added and removed again, or removed and added
+  again) is not seen, and the device that the module opened stays open:
+  the call then has sound on a device that was not chosen, not no sound.
+  The window is one init; its length was not measured. So on Windows the
+  choice fails closed unless the list changes twice in that window.
+  Whether this gap is accepted is an open owner decision (see
+  Consequences). Corrected on 6 December 2026, after the review of
+  `cfbdb2a`: the earlier text said that the init opens the device that the
+  selection keeps; the source shows that the init lists the endpoints
+  again, so one change after the selection could open another device until
+  the proxy checked after the init too.
 * A stream that is initialized was opened through the check, so the proxy
   leaves it alone. libwebrtc's Windows module clears that state on each
   `StopPlayout` and `StopRecording` (same source), so a stream that starts
@@ -474,7 +484,7 @@ Consequences:
 * The call uses the chosen speaker and microphone from the join, and with
   no choice the console defaults, as the amendment of 2026-11-24 intended.
   On Windows this holds unless the device list changes and changes back
-  during one selection; that can open another device (see the limit in the
+  during one init; that can open another device (see the limit in the
   Decision).
   On a PC whose communications default is another device, call sound moves
   to that other device. A user who wants the communications device chooses
@@ -502,8 +512,16 @@ Consequences:
   back to the platform module, it failed, also with only the new restart
   case run. With a fake module that keeps its initialized state after a
   stop, it failed (playout started again on the removed speaker): the
-  proxy relies on the Windows module clearing that state. No real device
-  was removed during a test, and no real list changed during a selection.
+  proxy relies on the Windows module clearing that state. Two more cases
+  added after the review of `cfbdb2a`: a list that changes during the init
+  still opens the chosen device, or nothing when it changes at each init,
+  and a second device that gets the chosen GUID during a selection or an
+  init leaves nothing chosen or open. With the check after the init
+  removed on purpose, that test failed (another speaker, and in a second
+  run another microphone, stayed open); with the selection checking only
+  the GUID at the index, it failed (a device was chosen while a second
+  device got its GUID). No real device was removed during a test, and no
+  real list changed during a selection or an init.
 * Where the platform module gives no GUIDs (Linux, and perhaps macOS), no
   device can be chosen through the proxy. On Linux the worker uses the
   sound server's names instead (ADR-0049). On macOS, whether libwebrtc
@@ -520,7 +538,7 @@ Consequences:
   not; the worker does not make that check now. Until the owner decides,
   the Decision above describes what the code does, not an approved rule.
 * Open owner decision: on Windows, a device list that changes and changes
-  back during one selection can still give sound on a device that was not
+  back during one init can still give sound on a device that was not
   chosen (see the limit in the Decision). The owner either accepts this
   gap, or asks for a change to libwebrtc's Windows module, which the
   project takes prebuilt, so that it selects by GUID. Until then the gap is

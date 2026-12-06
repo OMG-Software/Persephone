@@ -292,18 +292,28 @@ class AdmProxy : public webrtc::AudioDeviceModule {
   // PERSEPHONE PATCH (ADR-0043 amendment of 2026-12-05): finds the chosen
   // device by its ID in the platform module's current list and selects it.
   // True when no device was chosen, when the platform stream is already
-  // initialized (it was opened through this check), or when the chosen
-  // device is selected. False when it is gone, shares its ID with another
-  // device, or is refused: the caller must not start the platform stream.
+  // initialized (it was opened through the check of InitPlatformPlayout or
+  // InitPlatformRecording), or when the chosen device is selected. False
+  // when it is gone, shares its ID with another device, or is refused.
   bool SelectChosenPlayoutDevice() RTC_RUN_ON(worker_thread_);
   bool SelectChosenRecordingDevice() RTC_RUN_ON(worker_thread_);
-  // Selects the one listed device with this ID, then reads the ID at the
-  // selected index again; a list that changed in between is tried again, a
-  // few times. False when the device is gone, not unique or refused, or the
-  // list changed at each try: the module may then hold another selection,
-  // so the caller must not start the platform stream.
-  bool SelectPlayoutById(const std::string& id) RTC_RUN_ON(worker_thread_);
-  bool SelectRecordingById(const std::string& id) RTC_RUN_ON(worker_thread_);
+  // Initializes the platform stream on the chosen device: selects it,
+  // initializes, and then finds the ID again; when the one device with it
+  // is not at the selected index, stops the stream and tries again, a few
+  // times. -1 when the device is gone, not unique or refused, or the list
+  // changed at each try: no stream is then initialized. With no choice, the
+  // platform module's own InitPlayout or InitRecording.
+  int32_t InitPlatformPlayout() RTC_RUN_ON(worker_thread_);
+  int32_t InitPlatformRecording() RTC_RUN_ON(worker_thread_);
+  // Selects the one listed device with this ID, then finds the ID again; a
+  // list that changed in between is tried again, a few times. The selected
+  // index; none when the device is gone, not unique or refused, or the list
+  // changed at each try: the module may then hold another selection, so the
+  // caller must not start the platform stream.
+  std::optional<uint16_t> SelectPlayoutById(const std::string& id)
+      RTC_RUN_ON(worker_thread_);
+  std::optional<uint16_t> SelectRecordingById(const std::string& id)
+      RTC_RUN_ON(worker_thread_);
   // Selects the device with this ID and keeps it as the choice; -1, and the
   // earlier choice stays, when it cannot be selected.
   int32_t KeepPlayoutChoice(std::string id) RTC_RUN_ON(worker_thread_);

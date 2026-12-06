@@ -297,8 +297,7 @@ void AdmProxy::SwitchPlayoutMode() {
     }
     // PERSEPHONE PATCH (ADR-0043 amendment of 2026-12-05): a chosen device
     // that is gone starts no platform stream (fail closed).
-    if (platform_adm_ && SelectChosenPlayoutDevice()) {
-      platform_adm_->InitPlayout();
+    if (platform_adm_ && InitPlatformPlayout() == 0) {
       platform_adm_->StartPlayout();
     }
   } else {
@@ -323,8 +322,7 @@ void AdmProxy::SwitchRecordingAdm() {
   // PERSEPHONE PATCH (ADR-0043 amendment of 2026-12-05): a chosen device
   // that is gone starts no platform stream (fail closed).
   if (adm) {
-    if (SelectChosenRecordingDevice()) {
-      adm->InitRecording();
+    if (InitPlatformRecording() == 0) {
       adm->StartRecording();
     }
   } else {
@@ -481,48 +479,112 @@ std::optional<uint16_t> AdmProxy::FindRecordingDevice(const std::string& id) {
 
 // libwebrtc's Windows module lists the endpoints again in Set*Device(index)
 // and keeps the device at that index in its new list. So after it selects,
-// the proxy reads the ID at that index again. A list that changed between
-// the two readings shows another ID there; the device is then found and
-// selected again, at most kSelectionTries times. A list that changes and
-// changes back between the two readings is not seen.
+// the proxy finds the ID again: the one device with it must still be at
+// that index. A list that changed between the two readings has it at
+// another index, or has a second device with it; the device is then found
+// and selected again, at most kSelectionTries times. A list that changes
+// and changes back between the two readings is not seen.
 constexpr int kSelectionTries = 3;
 
-bool AdmProxy::SelectPlayoutById(const std::string& id) {
+std::optional<uint16_t> AdmProxy::SelectPlayoutById(const std::string& id) {
   for (int i = 0; i < kSelectionTries; ++i) {
     const std::optional<uint16_t> found = FindPlayoutDevice(id);
     if (!found || platform_adm_->SetPlayoutDevice(*found) != 0) {
-      return false;
+      return std::nullopt;
     }
-    if (PlatformPlayoutDeviceId(*found) == id) {
+    if (FindPlayoutDevice(id) == found) {
       selected_playout_device_ = DeviceSelection(*found);
-      return true;
+      return found;
     }
   }
   RTC_LOG(LS_WARNING) << "AdmProxy: the playout device list changed during "
                          "each selection";
-  return false;
+  return std::nullopt;
 }
 
-bool AdmProxy::SelectRecordingById(const std::string& id) {
+std::optional<uint16_t> AdmProxy::SelectRecordingById(const std::string& id) {
   for (int i = 0; i < kSelectionTries; ++i) {
     const std::optional<uint16_t> found = FindRecordingDevice(id);
     if (!found || platform_adm_->SetRecordingDevice(*found) != 0) {
-      return false;
+      return std::nullopt;
     }
-    if (PlatformRecordingDeviceId(*found) == id) {
+    if (FindRecordingDevice(id) == found) {
       selected_recording_device_ = DeviceSelection(*found);
-      return true;
+      return found;
     }
   }
   RTC_LOG(LS_WARNING) << "AdmProxy: the recording device list changed during "
                          "each selection";
-  return false;
+  return std::nullopt;
 }
 
-// A stream that is initialized was opened through this check. Stopping a
-// stream clears that state (libwebrtc's Windows module does so on every
-// path of StopPlayout and StopRecording), so a stream that starts again is
-// checked again.
+// The Windows module also lists the endpoints again in InitPlayout and
+// InitRecording (InitSpeakerLocked, InitMicrophoneLocked) and opens the
+// device at the selected index in that list. So after the init the proxy
+// finds the chosen ID again. If the one device with it is not at the
+// selected index, the module may have opened another device: the proxy
+// stops the stream, which clears the init before anything plays or
+// records, and selects and inits again, at most kSelectionTries times. A
+// list that changes and changes back between the module's listing and the
+// proxy's is not seen. A stream that is already initialized was opened
+// through this check, so it is left alone.
+int32_t AdmProxy::InitPlatformPlayout() {
+  if (!chosen_playout_device_ || platform_adm_->PlayoutIsInitialized()) {
+    return platform_adm_->InitPlayout();
+  }
+  for (int i = 0; i < kSelectionTries; ++i) {
+    const std::optional<uint16_t> selected =
+        SelectPlayoutById(*chosen_playout_device_);
+    if (!selected) {
+      RTC_LOG(LS_WARNING) << "AdmProxy: the chosen playout device is gone, "
+                             "not unique or refused; playout does not start";
+      return -1;
+    }
+    const int32_t result = platform_adm_->InitPlayout();
+    if (result != 0) {
+      return result;
+    }
+    if (FindPlayoutDevice(*chosen_playout_device_) == selected) {
+      return 0;
+    }
+    platform_adm_->StopPlayout();
+  }
+  RTC_LOG(LS_WARNING) << "AdmProxy: the playout device list changed during "
+                         "each init; playout does not start";
+  return -1;
+}
+
+int32_t AdmProxy::InitPlatformRecording() {
+  if (!chosen_recording_device_ || platform_adm_->RecordingIsInitialized()) {
+    return platform_adm_->InitRecording();
+  }
+  for (int i = 0; i < kSelectionTries; ++i) {
+    const std::optional<uint16_t> selected =
+        SelectRecordingById(*chosen_recording_device_);
+    if (!selected) {
+      RTC_LOG(LS_WARNING) << "AdmProxy: the chosen recording device is gone, "
+                             "not unique or refused; recording does not start";
+      return -1;
+    }
+    const int32_t result = platform_adm_->InitRecording();
+    if (result != 0) {
+      return result;
+    }
+    if (FindRecordingDevice(*chosen_recording_device_) == selected) {
+      return 0;
+    }
+    platform_adm_->StopRecording();
+  }
+  RTC_LOG(LS_WARNING) << "AdmProxy: the recording device list changed during "
+                         "each init; recording does not start";
+  return -1;
+}
+
+// A stream that is initialized was opened through the check of
+// InitPlatformPlayout or InitPlatformRecording. Stopping a stream clears
+// that state (libwebrtc's Windows module does so on every path of
+// StopPlayout and StopRecording), so a stream that starts again is checked
+// again.
 bool AdmProxy::SelectChosenPlayoutDevice() {
   if (!chosen_playout_device_) {
     return true;
@@ -691,10 +753,7 @@ int32_t AdmProxy::InitPlayout() {
     RTC_DCHECK_RUN_ON(worker_thread_);
     if (IsPlatformPlayoutActive()) {
       // PERSEPHONE PATCH (ADR-0043 amendment of 2026-12-05): fail closed.
-      if (!SelectChosenPlayoutDevice()) {
-        return -1;
-      }
-      return platform_adm_->InitPlayout();
+      return InitPlatformPlayout();
     }
     // Synthetic mode
     if (synthetic_adm_) {
@@ -735,11 +794,9 @@ int32_t AdmProxy::InitRecording() {
       // Return success to avoid breaking WebRTC's initialization flow
       return 0;
     }
-    // PERSEPHONE PATCH (ADR-0043 amendment of 2026-12-05): fail closed.
-    if (!SelectChosenRecordingDevice()) {
-      return -1;
-    }
-    return adm->InitRecording();
+    // PERSEPHONE PATCH (ADR-0043 amendment of 2026-12-05): fail closed. The
+    // recording module is the platform module.
+    return InitPlatformRecording();
   });
 }
 

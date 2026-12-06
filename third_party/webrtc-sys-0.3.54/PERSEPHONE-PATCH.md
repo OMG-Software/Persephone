@@ -77,26 +77,36 @@ Each change is marked `PERSEPHONE PATCH (ADR-0043)`.
 - After a choice, the four `SetPlayoutDevice`/`SetRecordingDevice`
   overrides, which the engine calls, ignore their argument and answer 0, so
   `adm_helpers::Init` goes on to the other device.
+- The platform module of Windows selects by index and lists the endpoints
+  again both in `SetPlayoutDevice(index)`/`SetRecordingDevice(index)` and
+  in `InitPlayout`/`InitRecording` (`InitSpeakerLocked`,
+  `InitMicrophoneLocked`); the init opens the device at the selected index
+  in its own new list (libwebrtc source, not measured). It gives no way to
+  read the GUID of the device it opens.
 - `SelectPlayoutById` and `SelectRecordingById` find the ID in the current
-  list, select that index, and then read the ID at that index again. The
-  platform module of Windows lists the endpoints again in
-  `SetPlayoutDevice(index)` and `SetRecordingDevice(index)` and keeps the
-  device at that index in its new list (libwebrtc source, not measured), and
-  it gives no way to read the GUID of the device it keeps. Another ID at
-  the index means that the list changed during the selection: they select
-  again, at most `kSelectionTries` (3) times, then fail. A list that
-  changes and changes back between the two readings is not seen, and
-  another device can then open (ADR-0043, amendment of 2026-12-05).
+  list, select that index, and then find the ID again: the one device with
+  it must still be at that index. If not, the list changed during the
+  selection or a second device got the ID: they select again, at most
+  `kSelectionTries` (3) times, then fail. They give the selected index.
+- `InitPlatformPlayout` and `InitPlatformRecording` initialize the
+  platform stream on the chosen device: they select it through the above,
+  initialize, and find the ID again. If the one device with it is not at
+  the selected index, the module may have opened another device: they
+  stop the stream, which clears the init before anything plays or records,
+  and try again, at most 3 times, then fail. With no choice they call the
+  module's own init. `InitPlayout`, `InitRecording`, `SwitchPlayoutMode` and
+  `SwitchRecordingAdm` use them, and the switches start a stream only after
+  a successful init. If the device is gone, not unique or refused, or the
+  list changed at each try, no platform stream starts (fail closed): never
+  the engine's default, and never the device that now has the old index. A
+  list that changes and changes back between the module's listing in the
+  init and the proxy's next listing is not seen, and another device can
+  then stay open (ADR-0043, amendment of 2026-12-05).
 - `SelectChosenPlayoutDevice` and `SelectChosenRecordingDevice` select the
-  chosen ID through them. `InitPlayout`, `InitRecording`,
-  `SwitchPlayoutMode` and `SwitchRecordingAdm` call them first. If the
-  device is gone, not unique or refused, or the list changed during each
-  selection, no platform stream starts (fail closed): never the engine's
-  default, and never the device that now has the old index. A stream that
-  is already initialized was opened through this check, so it is left
-  alone. The Windows module clears that state on each `StopPlayout` and
-  `StopRecording` (libwebrtc source), so a stream that starts again is
-  checked again.
+  chosen ID for the engine's setters. A stream that is already initialized
+  was opened through the check above, so it is left alone. The Windows
+  module clears that state on each `StopPlayout` and `StopRecording`
+  (libwebrtc source), so a stream that starts again is checked again.
 - `AdmProxy`'s constructor takes an optional `PlatformAdmMaker`, which
   makes the platform module in place of `CreateAudioDeviceModule`. Only the
   check below passes one; the factory passes none.
@@ -110,11 +120,13 @@ Each change is marked `PERSEPHONE PATCH (ADR-0043)`.
   against a fake platform module (`AudioDeviceModuleDefault` with a device
   list that the check changes, a silent `AudioTransport`, and its own
   worker thread). The fake clears its initialized state when a stream
-  stops, as the Windows module does, and can put a new device at the top of
-  its list during a selection, as a list change during the Windows module's
-  own listing would. It makes the voice engine's calls
-  (`adm_helpers::Init`'s defaults, then the stream starts and a switch to
-  the synthetic module and back) for eight cases: no platform module; a
+  stops, as the Windows module does, and opens the device at the selected
+  index in its current list. It can put a new device at the top of its list,
+  or a given device at its end, during a selection or an open, as a list
+  change during the Windows module's own listing would. It makes the voice
+  engine's calls (`adm_helpers::Init`'s defaults, then the stream starts
+  and a switch to the synthetic module and back) for ten cases: no platform
+  module; a
   chosen speaker and microphone removed before the engine starts, then back
   at another index; refused; the identity (devices with no GUID and a GUID
   that two devices share cannot be chosen, two devices of one name with
@@ -126,7 +138,12 @@ Each change is marked `PERSEPHONE PATCH (ADR-0043)`.
   index now names another device); a list that changes during the
   selection (an empty or unknown ID cannot be chosen, a choice by ID and a
   stream start with one change open the chosen device, and a change at each
-  selection opens nothing); a chosen microphone removed while it records
+  selection opens nothing); a list that changes during the init (one
+  change still opens the chosen device, and a change at each init leaves
+  nothing open or started); a second device that gets the chosen GUID
+  during a selection or an init (nothing is chosen, nothing stays open, and
+  the chosen device opens when its GUID is unique again); a chosen
+  microphone removed while it records
   (switching recording off and on, an engine start that fails, and the
   platform module released and taken again open nothing, though the
   module's old index now names another microphone; it opens when it comes
@@ -142,7 +159,8 @@ Each change is marked `PERSEPHONE PATCH (ADR-0043)`.
   return to their level. With the guard in `InitPlayout` removed on
   purpose, it failed ("playout started with the chosen speaker gone"); with
   the name taken as the ID again, it failed ("a device with no GUID was
-  chosen"). On 6 December 2026: with the re-read in `SelectPlayoutById`
+  chosen"). On 6 December 2026, on the source before the check after the
+  init (`1f15abe`, `cfbdb2a`): with the re-read in `SelectPlayoutById`
   removed, it failed ("another speaker opened when the list changed during
   the selection"), and in `SelectRecordingById` the same for the
   microphone; with the check removed from `SwitchPlayoutMode`, it failed,
@@ -163,7 +181,16 @@ Each change is marked `PERSEPHONE PATCH (ADR-0043)`.
   clearing removed, it passed, because the check held. So no case tests
   that check alone, and none can through the proxy's calls: the
   microphone case checks that no switch opens a stream, and it fails only
-  when both guards are gone.
+  when both guards are gone. On the source with the check after the init:
+  with that check removed from `InitPlatformPlayout`, it failed ("another
+  speaker stayed open when the list changed during the init"), and from
+  `InitPlatformRecording` the same for the microphone; with
+  `SelectPlayoutById` or `SelectRecordingById` checking only the GUID at
+  the index, it failed ("a device was chosen while a second device got its
+  GUID"); with the check after the selection removed from
+  `SelectPlayoutById`, it failed ("a stream opened on another device": the
+  check after the init closed each wrong device again, but the case counts
+  the opens).
   `given_chosen_devices_when_the_voice_engine_starts_and_stops_then_playout_opens_and_all_is_released`
   is the workload with the real platform module: three factories, an index
   past each list refused, a listed speaker and microphone chosen by ID (a

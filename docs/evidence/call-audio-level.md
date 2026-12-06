@@ -541,13 +541,13 @@ Third rerun on 6 December 2026, after the review of commit `62c6997`
   that changes and changes back between the two readings is still not
   seen (ADR-0043 records this limit).
 
-Source: `src/adm_proxy.cpp` SHA-256
+Source: `third_party/webrtc-sys-0.3.54/src/adm_proxy.cpp` SHA-256
 `d464891cb77b95d6818caccb8e338e1f29a9d17858ebc1e2afcfebc9e3c5cf9a`,
-`include/livekit/adm_proxy.h` SHA-256
+`third_party/webrtc-sys-0.3.54/include/livekit/adm_proxy.h` SHA-256
 `afcb6fe00880d4fbaca69c8480ba4b6b3f36faac95b312f3fdefe97d1ac410c6`,
-`src/audio_device_controller.cpp` SHA-256
+`third_party/webrtc-sys-0.3.54/src/audio_device_controller.cpp` SHA-256
 `ab2067ac4fbad509706b158dedc7352eced87804c2bf9c72c5bdd5f06b1e5da7`,
-`src/adm_device_choice_check.cpp` SHA-256
+`third_party/webrtc-sys-0.3.54/src/adm_device_choice_check.cpp` SHA-256
 `0e5b435a2a264b58a24b768e1111fdc820ea91b646f26c280a9920ef421cbae4`,
 `crates/call-worker/src/native_volume_tests.rs` SHA-256
 `54e128a4e88dea2748e38ec702244281e229e543c801da57109a0cf0208f5932`.
@@ -606,7 +606,7 @@ start fail (which leaves `recording_` set), releases and takes the
 platform module again, and switches recording off and on again. Nothing
 opens, although the module's old index now names another microphone, and
 the microphone opens again when it comes back. Source:
-`src/adm_device_choice_check.cpp` SHA-256 `3ee9e4d45d86fabbe201a4b8522917ac4c9dba178e9d1ae5b2b035dbce72f7a0`,
+`third_party/webrtc-sys-0.3.54/src/adm_device_choice_check.cpp` SHA-256 `3ee9e4d45d86fabbe201a4b8522917ac4c9dba178e9d1ae5b2b035dbce72f7a0`,
 `crates/call-worker/src/native_volume_tests.rs` SHA-256 `d7c48aca7d319707d1593b67b5b4c0b60eb8449a0d19192e2346e3844469c629`; the
 other files as above.
 
@@ -622,7 +622,7 @@ The ignored microphone tests were not run again: this change adds a case
 to the fake-module check only.
 
 Controls with the filter `given_a_chosen_device_that_is_gone`, each with
-`src/adm_proxy.cpp` changed on purpose and restored after it (same
+`third_party/webrtc-sys-0.3.54/src/adm_proxy.cpp` changed on purpose and restored after it (same
 SHA-256 as above; logs `control2-*.log`):
 
 | Change | Exit | Result |
@@ -638,6 +638,75 @@ check in `SwitchRecordingAdm` alone. No call of the proxy reaches that
 branch with `recording_` set, so no case can; the case fails only when
 the check and the clearing are both gone.
 
+Fourth rerun on 6 December 2026, after the review of commit `cfbdb2a`
+(device choice only; no measurement was rerun). Correction of the third
+rerun and of the ADR-0043 text: they said that the init opens the device
+that the selection keeps. The libwebrtc source (`webrtc-sdk/webrtc`
+a545de4, `audio_device_core_win.cc`) shows that `InitPlayout` and
+`InitRecording` call `InitSpeakerLocked` and `InitMicrophoneLocked`, which
+list the endpoints again and open the device at the selected index in that
+new list. So one list change between the proxy's re-read and the init
+could open another device. Also, the re-read compared only the GUID at the
+index, so a second device that got the chosen GUID during the selection
+was not seen. The proxy now:
+
+* finds the chosen GUID again after each selection: the one device with it
+  must be at the selected index, so a second device with the GUID fails
+  the selection;
+* finds it again after each init (`InitPlatformPlayout`,
+  `InitPlatformRecording`); if the one device with it is not at the
+  selected index, it stops the stream, which clears the init before
+  anything plays or records, and selects and initializes again, at most
+  three times.
+
+A list that changes and changes back between the init's listing and the
+proxy's next listing is still not seen (ADR-0043 records this limit).
+
+Source: `third_party/webrtc-sys-0.3.54/src/adm_proxy.cpp` SHA-256
+`4bd0bb9f61b9d659eea5015406d2812369a012d3359d8acd0c3c5d7794ce0d7f`,
+`third_party/webrtc-sys-0.3.54/include/livekit/adm_proxy.h` SHA-256
+`725d2cdd19a37fadb81d879d53b4420f7cfacba7eb3e73283a2d20d2e1c0b749`,
+`third_party/webrtc-sys-0.3.54/src/adm_device_choice_check.cpp` SHA-256
+`dea05231d46ede481f0d2beb6ed5c6c218949c365704a1a9567a717254d9927a`,
+`crates/call-worker/src/native_volume_tests.rs` SHA-256
+`77c87781e9092b684b2935d9671d5349add544a85cd3e04462f0ef8c1d09d1b2`;
+`third_party/webrtc-sys-0.3.54/src/audio_device_controller.cpp` as above.
+Logs `fix4-*.log` and `control3-*.log` are in the ignored
+`call-audio-2026-12-06-control/`.
+
+Two cases were added to the fake-module check. In
+`ListChangesDuringTheInit` a device comes while the module opens a stream: with one change the chosen
+device opens, and with a change at each init nothing stays open or starts.
+In `SecondDeviceGetsTheChosenGuid` a second device gets the chosen GUID
+during a selection or an init: nothing is chosen and nothing stays open,
+also when the module opened the chosen device itself, and the chosen
+device opens when its GUID is unique again. With the commands of the
+first table:
+
+| Command | Exit | Result |
+| --- | --- | --- |
+| `cargo fmt --all -- --check` | 0 | no change |
+| the test command, three runs | 0 | 351 passed, 4 ignored each time |
+| the clippy command | 0 | no warning |
+| the test command with the filter `given_chosen_devices_when_the_voice_engine` and `--nocapture` | 0 | 1 passed: 3 speakers and 3 microphones in each of 3 rounds |
+| the test command with `-- --ignored chosen_microphone --nocapture` (opens the microphone) | 0 | 1 passed: recording opened in each of 3 rounds, of 3 microphones |
+
+Controls with the filter `given_a_chosen_device_that_is_gone`, each with
+`third_party/webrtc-sys-0.3.54/src/adm_proxy.cpp` changed on purpose and
+restored after it (same SHA-256 as above):
+
+| Change | Exit | Result |
+| --- | --- | --- |
+| no check after the init in `InitPlatformPlayout` | 101 | failed at the warm-up: "another speaker stayed open when the list changed during the init" |
+| no check after the init in `InitPlatformRecording` | 101 | failed at the warm-up: "another microphone stayed open when the list changed during the init" |
+| `SelectPlayoutById` checks only the GUID at the index | 101 | failed at the warm-up: "a device was chosen while a second device got its GUID" |
+| `SelectRecordingById` checks only the GUID at the index | 101 | failed at the warm-up: "a device was chosen while a second device got its GUID" |
+| no check after the selection in `SelectPlayoutById` | 101 | failed at the warm-up: "a stream opened on another device" (`ListChangesDuringTheSelection`: the check after the init closed each wrong device again, but the case counts the opens) |
+| none, after the controls | 0 | passed |
+
+The controls of the third rerun and of its correction ran on the earlier
+source, before the check after the init.
+
 ## Limits
 
 * No call between two clients was run, and nothing was judged by ear.
@@ -648,5 +717,5 @@ the check and the clearing are both gone.
   start, not on which endpoint; the endpoint comes from runs PA and PB.
   The fail-closed path is tested against a fake platform module only; no
   real device was removed during a run, and no real device list changed
-  during a selection, so the re-read after a selection was not tried on
-  real endpoints.
+  during a selection or an init, so the checks after a selection and after
+  an init were not tried on real endpoints.
