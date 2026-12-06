@@ -80,7 +80,14 @@ Each change is marked `PERSEPHONE PATCH (ADR-0043)`.
   first. If the device is gone, not unique or refused, no platform stream
   starts (fail closed): never the engine's default, and never the device
   that now has the old index. A stream that is already initialized was
-  opened through this check, so it is left alone.
+  opened through this check, so it is left alone. Limit on Windows, read
+  from the libwebrtc source and not measured: the platform module's
+  `SetPlayoutDevice(index)` and `SetRecordingDevice(index)` list the
+  endpoints again and keep the device at that index in the new list. If
+  an endpoint is added or removed between the proxy's reading of the list
+  and the module's, another device can open. The module gives no way to
+  read the GUID of the device it keeps, so the proxy cannot check it
+  (ADR-0043, amendment of 2026-12-05).
 - `AdmProxy`'s constructor takes an optional `PlatformAdmMaker`, which
   makes the platform module in place of `CreateAudioDeviceModule`. Only the
   check below passes one; the factory passes none.

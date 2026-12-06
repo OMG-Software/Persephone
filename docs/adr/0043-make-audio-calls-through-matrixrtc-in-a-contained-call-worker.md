@@ -425,7 +425,8 @@ Decision:
   `Room::connect`: a device that cannot be chosen then stops the join with
   `DeviceNotFound`. If the chosen device goes away after that check, or the
   platform module refuses it, the stream does not start: the proxy never
-  uses the engine's default or the device that now has the old index. This
+  selects the engine's default or the device that now has the old index
+  (on Windows, see the limit below). This
   applies from the choice to the end of the call, also between the check
   and the first peer connection, which starts the voice engine. The worker
   is not told, so the call has no sound in that direction, as for a device
@@ -434,6 +435,19 @@ Decision:
   fails when the device has no GUID, or its GUID cannot be read or is not
   unique; the earlier choice then stays, and the join's choice fails with
   `DeviceNotFound`.
+* Limit on Windows, read from the libwebrtc source (`webrtc-sdk/webrtc`
+  a545de4, `modules/audio_device/win/audio_device_core_win.cc`), not
+  measured: the platform module's `SetPlayoutDevice(index)` and
+  `SetRecordingDevice(index)` list the endpoints again and keep the device
+  at that index in the new list, and `InitPlayout` and `InitRecording`
+  open the device kept. The proxy finds the GUID in its own reading of the
+  list just before. If an endpoint is added or removed between the two
+  readings, the index can name another device, and that device opens: the
+  call then has sound on a device that was not chosen, not no sound. The
+  window lasts from the proxy's reading to the module's, in one selection;
+  its length was not measured. The module gives no way to read the GUID of
+  the device it keeps, so the proxy cannot check it. So on Windows the
+  choice fails closed only when the list does not change in that window.
 * On Linux, a `pulse:` choice opens through the sound server name
   (ADR-0049), and with no choice the worker reads no default. In both
   cases the worker makes no choice through the proxy, and libwebrtc's
@@ -447,6 +461,9 @@ Consequences:
 
 * The call uses the chosen speaker and microphone from the join, and with
   no choice the console defaults, as the amendment of 2026-11-24 intended.
+  On Windows this holds while the device list does not change during a
+  selection; a change in that window can open another device (see the
+  limit in the Decision).
   On a PC whose communications default is another device, call sound moves
   to that other device. A user who wants the communications device chooses
   it.
@@ -475,7 +492,9 @@ Consequences:
   not connected, but the worker checks that only when it selects the
   devices. A chosen device that leaves before the first peer connection
   starts the voice engine gives a call with no sound in that direction and
-  no error. One option keeps this, as for a device lost during the call.
+  no error (on Windows, a device that leaves during the selection itself
+  can give sound on another device; see the limit in the Decision). One
+  option keeps this, as for a device lost during the call.
   The other makes the worker check, after the engine starts, that each
   chosen stream opened, and stop the join with `DeviceNotFound` if one did
   not; the worker does not make that check now. Until the owner decides,
