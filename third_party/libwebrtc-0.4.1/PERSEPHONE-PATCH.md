@@ -40,8 +40,14 @@ Each change is marked `PERSEPHONE PATCH (ADR-0055)`.
   worker thread) call the free functions of
   `webrtc-sys`. The call worker uses them for the manual
   microphone gain and for its diagnostic notes.
+- Amendment of 2026-12-05: `set_adaptive_level(bool) -> bool` calls
+  `webrtc-sys`'s `set_capture_adaptive_level`, the adaptive digital gain
+  controller (AGC2) that the automatic level uses. `CaptureProcessing` has
+  `adaptive_level` and `agc1_digital`, each `None` when the factory has no
+  audio processing module of its own.
 
-Each change is marked `PERSEPHONE PATCH (ADR-0062)`.
+Each change is marked `PERSEPHONE PATCH (ADR-0062)`, the last one
+`PERSEPHONE PATCH (ADR-0062 amendment of 2026-12-05)`.
 
 ## Strong noise suppression (ADR-0074)
 

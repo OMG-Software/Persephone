@@ -271,6 +271,92 @@ ID or name, a key or a token (see the amendment to ADR-0058):
 * Good, because it needs only the track option.
 * Bad, because it does not meet the owner's request for a manual gain.
 
+## Amendment of 2026-12-05: the automatic level uses the adaptive digital gain controller
+
+Status of this amendment: proposed, needs owner approval. On 5 December 2026
+the owner reported that call voices are still soft on Windows and on Linux,
+in calls between two Persephone clients, and that other programs get
+quieter during a call (for that part see the amendment of 2026-12-05 to
+[ADR-0043](0043-make-audio-calls-through-matrixrtc-in-a-contained-call-worker.md)).
+
+Facts from the pinned libwebrtc source (`webrtc-sdk/webrtc` at `a545de4`,
+read on 5 December 2026):
+
+* For automatic gain control, `ApplyAudioProcessingOptions`
+  (`media/engine/audio_processing_controller.cc`) turns on AGC1
+  (`gain_controller1`) in its `kAdaptiveAnalog` mode on Windows and Linux. It
+  never changes `gain_controller2`.
+* AGC1 in that mode corrects the speech level with its digital compressor,
+  between 2 and 12 dB (`kMinCompressionGain`, `kMaxCompressionGain` in
+  `agc_manager_direct.cc`), and asks the system microphone volume for the
+  rest of the correction.
+* libwebrtc's device buffer gives the module no microphone volume and drops
+  the one it asks for: `AudioDeviceBuffer::DeliverRecordedData` passes 0 and
+  a dummy, and `AudioTransportImpl::RecordedDataIsAvailable` ignores both.
+  So the system microphone volume never changes. This answers the open
+  question in the negative consequences above: WebRTC's automatic gain
+  control does not change the system microphone volume here.
+* So a microphone that needs more than about 12 dB to reach AGC1's target
+  stays quiet.
+* The receiving side adds no reduction at the default volume of 100 percent:
+  `ChannelReceive` scales only for a gain under 0.99 or over 1.01, and the
+  mixer does not lower one stream. RNNoise (ADR-0074) runs last, after both
+  gain controllers, and can only lower the level.
+* The voice engine turns AGC1 on each time a peer connection starts it
+  (`ConnectionContext::AddRefMediaEngine`, then `WebRtcVoiceEngine::Init`),
+  not when the factory is made. AGC1's manager reads
+  `analog_gain_controller.enable_digital_adaptive` only when it is made
+  (`InitializeGainController1`), not when the flag changes later.
+
+Decision:
+
+* The automatic level turns on the adaptive digital gain controller (AGC2,
+  `gain_controller2.adaptive_digital`) with libwebrtc's defaults: 5 dB of
+  headroom, at most 50 dB of gain, at most 6 dB of change per second, and a
+  noise floor of at most -50 dBFS. Its input volume controller stays off.
+* AGC1's own digital stage is off in every factory
+  (`enable_digital_adaptive = false`), so AGC1 and AGC2 never both compress.
+  AGC1 still runs while the automatic level is on, because the voice engine
+  turns it on, but here it changes no sound. The flag is in the module's
+  first configuration (`initial_capture_config` in `webrtc-sys`), so no
+  AGC1 manager is ever made with it on, whatever the order of the engine's
+  start and the factory's tasks.
+* `webrtc-sys`: the registry of ADR-0062 also keeps the adaptive level (off
+  at the start). `set_capture_adaptive_level(bool)` stores it and applies it
+  to every live factory in the same worker-thread task as the gain
+  (`apply_capture_settings`), and a new factory takes it.
+  `capture_processing_state()` also reports whether AGC2 runs and whether
+  AGC1 compresses digitally. `libwebrtc`:
+  `native::capture_processing::set_adaptive_level`.
+* The worker sets the adaptive level wherever it sets the gain: at the join,
+  before the first sound, and in `apply_microphone`. The track's own
+  automatic gain control is still set as before. The automatic level counts
+  as set only when both were taken.
+* The diagnostic note at each microphone setting adds "adaptive digital" and
+  "first-stage digital" (AGC1's digital stage), each on, off or unknown.
+
+Consequences:
+
+* A quiet microphone is raised until speech reaches a steady level, also
+  when it needs more than 12 dB. The manual gain still applies first.
+* With the automatic level off, nothing changes: AGC1 and AGC2 are both off.
+* AGC2 can raise background sound between words up to its noise floor limit.
+  WebRTC's noise suppression runs before it and RNNoise after it.
+* No new native thread, callback, observer or strong reference. The protocol,
+  the profile record and the page do not change.
+* Measured on Linux on 5 December 2026 (test VM, synthetic speech through
+  a PipeWire null source, an ignored loopback test; see
+  [call audio level](../evidence/call-audio-level.md)): with the automatic
+  level on, speech at -40 dBFS RMS arrived 8.4 dB louder than before the
+  change (9.6 dB with RNNoise off). Speech at -30 dBFS RMS arrived 1.2 dB
+  quieter. After the change both inputs arrived within 1.2 dB of each
+  other. Before it, the level followed the input, about 11 dB above the
+  level with the automatic level off. So the change raises speech that is
+  quieter than about -30 dBFS RMS at the microphone, and does not make
+  louder speech louder.
+* Not measured yet: Windows and macOS, input quieter than -40 dBFS, peaks
+  and clipping, and a call between two clients by ear.
+
 ## Links
 
 * [ADR-0004](0004-separate-the-key-holding-core-from-the-web-view-process.md)

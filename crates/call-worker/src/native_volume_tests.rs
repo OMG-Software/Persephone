@@ -222,10 +222,12 @@ fn platform_audio_offers_no_builtin_aec() {
     }
 }
 
-/// The microphone gain and the strong noise suppression switch (ADR-0074)
-/// are each one value for the whole process. Every test that sets either
-/// holds this lock for its whole run, so no other test changes them between
-/// a set and the read that checks it. The worker's own setters (`run` and
+/// The microphone gain, the adaptive level (ADR-0062 amendment of
+/// 2026-12-05) and the strong noise suppression switch (ADR-0074) are each
+/// one value for the whole process. Every test that sets one of them, or
+/// turns a device track's automatic gain control off, holds this lock for
+/// its whole run, so no other test changes what it reads between a set and
+/// the read that checks it. The worker's own setters (`run` and
 /// `apply_microphone` in `session.rs`) are not reached by unit tests.
 static GAIN_TESTS: Mutex<()> = Mutex::new(());
 
@@ -282,6 +284,14 @@ fn gain_round() {
             "after a gain of {percent}"
         );
     }
+    // The adaptive level (amendment of 2026-12-05) goes through the same
+    // registry and the same task as the gain, so it gets the same workload.
+    for on in [true, false, true, false] {
+        assert!(capture_processing::set_adaptive_level(on));
+        let read = capture_processing::capture_processing().expect("the factory is alive");
+        assert_eq!(read.adaptive_level, Some(on));
+        assert_eq!(read.gain_percent, Some(expected), "the gain stays");
+    }
     // A track that no device feeds may refuse the options. The call must be
     // safe either way, also after the factory's other tracks are dropped.
     let track = local_track(&factory);
@@ -290,6 +300,61 @@ fn gain_round() {
     drop(track);
     assert!(capture_processing::set_capture_gain_percent(250));
     drop(factory);
+}
+
+/// GIVEN the adaptive level asked for, or not, before a peer connection
+/// factory is made (ADR-0062 amendment of 2026-12-05)
+/// WHEN the factory is read, a peer connection starts its voice engine, and
+/// the choice changes while it lives
+/// THEN the audio processing module runs the adaptive digital gain
+/// controller (AGC2) exactly when it is asked for, and AGC1 never
+/// compresses digitally, also after the engine's start turned AGC1 on: that
+/// start makes AGC1's manager, which reads the flag only then.
+///
+/// The report is the oldest live factory's, which can be another test's
+/// (see `gain_round`). Both checks hold for every live factory, so they are
+/// exact for any of them. That AGC1 runs is read only when the reported
+/// factory's engine has started and asks for gain control, as this
+/// factory's does unless another test holds an older one.
+#[test]
+fn given_the_adaptive_level_when_a_factory_is_read_then_agc2_follows_it_and_agc1_never_compresses()
+{
+    let _gain = gain_tests();
+    for on in [true, false] {
+        assert!(capture_processing::set_adaptive_level(on));
+        let factory = PeerConnectionFactory::default();
+        let made = capture_processing::capture_processing().expect("a live factory reports");
+        assert_eq!(
+            made.adaptive_level,
+            Some(on),
+            "a factory made after the choice takes it: {made:?}"
+        );
+        assert_eq!(made.agc1_digital, Some(false), "{made:?}");
+        let peer = factory
+            .create_peer_connection(RtcConfiguration::default())
+            .expect("a peer connection starts the voice engine");
+        let started = capture_processing::capture_processing().expect("the factory is alive");
+        if started.auto_gain_control.requested == Some(true) {
+            // The reported engine has started and asks for gain control (a
+            // local track of another test can ask for none): AGC1 or AGC2
+            // runs; with the adaptive level off, that is AGC1.
+            assert_eq!(started.auto_gain_control.active, Some(true), "{started:?}");
+        }
+        assert_eq!(started.adaptive_level, Some(on), "{started:?}");
+        assert_eq!(
+            started.agc1_digital,
+            Some(false),
+            "AGC1 never compresses digitally: {started:?}"
+        );
+        assert!(capture_processing::set_adaptive_level(!on));
+        let changed = capture_processing::capture_processing().expect("the factory is alive");
+        assert_eq!(changed.adaptive_level, Some(!on), "{changed:?}");
+        assert_eq!(changed.agc1_digital, Some(false), "{changed:?}");
+        peer.close();
+        drop(peer);
+        drop(factory);
+    }
+    assert!(capture_processing::set_adaptive_level(false));
 }
 
 /// GIVEN a microphone gain set before and while peer connection factories
@@ -329,6 +394,9 @@ fn given_repeated_factories_when_the_gain_is_set_then_each_takes_it_and_resource
 #[test]
 fn given_a_device_track_when_automatic_level_changes_then_webrtc_takes_it() {
     use livekit::prelude::{LocalAudioTrack, PlatformAudio};
+    // The track's factory is LiveKit's runtime factory, often the oldest,
+    // whose report the other gain tests read.
+    let _gain = gain_tests();
     let Ok(audio) = PlatformAudio::new() else {
         return;
     };
@@ -372,6 +440,8 @@ fn loopback_automatic_level_follows_the_request_while_the_track_is_sent() {
         if !factory.acquire_platform_adm() {
             return;
         }
+        // As the worker does before the first sound (amendment of 2026-12-05).
+        assert!(capture_processing::set_adaptive_level(true));
         factory.set_adm_recording_enabled(true);
         // The receiving side of the loopback must not play the microphone
         // through the speakers.
@@ -463,6 +533,8 @@ fn loopback_automatic_level_follows_the_request_while_the_track_is_sent() {
         );
         let sent = report("sent, automatic level on");
         assert_eq!(sent.auto_gain_control.active, Some(true), "{sent:?}");
+        assert_eq!(sent.adaptive_level, Some(true), "{sent:?}");
+        assert_eq!(sent.agc1_digital, Some(false), "{sent:?}");
         assert!(
             sent.recording,
             "the device module reports capture: {sent:?}"
@@ -510,6 +582,7 @@ fn loopback_automatic_level_follows_the_request_while_the_track_is_sent() {
         eprintln!("LOOPBACK strong noise suppression off: {still:?}");
         assert_eq!(still.frames_denoised, stopped.frames_denoised);
         capture_processing::set_strong_noise_suppression(true);
+        assert!(capture_processing::set_adaptive_level(false));
         sender.close();
         receiver.close();
         drop(track);

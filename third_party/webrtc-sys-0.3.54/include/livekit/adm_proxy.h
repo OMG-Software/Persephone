@@ -167,6 +167,17 @@ class AdmProxy : public webrtc::AudioDeviceModule {
   int32_t SetRecordingDevice(uint16_t index) override;
   int32_t SetRecordingDevice(WindowsDeviceType device) override;
 
+  // PERSEPHONE PATCH (ADR-0043 amendment of 2026-12-05): a device that the
+  // application chooses, through AudioDeviceController. The voice engine
+  // selects its own default each time it starts (`adm_helpers::Init`: the
+  // default communications device on Windows, index 0 elsewhere), through
+  // the four setters above. After a choice that the platform module took,
+  // those setters select the chosen device in place of the engine's default,
+  // so the choice survives the engine's start. If the platform module then
+  // refuses the chosen device, the engine's own selection applies.
+  int32_t ChoosePlayoutDevice(uint16_t index);
+  int32_t ChooseRecordingDevice(uint16_t index);
+
   int32_t PlayoutIsAvailable(bool* available) override;
   int32_t InitPlayout() override;
   bool PlayoutIsInitialized() const override;
@@ -257,6 +268,12 @@ class AdmProxy : public webrtc::AudioDeviceModule {
   // (ref_count > 0 && playout_enabled)
   bool IsPlatformPlayoutActive() const RTC_RUN_ON(worker_thread_);
 
+  // PERSEPHONE PATCH (ADR-0043 amendment of 2026-12-05): selects the chosen
+  // device in place of the one the caller asks for. False when no device
+  // was chosen, or when the platform module refuses it.
+  bool SelectChosenPlayoutDevice() RTC_RUN_ON(worker_thread_);
+  bool SelectChosenRecordingDevice() RTC_RUN_ON(worker_thread_);
+
   // Returns the ADM to use for recording operations.
   // Platform ADM when recording is enabled (ref_count > 0 && recording_enabled),
   // nullptr otherwise (recording not available in synthetic mode).
@@ -318,6 +335,12 @@ class AdmProxy : public webrtc::AudioDeviceModule {
   std::optional<DeviceSelection> selected_playout_device_
       RTC_GUARDED_BY(worker_thread_);
   std::optional<DeviceSelection> selected_recording_device_
+      RTC_GUARDED_BY(worker_thread_);
+  // PERSEPHONE PATCH (ADR-0043 amendment of 2026-12-05): the last device
+  // chosen through ChoosePlayoutDevice/ChooseRecordingDevice that the
+  // platform module took, or that waits for it.
+  std::optional<uint16_t> chosen_playout_device_ RTC_GUARDED_BY(worker_thread_);
+  std::optional<uint16_t> chosen_recording_device_
       RTC_GUARDED_BY(worker_thread_);
 
   // Observer registered before the Platform ADM exists, stored for the same

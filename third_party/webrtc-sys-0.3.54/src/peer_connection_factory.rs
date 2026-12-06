@@ -49,6 +49,11 @@ pub mod ffi {
         pub noise_active: i8,
         pub agc_requested: i8,
         pub agc_active: i8,
+        /// PERSEPHONE PATCH (ADR-0062 amendment of 2026-12-05): whether the
+        /// adaptive digital gain controller (AGC2) runs, and whether AGC1
+        /// compresses digitally. Both mean nothing when `module` is false.
+        pub adaptive_level: bool,
+        pub agc1_digital: bool,
         /// What the audio device module does now: playout prepared and
         /// running, and capture running.
         pub playout_initialized: bool,
@@ -127,6 +132,8 @@ pub mod ffi {
 
         // PERSEPHONE PATCH (ADR-0062).
         fn set_capture_gain_percent(percent: u16) -> bool;
+        // PERSEPHONE PATCH (ADR-0062 amendment of 2026-12-05).
+        fn set_capture_adaptive_level(on: bool) -> bool;
         fn capture_processing_state() -> CaptureProcessing;
 
         fn create_peer_connection(

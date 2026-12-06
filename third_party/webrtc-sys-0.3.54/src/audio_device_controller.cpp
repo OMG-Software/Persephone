@@ -72,12 +72,15 @@ rust::String AudioDeviceController::recording_device_guid(uint16_t index) const 
   return rust::String("index:" + std::to_string(index));
 }
 
+// PERSEPHONE PATCH (ADR-0043 amendment of 2026-12-05): each selection here is
+// the application's choice, so it goes to ChoosePlayoutDevice or
+// ChooseRecordingDevice, which the voice engine's start keeps.
 bool AudioDeviceController::set_playout_device(uint16_t index) const {
-  return adm_proxy_->SetPlayoutDevice(index) == 0;
+  return adm_proxy_->ChoosePlayoutDevice(index) == 0;
 }
 
 bool AudioDeviceController::set_recording_device(uint16_t index) const {
-  return adm_proxy_->SetRecordingDevice(index) == 0;
+  return adm_proxy_->ChooseRecordingDevice(index) == 0;
 }
 
 bool AudioDeviceController::set_playout_device_by_guid(rust::String guid) const {
@@ -94,7 +97,7 @@ bool AudioDeviceController::set_playout_device_by_guid(rust::String guid) const 
       size_t pos = 0;
       int idx = std::stoi(target_guid.substr(6), &pos);
       if (pos == target_guid.length() - 6 && idx >= 0 && idx < count) {
-        return adm_proxy_->SetPlayoutDevice(static_cast<uint16_t>(idx)) == 0;
+        return adm_proxy_->ChoosePlayoutDevice(static_cast<uint16_t>(idx)) == 0;
       }
     } catch (...) {}
     return false;
@@ -106,7 +109,7 @@ bool AudioDeviceController::set_playout_device_by_guid(rust::String guid) const 
     char device_guid[webrtc::kAdmMaxGuidSize] = {0};
     if (adm_proxy_->PlayoutDeviceName(i, name, device_guid) == 0) {
       if (device_guid[0] != '\0' && target_guid == std::string(device_guid)) {
-        return adm_proxy_->SetPlayoutDevice(i) == 0;
+        return adm_proxy_->ChoosePlayoutDevice(i) == 0;
       }
     }
   }
@@ -117,7 +120,7 @@ bool AudioDeviceController::set_playout_device_by_guid(rust::String guid) const 
     char device_guid[webrtc::kAdmMaxGuidSize] = {0};
     if (adm_proxy_->PlayoutDeviceName(i, name, device_guid) == 0) {
       if (target_guid == std::string(name)) {
-        return adm_proxy_->SetPlayoutDevice(i) == 0;
+        return adm_proxy_->ChoosePlayoutDevice(i) == 0;
       }
     }
   }
@@ -126,7 +129,7 @@ bool AudioDeviceController::set_playout_device_by_guid(rust::String guid) const 
   // On mobile platforms, device selection is a no-op (system handles routing),
   // so fall back to default device (index 0).
   if (count > 0) {
-    return adm_proxy_->SetPlayoutDevice(0) == 0;
+    return adm_proxy_->ChoosePlayoutDevice(0) == 0;
   }
 #endif
 
@@ -147,7 +150,7 @@ bool AudioDeviceController::set_recording_device_by_guid(rust::String guid) cons
       size_t pos = 0;
       int idx = std::stoi(target_guid.substr(6), &pos);
       if (pos == target_guid.length() - 6 && idx >= 0 && idx < count) {
-        return adm_proxy_->SetRecordingDevice(static_cast<uint16_t>(idx)) == 0;
+        return adm_proxy_->ChooseRecordingDevice(static_cast<uint16_t>(idx)) == 0;
       }
     } catch (...) {}
     return false;
@@ -159,7 +162,7 @@ bool AudioDeviceController::set_recording_device_by_guid(rust::String guid) cons
     char device_guid[webrtc::kAdmMaxGuidSize] = {0};
     if (adm_proxy_->RecordingDeviceName(i, name, device_guid) == 0) {
       if (device_guid[0] != '\0' && target_guid == std::string(device_guid)) {
-        return adm_proxy_->SetRecordingDevice(i) == 0;
+        return adm_proxy_->ChooseRecordingDevice(i) == 0;
       }
     }
   }
@@ -170,7 +173,7 @@ bool AudioDeviceController::set_recording_device_by_guid(rust::String guid) cons
     char device_guid[webrtc::kAdmMaxGuidSize] = {0};
     if (adm_proxy_->RecordingDeviceName(i, name, device_guid) == 0) {
       if (target_guid == std::string(name)) {
-        return adm_proxy_->SetRecordingDevice(i) == 0;
+        return adm_proxy_->ChooseRecordingDevice(i) == 0;
       }
     }
   }
@@ -179,7 +182,7 @@ bool AudioDeviceController::set_recording_device_by_guid(rust::String guid) cons
   // On mobile platforms, device selection is a no-op (system handles routing),
   // so fall back to default device (index 0).
   if (count > 0) {
-    return adm_proxy_->SetRecordingDevice(0) == 0;
+    return adm_proxy_->ChooseRecordingDevice(0) == 0;
   }
 #endif
 

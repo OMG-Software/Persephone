@@ -410,9 +410,69 @@ int32_t AdmProxy::RecordingDeviceName(uint16_t index,
   });
 }
 
+// PERSEPHONE PATCH (ADR-0043 amendment of 2026-12-05): the voice engine
+// selects its default device through these four setters each time it starts
+// (`adm_helpers::Init`). A device that the application chose comes first.
+bool AdmProxy::SelectChosenPlayoutDevice() {
+  if (!chosen_playout_device_) {
+    return false;
+  }
+  if (platform_adm_ &&
+      platform_adm_->SetPlayoutDevice(*chosen_playout_device_) != 0) {
+    RTC_LOG(LS_WARNING) << "AdmProxy: the chosen playout device was refused; "
+                           "the requested one applies";
+    return false;
+  }
+  selected_playout_device_ = DeviceSelection(*chosen_playout_device_);
+  return true;
+}
+
+bool AdmProxy::SelectChosenRecordingDevice() {
+  if (!chosen_recording_device_) {
+    return false;
+  }
+  if (platform_adm_ &&
+      platform_adm_->SetRecordingDevice(*chosen_recording_device_) != 0) {
+    RTC_LOG(LS_WARNING) << "AdmProxy: the chosen recording device was "
+                           "refused; the requested one applies";
+    return false;
+  }
+  selected_recording_device_ = DeviceSelection(*chosen_recording_device_);
+  return true;
+}
+
+int32_t AdmProxy::ChoosePlayoutDevice(uint16_t index) {
+  return RunOnWorker([this, index] {
+    RTC_DCHECK_RUN_ON(worker_thread_);
+    const int32_t result =
+        platform_adm_ ? platform_adm_->SetPlayoutDevice(index) : 0;
+    if (result == 0) {
+      chosen_playout_device_ = index;
+      selected_playout_device_ = DeviceSelection(index);
+    }
+    return result;
+  });
+}
+
+int32_t AdmProxy::ChooseRecordingDevice(uint16_t index) {
+  return RunOnWorker([this, index] {
+    RTC_DCHECK_RUN_ON(worker_thread_);
+    const int32_t result =
+        platform_adm_ ? platform_adm_->SetRecordingDevice(index) : 0;
+    if (result == 0) {
+      chosen_recording_device_ = index;
+      selected_recording_device_ = DeviceSelection(index);
+    }
+    return result;
+  });
+}
+
 int32_t AdmProxy::SetPlayoutDevice(uint16_t index) {
   return RunOnWorker([this, index] {
     RTC_DCHECK_RUN_ON(worker_thread_);
+    if (SelectChosenPlayoutDevice()) {
+      return 0;
+    }
     selected_playout_device_ = DeviceSelection(index);
     if (platform_adm_) {
       return platform_adm_->SetPlayoutDevice(index);
@@ -424,6 +484,9 @@ int32_t AdmProxy::SetPlayoutDevice(uint16_t index) {
 int32_t AdmProxy::SetPlayoutDevice(WindowsDeviceType device) {
   return RunOnWorker([this, device] {
     RTC_DCHECK_RUN_ON(worker_thread_);
+    if (SelectChosenPlayoutDevice()) {
+      return 0;
+    }
     selected_playout_device_ = DeviceSelection(device);
     if (platform_adm_) {
       return platform_adm_->SetPlayoutDevice(device);
@@ -435,6 +498,9 @@ int32_t AdmProxy::SetPlayoutDevice(WindowsDeviceType device) {
 int32_t AdmProxy::SetRecordingDevice(uint16_t index) {
   return RunOnWorker([this, index] {
     RTC_DCHECK_RUN_ON(worker_thread_);
+    if (SelectChosenRecordingDevice()) {
+      return 0;
+    }
     selected_recording_device_ = DeviceSelection(index);
     if (platform_adm_) {
       return platform_adm_->SetRecordingDevice(index);
@@ -446,6 +512,9 @@ int32_t AdmProxy::SetRecordingDevice(uint16_t index) {
 int32_t AdmProxy::SetRecordingDevice(WindowsDeviceType device) {
   return RunOnWorker([this, device] {
     RTC_DCHECK_RUN_ON(worker_thread_);
+    if (SelectChosenRecordingDevice()) {
+      return 0;
+    }
     selected_recording_device_ = DeviceSelection(device);
     if (platform_adm_) {
       return platform_adm_->SetRecordingDevice(device);

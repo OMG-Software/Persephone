@@ -366,6 +366,67 @@ Consequences:
 * Not measured yet: that the opt-out lifts the reduction for the session
   libwebrtc uses, and that it works inside the call AppContainer.
 
+## Amendment of 2026-12-05: the chosen device survives the voice engine's start
+
+Status of this amendment: proposed, needs owner approval. On 5 December 2026
+the owner reported that call sound is still reduced on Windows and on Linux,
+for call voices and for other programs. The sent level is the subject of the
+amendment of 2026-12-05 to
+[ADR-0062](0062-set-the-microphone-gain-and-automatic-level-in-calls.md).
+The runs are recorded in [call audio level](../evidence/call-audio-level.md).
+
+Facts:
+
+* Measured on the owner's Windows 11 PC, with an ignored test that runs
+  libwebrtc's Windows audio module as the worker does (outside the
+  AppContainer, not a full call): a 1499 Hz tone at -40 dBFS from another
+  process kept its level within 0.02 dB while the module recorded and
+  played. This held on the console and the communications default
+  speaker, with and without the ducking opt-out. In an earlier probe of the
+  same day, a WASAPI stream of the Communications category lowered a tone
+  from another process by 18 dB, so the method detects ducking. So the
+  call's audio module did not make Windows lower other programs on this
+  PC. The report of quieter programs is not
+  reproduced.
+* In the same run, the worker's selection of the console default speaker
+  returned success, but the speaker stream opened on the communications
+  default, a virtual mixer.
+* Cause, from the libwebrtc source (`webrtc-sdk/webrtc` a545de4): the voice
+  engine starts when a factory gets its first peer connection
+  (`ConnectionContext::AddRefMediaEngine`), and again after its last one
+  closed. Each start runs `adm_helpers::Init`, which selects
+  `kDefaultCommunicationDevice` on Windows and index 0 elsewhere, for the
+  speaker and the microphone. `select_devices` runs before `Room::connect`,
+  so the engine replaced the selection. The amendment of 2026-11-24 had no
+  effect at the join: a call played on the communications default speaker
+  and recorded from the communications default microphone, and a device
+  chosen for the join was not used on any system. A change during a call
+  still applied, because it comes after the start.
+
+Decision:
+
+* `webrtc-sys` (`AdmProxy`): a selection through `AudioDeviceController`,
+  which `PlatformAudio` uses, is the application's choice. The ADM setters
+  that the engine calls select the chosen device in place of their
+  argument. If the platform module refuses the chosen device, the argument
+  applies, as before. The worker does not change.
+* The ducking opt-out of the amendment of 2026-12-03 stays.
+
+Consequences:
+
+* The call uses the chosen speaker and microphone from the join, and with
+  no choice the console defaults, as the amendment of 2026-11-24 intended.
+  On a PC whose communications default is another device, call sound moves
+  to that other device. A user who wants the communications device chooses
+  it.
+* Measured after the change, in the same ignored test: the speaker stream
+  opened on the console default speaker, not on the communications default.
+  Not measured yet: a full call in the AppContainer, and a chosen device on
+  Linux and macOS.
+* The report of quieter programs stays open. A next step needs which
+  programs got quieter, on which system, and the Windows Sound >
+  Communications setting.
+
 ## Links
 
 * [MatrixRTC call standards research](../research/matrixrtc-call-standards.md)

@@ -85,18 +85,21 @@ class PeerConnectionFactory {
   bool zero_playout_delay_enabled() const;
 
  private:
-  // PERSEPHONE PATCH (ADR-0062): the gain and the state read are safe only
-  // through the registry: a gain change holds the registry's mutex, so a
-  // factory that left it gets none, and a state read records the factory, so
-  // its destructor waits for the read. So only the two registry functions
-  // below may call these.
+  // PERSEPHONE PATCH (ADR-0062): the settings and the state read are safe
+  // only through the registry: a settings change holds the registry's
+  // mutex, so a factory that left it gets none, and a state read records
+  // the factory, so its destructor waits for the read. So only the registry
+  // functions below may call these.
   friend bool set_capture_gain_percent(uint16_t percent);
+  friend bool set_capture_adaptive_level(bool on);
   friend CaptureProcessing capture_processing_state();
   // Sets the capture level adjustment (the microphone gain, applied before
-  // any processing) of this factory's audio processing module. Runs on the
-  // worker thread, as the voice engine does when it reads and writes the
-  // same configuration. False when the factory has no module to take it.
-  bool apply_capture_gain(uint16_t percent) const;
+  // any processing) and the adaptive digital gain controller (AGC2, the
+  // automatic level; amendment of 2026-12-05) of this factory's audio
+  // processing module. Runs on the worker thread, as the voice engine does
+  // when it reads and writes the same configuration. False when the factory
+  // has no module to take them.
+  bool apply_capture_settings(uint16_t percent, bool adaptive_level) const;
   // What this factory does now: the gain of its audio processing module
   // (`module` is false when it has none), what the voice engine reports for
   // its processing, and what the audio device module does.
@@ -127,6 +130,12 @@ class PeerConnectionFactory {
 // audio processing module to take it (the gain is still kept for later
 // factories).
 bool set_capture_gain_percent(uint16_t percent);
+// PERSEPHONE PATCH (ADR-0062 amendment of 2026-12-05): turns the adaptive
+// digital gain controller (AGC2), which does the work of the automatic
+// level, on or off for every live factory and for factories made later. Off
+// at the start. False when a live factory has no audio processing module to
+// take it (the choice is still kept for later factories).
+bool set_capture_adaptive_level(bool on);
 // PERSEPHONE PATCH (ADR-0062): the audio processing state of the oldest live
 // factory, or `found == false` only when there is none. A factory with no
 // audio processing module of its own is found, with `module == false`. In

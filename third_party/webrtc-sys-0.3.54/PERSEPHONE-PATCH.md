@@ -49,6 +49,31 @@ Each change is marked `PERSEPHONE PATCH (ADR-0055)`.
 
 Each change is marked `PERSEPHONE PATCH (ADR-0043)`.
 
+## A chosen device survives the voice engine's start (ADR-0043 amendment of 2026-12-05)
+
+- Why: the voice engine starts when a factory gets its first peer
+  connection (`ConnectionContext::AddRefMediaEngine`), and again after its
+  last one closed. Each start runs `adm_helpers::Init`, which selects
+  `kDefaultCommunicationDevice` on Windows and index 0 elsewhere, through
+  the ADM's `SetPlayoutDevice` and `SetRecordingDevice`. The call worker
+  selects its devices before it connects, so the engine replaced them.
+- `include/livekit/adm_proxy.h`, `src/adm_proxy.cpp`: `AdmProxy` keeps
+  `chosen_playout_device_` and `chosen_recording_device_`, set by the new
+  `ChoosePlayoutDevice` and `ChooseRecordingDevice` when the platform module
+  takes the index (or when there is none yet). The four
+  `SetPlayoutDevice`/`SetRecordingDevice` overrides, which the engine calls,
+  select the chosen index in place of their argument. If the platform module
+  refuses it, the argument applies, as before the patch.
+- `src/audio_device_controller.cpp`: every selection (by index, by ID and by
+  name) calls `ChoosePlayoutDevice` or `ChooseRecordingDevice`.
+- No native object, thread, callback or observer is added: two
+  `std::optional<uint16_t>` fields guarded by the worker thread.
+- Check: no API reads back the device that the platform module uses, so
+  there is no automated test. The evidence is a measurement of the endpoint
+  that the stream opens on (ADR-0043, amendment of 2026-12-05).
+
+Each change is marked `PERSEPHONE PATCH (ADR-0043 amendment of 2026-12-05)`.
+
 ## Microphone gain and automatic gain control (ADR-0062)
 
 - `include/livekit/peer_connection_factory.h`, `src/peer_connection_factory.cpp`
@@ -59,14 +84,17 @@ Each change is marked `PERSEPHONE PATCH (ADR-0043)`.
   nothing, the factory logs an error and the old builder is used; the gain
   cannot reach that engine's module. Check this against the libwebrtc
   `BuiltinAudioProcessingBuilder` for each update.
-- `PeerConnectionFactory::apply_capture_gain(percent)` posts a task to the
-  worker thread that reads `AudioProcessing::GetConfig()`, sets
-  `capture_level_adjustment.enabled` and `pre_gain_factor` (percent / 100),
-  and calls `ApplyConfig`: `WebRtcVoiceEngine::ApplyOptions` reads and writes
-  the same configuration there, so neither loses the other's change. The
-  task holds its own reference to the APM. A thread runs its tasks in order,
-  so the newest gain wins and a later read there sees it. It returns false
-  when the factory has no APM of its own.
+- `PeerConnectionFactory::apply_capture_settings(percent, adaptive_level)`
+  (named `apply_capture_gain(percent)` before the amendment of 2026-12-05)
+  posts a task to the worker thread that reads
+  `AudioProcessing::GetConfig()`, sets `capture_level_adjustment.enabled` and
+  `pre_gain_factor` (percent / 100) and the adaptive level (see the
+  amendment below), and calls `ApplyConfig`:
+  `WebRtcVoiceEngine::ApplyOptions` reads and writes the same configuration
+  there, so neither loses the other's change. The task holds its own
+  reference to the APM. A thread runs its tasks in order, so the newest
+  settings win and a later read there sees them. It returns false when the
+  factory has no APM of its own.
 - The range: the pinned `capture_levels_adjuster.h` takes any `pre_gain`
   from 0 and multiplies each sample by it (clamped to 16 bits), so 0 to 99
   percent lowers the sound. The lifecycle test reads the configuration back
@@ -80,16 +108,18 @@ Each change is marked `PERSEPHONE PATCH (ADR-0043)`.
   factory has no APM to take it) and
   `capture_processing_state()` (read only, for the oldest factory, which in
   the worker is LiveKit's one runtime factory: the gain
-  the APM applies and, for echo cancellation, noise suppression and
+  the APM applies, whether AGC2 runs and AGC1 compresses digitally, and, for
+  echo cancellation, noise suppression and
   automatic gain control, what was requested and what runs, from
   `GetAudioProcessingState()`, and whether the audio device module has
   playout prepared, playout running and capture running). `found` is false
   only with no live factory. A factory with no APM of its own is found with
   `module` false: its gain is unknown, and the rest is still read. The two
-  per-factory members, `apply_capture_gain` and `capture_processing`, are
-  private, with these two functions as their only friends, so no caller can
-  skip the registry's mutex or its read record. A factory joins
-  the registry at the end of its constructor, takes the stored gain, and
+  per-factory members, `apply_capture_settings` and `capture_processing`,
+  are private, with the registry's free functions as their only friends, so
+  no caller can skip the registry's mutex or its read record. A factory
+  joins the registry at the end of its constructor, takes the stored
+  settings, and
   leaves it first in its destructor, so a gain change never reaches a
   factory that is going away. The mutex guards the registry's fields only:
   a read records the factory it picked, releases the mutex and then queries
@@ -117,6 +147,45 @@ Each change is marked `PERSEPHONE PATCH (ADR-0043)`.
   gain follow the requests, and capture runs with no playout).
 
 Each change is marked `PERSEPHONE PATCH (ADR-0062)`.
+
+### Amendment of 2026-12-05: the adaptive digital gain controller
+
+For automatic gain control the voice engine turns on AGC1 in its adaptive
+analog mode only, and never touches `gain_controller2`. AGC1's digital
+compressor adds at most 12 dB, and the system microphone volume that it asks
+for the rest is never applied: the device buffer passes the module no
+volume. So the automatic level now uses AGC2's adaptive digital controller.
+
+- `src/peer_connection_factory.cpp`: `initial_capture_config()` gives the
+  APM's first configuration, through
+  `BuiltinAudioProcessingBuilder(config)`: the default configuration with
+  `gain_controller1.analog_gain_controller.enable_digital_adaptive = false`,
+  so AGC1 never compresses. It is in the first configuration, so no AGC1
+  manager is ever made with it on: `InitializeGainController1` reads the
+  flag only when it makes that manager, and `WebRtcVoiceEngine::Init` turns
+  AGC1 on each time a peer connection starts the engine
+  (`ConnectionContext::AddRefMediaEngine`; a factory with no peer connection
+  has not started it). Check both against the libwebrtc of each update.
+- The registry also keeps `adaptive_level` (false at the start).
+  `set_capture_adaptive_level(bool)` stores it and posts it to every live
+  factory, as `set_capture_gain_percent` does; a new factory takes it. The
+  task sets `gain_controller2.enabled` and `adaptive_digital.enabled` to it,
+  and `input_volume_controller.enabled` to false, with libwebrtc's default
+  AGC2 parameters.
+- `CaptureProcessing` has `adaptive_level` (AGC2 and its adaptive digital
+  controller run) and `agc1_digital` (AGC1 runs and compresses digitally),
+  read from the configuration on the worker thread.
+- `src/peer_connection_factory.rs`: the bridge declares
+  `set_capture_adaptive_level` and the two fields.
+- No native object, thread, callback or observer is added.
+- Checks, in `crates/call-worker/src/native_volume_tests.rs`: `gain_round`
+  also moves the adaptive level in each round of the lifecycle workload;
+  `given_the_adaptive_level_when_a_factory_is_read_then_agc2_follows_it_and_agc1_never_compresses`
+  checks a new factory, a change while it lives, and that AGC1 runs without
+  its digital stage; the ignored loopback test checks both with a real
+  microphone track.
+
+Each change is marked `PERSEPHONE PATCH (ADR-0062 amendment of 2026-12-05)`.
 
 ## Strong noise suppression with RNNoise (ADR-0074)
 
