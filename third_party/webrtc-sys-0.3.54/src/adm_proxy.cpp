@@ -427,16 +427,17 @@ int32_t AdmProxy::RecordingDeviceName(uint16_t index,
 // selects its default device through the four setters below each time it
 // starts (`adm_helpers::Init`). A device that the application chose is kept
 // by its ID, found again before each platform stream starts, and never
-// replaced by another device.
+// replaced by another device. The ID is the device's GUID only: a device
+// with no GUID has only its name, and another device can have that name
+// after it leaves, so such a device is never chosen.
 std::string AdmProxy::PlatformPlayoutDeviceId(uint16_t index) {
   char name[webrtc::kAdmMaxDeviceNameSize] = {0};
   char guid[webrtc::kAdmMaxGuidSize] = {0};
   if (!platform_adm_ || platform_adm_->PlayoutDeviceName(index, name, guid) != 0) {
     return std::string();
   }
-  name[webrtc::kAdmMaxDeviceNameSize - 1] = '\0';
   guid[webrtc::kAdmMaxGuidSize - 1] = '\0';
-  return std::string(guid[0] != '\0' ? guid : name);
+  return std::string(guid);
 }
 
 std::string AdmProxy::PlatformRecordingDeviceId(uint16_t index) {
@@ -446,9 +447,8 @@ std::string AdmProxy::PlatformRecordingDeviceId(uint16_t index) {
       platform_adm_->RecordingDeviceName(index, name, guid) != 0) {
     return std::string();
   }
-  name[webrtc::kAdmMaxDeviceNameSize - 1] = '\0';
   guid[webrtc::kAdmMaxGuidSize - 1] = '\0';
-  return std::string(guid[0] != '\0' ? guid : name);
+  return std::string(guid);
 }
 
 std::optional<uint16_t> AdmProxy::FindPlayoutDevice(const std::string& id) {

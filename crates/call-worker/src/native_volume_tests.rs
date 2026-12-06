@@ -32,8 +32,9 @@ const VOLUMES: [f64; 8] = [0.0, 0.25, 1.0, -1.0, 2.0, 10.0, f64::NAN, 0.5];
 const ROUNDS: usize = 24;
 /// The growth in native resources that the whole measured run may show.
 /// A leaked factory or peer connection costs threads, sockets and handles
-/// on every round, so a leak passes this within a few rounds. Other tests
-/// in the same process may add a little noise.
+/// on every round, so a leak passes this within a few rounds. The tests of
+/// this module run one at a time (`native_tests`); tests in other modules
+/// may add a little noise.
 const ALLOWED_GROWTH: u64 = 40;
 
 fn set_volumes(track: &RtcAudioTrack) {
@@ -168,6 +169,7 @@ fn native_resources() -> Option<u64> {
 /// the warm-up rounds.
 #[test]
 fn given_repeated_calls_when_the_volume_is_used_and_dropped_then_native_resources_are_released() {
+    let _native = native_tests();
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -200,6 +202,7 @@ fn given_repeated_calls_when_the_volume_is_used_and_dropped_then_native_resource
 /// A machine with no audio device has no platform module to check.
 #[test]
 fn platform_audio_offers_no_builtin_aec() {
+    let _native = native_tests();
     use livekit::prelude::{AudioProcessingOptions, PlatformAudio};
     for _ in 0..3 {
         let Ok(audio) = PlatformAudio::new() else {
@@ -229,13 +232,15 @@ fn platform_audio_offers_no_builtin_aec() {
 /// engine starts at a peer connection, which selects its own default
 /// devices, playout is initialized and stopped, the connection closes and
 /// the factory drops, three times (once with no peer connection)
-/// THEN an index past each list is refused, each listed device is taken,
+/// THEN an index past each list is refused, each listed device with a GUID
+/// is taken and each one without (the `index:` IDs on Linux) is refused,
 /// playout opens on the kept choice after the engine's start, and the
 /// platform module is released. A machine with no audio device has no
 /// platform module or no device to check. No sound is played or recorded.
 #[test]
 fn given_chosen_devices_when_the_voice_engine_starts_and_stops_then_playout_opens_and_all_is_released()
  {
+    let _native = native_tests();
     for round in 0..3 {
         let factory = PeerConnectionFactory::default();
         if !factory.acquire_platform_adm() {
@@ -244,20 +249,29 @@ fn given_chosen_devices_when_the_voice_engine_starts_and_stops_then_playout_open
         let speakers = u16::try_from(factory.playout_devices()).unwrap_or(0);
         let microphones = u16::try_from(factory.recording_devices()).unwrap_or(0);
         eprintln!("DEVICE CHOICE round {round}: {speakers} speakers, {microphones} microphones");
-        // A device with no ID is never chosen.
+        // A device with no ID is never chosen, and one with no GUID has
+        // only an `index:` ID here: its name is no identity.
         assert!(!factory.set_playout_device(speakers));
         assert!(!factory.set_recording_device(microphones));
         if let Some(last) = microphones.checked_sub(1) {
             let id = factory.recording_device_guid(last);
-            assert!(
+            let has_guid = !id.starts_with("index:");
+            assert_eq!(
                 factory.set_recording_device_by_guid(&id),
+                has_guid,
                 "microphone {last}"
             );
         }
-        let speaker = speakers.checked_sub(1);
-        if let Some(last) = speaker {
+        let mut speaker = None;
+        if let Some(last) = speakers.checked_sub(1) {
             let id = factory.playout_device_guid(last);
-            assert!(factory.set_playout_device_by_guid(&id), "speaker {last}");
+            let has_guid = !id.starts_with("index:");
+            assert_eq!(
+                factory.set_playout_device_by_guid(&id),
+                has_guid,
+                "speaker {last}"
+            );
+            speaker = has_guid.then_some(last);
         }
         // Partial start: a choice and no peer connection.
         if round != 1 {
@@ -284,16 +298,19 @@ fn given_chosen_devices_when_the_voice_engine_starts_and_stops_then_playout_open
 /// GIVEN the audio device module proxy with a fake platform module whose
 /// device list changes (ADR-0043 amendment of 2026-12-05)
 /// WHEN a chosen speaker and microphone are removed before the voice engine
-/// starts, refused, or share their name with another device, and the engine
-/// then selects its defaults and starts its streams
+/// starts, refused, replaced by a device of the same name, or share their
+/// GUID with another device, and the engine then selects its defaults and
+/// starts its streams
 /// THEN no stream opens on any device and the engine's defaults never reach
-/// the platform module (fail closed); a chosen device that comes back opens
-/// at its new index; with no choice the engine's default applies. Each
-/// round makes and drops its own threads and proxies, and the process's
-/// native resources return to their level after the warm-up.
+/// the platform module (fail closed); a device with no GUID, or with a GUID
+/// that another device has, cannot be chosen; a chosen device that comes
+/// back opens at its new index; with no choice the engine's default
+/// applies. Each round makes and drops its own threads and proxies, and the
+/// process's native resources return to their level after the warm-up.
 #[test]
 fn given_a_chosen_device_that_is_gone_refused_or_ambiguous_when_the_engine_starts_then_no_stream_opens()
  {
+    let _native = native_tests();
     use livekit::webrtc::native::adm_device_choice;
     adm_device_choice::check().expect("warm-up round");
     let before = native_resources();
@@ -311,25 +328,32 @@ fn given_a_chosen_device_that_is_gone_refused_or_ambiguous_when_the_engine_start
     }
 }
 
-/// The microphone gain, the adaptive level (ADR-0062 amendment of
-/// 2026-12-05) and the strong noise suppression switch (ADR-0074) are each
-/// one value for the whole process. Every test that sets one of them, or
-/// turns a device track's automatic gain control off, holds this lock for
-/// its whole run, so no other test changes what it reads between a set and
-/// the read that checks it. The worker's own setters (`run` and
-/// `apply_microphone` in `session.rs`) are not reached by unit tests.
-static GAIN_TESTS: Mutex<()> = Mutex::new(());
+/// Every test in this module holds this lock for its whole run, so they run
+/// one at a time, for two reasons:
+///
+/// * The microphone gain, the adaptive level (ADR-0062 amendment of
+///   2026-12-05) and the strong noise suppression switch (ADR-0074) are each
+///   one value for the whole process, so no other test changes what a test
+///   reads between a set and the read that checks it. The worker's own
+///   setters (`run` and `apply_microphone` in `session.rs`) are not reached
+///   by unit tests.
+/// * Four tests count the process's native resources, and the factories,
+///   platform modules and threads of a test that ran beside them were
+///   counted too: in parallel runs on 6 December 2026, most went past
+///   `ALLOWED_GROWTH` (`docs/evidence/call-audio-level.md`).
+static NATIVE_TESTS: Mutex<()> = Mutex::new(());
 
-fn gain_tests() -> MutexGuard<'static, ()> {
+fn native_tests() -> MutexGuard<'static, ()> {
     // A test that failed while it held the lock leaves nothing to repair:
-    // the next one sets the gain and the switch that it checks.
-    GAIN_TESTS.lock().unwrap_or_else(PoisonError::into_inner)
+    // the next one sets the gain and the switch that it checks, and counts
+    // from its own start.
+    NATIVE_TESTS.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// One round of the microphone gain workload (ADR-0062): a factory made
 /// while a gain is set, a gain change while it lives, the automatic gain
 /// control call on a track, and the factory dropped. The caller holds
-/// [`gain_tests`].
+/// [`native_tests`].
 ///
 /// The report is the oldest live factory's, which can be the factory of a
 /// test that runs at the same time; the binding offers no read of one
@@ -408,7 +432,7 @@ fn gain_round() {
 #[test]
 fn given_the_adaptive_level_when_a_factory_is_read_then_agc2_follows_it_and_agc1_never_compresses()
 {
-    let _gain = gain_tests();
+    let _native = native_tests();
     for on in [true, false] {
         assert!(capture_processing::set_adaptive_level(on));
         let factory = PeerConnectionFactory::default();
@@ -456,7 +480,7 @@ fn given_the_adaptive_level_when_a_factory_is_read_then_agc2_follows_it_and_agc1
 /// the only test that sets the gain: it is one value for the whole process.
 #[test]
 fn given_repeated_factories_when_the_gain_is_set_then_each_takes_it_and_resources_are_released() {
-    let _gain = gain_tests();
+    let _native = native_tests();
     assert!(capture_processing::set_capture_gain_percent(250));
     gain_round();
     gain_round();
@@ -485,7 +509,7 @@ fn given_a_device_track_when_automatic_level_changes_then_webrtc_takes_it() {
     use livekit::prelude::{LocalAudioTrack, PlatformAudio};
     // The track's factory is LiveKit's runtime factory, often the oldest,
     // whose report the other gain tests read.
-    let _gain = gain_tests();
+    let _native = native_tests();
     let Ok(audio) = PlatformAudio::new() else {
         return;
     };
@@ -519,7 +543,7 @@ fn given_a_device_track_when_automatic_level_changes_then_webrtc_takes_it() {
 #[ignore = "records from the microphone"]
 fn loopback_automatic_level_follows_the_request_while_the_track_is_sent() {
     use livekit::webrtc::peer_connection::{AnswerOptions, OfferOptions};
-    let _gain = gain_tests();
+    let _native = native_tests();
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -717,7 +741,7 @@ fn denoiser_round() {
 /// add one for each of the rounds.
 #[test]
 fn given_repeated_factories_when_dropped_then_their_denoisers_are_released() {
-    let _gain = gain_tests();
+    let _native = native_tests();
     denoiser_round();
     denoiser_round();
     let before = capture_processing::noise_suppression().denoisers;
@@ -784,7 +808,7 @@ fn energy(frame: &[f32]) -> f64 {
 /// sample is in the repository.
 #[test]
 fn given_steady_noise_when_denoised_then_it_is_quieter_and_other_formats_pass() {
-    let _gain = gain_tests();
+    let _native = native_tests();
     capture_processing::set_strong_noise_suppression(true);
     let mut denoiser = capture_processing::new_capture_denoiser();
     denoiser.initialize(capture_processing::SAMPLE_RATE_HZ, 1);

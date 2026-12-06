@@ -1,9 +1,10 @@
 // PERSEPHONE PATCH (ADR-0043 amendment of 2026-12-05): a check of the device
 // choice in AdmProxy against a fake platform module whose device list can
 // change. It drives the proxy through the calls that the voice engine makes
-// (`adm_helpers::Init`, then the stream starts), so a removed, refused or
-// ambiguous chosen device can be tested without real devices. Nothing calls
-// it except the call worker's tests. Not part of upstream webrtc-sys.
+// (`adm_helpers::Init`, then the stream starts), so a removed, refused,
+// replaced or ambiguous chosen device can be tested without real devices.
+// Nothing calls it except the call worker's tests. Not part of upstream
+// webrtc-sys.
 
 #include <cstddef>
 #include <cstring>
@@ -195,7 +196,9 @@ class ListedFakeAdm
   Side sides_[2];
 };
 
-// The synthetic module asks for playout data while it plays.
+// The synthetic module asks for playout data while it plays. As in WebRTC's
+// AudioDeviceBuffer, `bytes_per_sample` is the size of one frame (all
+// channels), so the buffer holds `samples * bytes_per_sample` bytes.
 class SilentTransport : public webrtc::AudioTransport {
  public:
   int32_t RecordedDataIsAvailable(const void*, size_t, size_t, size_t,
@@ -204,10 +207,10 @@ class SilentTransport : public webrtc::AudioTransport {
     return 0;
   }
   int32_t NeedMorePlayData(size_t samples, size_t bytes_per_sample,
-                           size_t channels, uint32_t, void* audio,
+                           size_t /*channels*/, uint32_t, void* audio,
                            size_t& samples_out, int64_t* elapsed_time_ms,
                            int64_t* ntp_time_ms) override {
-    std::memset(audio, 0, samples * bytes_per_sample * channels);
+    std::memset(audio, 0, samples * bytes_per_sample);
     samples_out = samples;
     *elapsed_time_ms = -1;
     *ntp_time_ms = -1;
@@ -347,10 +350,13 @@ std::string Refused() {
   return {};
 }
 
-std::string SharedNames() {
-  Bench bench({{"USB", ""}, {"USB", ""}, {"Other", ""}},
-              {{"Mic", ""}, {"Mic", ""}, {"Headset", "{h1}"},
-               {"Headset", "{h2}"}});
+// The ID is the GUID. A device with no GUID has only its name, which
+// another device can have after it leaves, so it is never chosen. A GUID
+// that two listed devices have identifies neither.
+std::string IdentityIsTheGuid() {
+  Bench bench({{"USB", ""}, {"Other", ""}, {"Speaker", "{s}"},
+               {"Speaker", "{s}"}, {"Speaker", "{t}"}},
+              {{"Mic", ""}, {"Headset", "{h1}"}, {"Headset", "{h2}"}});
   AdmProxy& proxy = bench.proxy();
   ListedFakeAdm& fake = bench.fake();
   CHECK_THAT(proxy.AcquirePlatformAdm(), "the platform module was not made");
@@ -359,24 +365,34 @@ std::string SharedNames() {
   CHECK_THAT(proxy.ChoosePlayoutDevice(0) != 0 &&
                  proxy.ChoosePlayoutDevice(1) != 0 &&
                  proxy.ChooseRecordingDevice(0) != 0,
-             "a name that two devices share was chosen");
-  CHECK_THAT(proxy.ChoosePlayoutDevice(2) == 0, "a unique name was refused");
+             "a device with no GUID was chosen");
+  CHECK_THAT(proxy.ChoosePlayoutDevice(2) != 0 &&
+                 proxy.ChoosePlayoutDevice(3) != 0,
+             "a GUID that two devices share was chosen");
+  CHECK_THAT(proxy.ChoosePlayoutDevice(4) == 0, "a unique GUID was refused");
   // Two names alike with their own GUIDs are two devices.
-  CHECK_THAT(proxy.ChooseRecordingDevice(3) == 0,
+  CHECK_THAT(proxy.ChooseRecordingDevice(1) == 0,
              "a device with its own GUID was refused");
-  fake.Remove(kRecording, 2);
-  // A second device of the chosen name: neither is opened.
-  fake.Add(kPlayout, {"Other", ""});
+  // The chosen headset leaves, and another one of the same name comes:
+  // it is not the chosen device. A second device gets the chosen
+  // speaker's GUID.
+  fake.Remove(kRecording, 1);
+  fake.Add(kRecording, {"Headset", "{h3}"});
+  fake.Add(kPlayout, {"Speaker", "{t}"});
   const std::string engine = EngineStarts(proxy);
   CHECK_THAT(engine.empty(), engine);
+  CHECK_THAT(proxy.InitRecording() != 0 && fake.Read(kRecording).inits == 0,
+             "a headset of the same name opened in place of the chosen one");
   CHECK_THAT(proxy.InitPlayout() != 0 && fake.Read(kPlayout).inits == 0,
-             "a speaker opened while two devices had the chosen name");
+             "a speaker opened while two devices had the chosen GUID");
+  // The chosen headset comes back, and the chosen GUID is unique again.
+  fake.Add(kRecording, {"Headset", "{h1}"});
+  fake.Remove(kPlayout, 5);
   CHECK_THAT(proxy.InitRecording() == 0 &&
-                 fake.Read(kRecording).opened == "{h2}",
-             "the chosen headset was not found by its GUID");
-  fake.Remove(kPlayout, 3);
-  CHECK_THAT(proxy.InitPlayout() == 0 && fake.Read(kPlayout).opened == "Other",
-             "the chosen speaker did not open once its name was unique");
+                 fake.Read(kRecording).opened == "{h1}",
+             "the chosen headset did not open when it came back");
+  CHECK_THAT(proxy.InitPlayout() == 0 && fake.Read(kPlayout).opened == "{t}",
+             "the chosen speaker did not open once its GUID was unique");
   proxy.StopPlayout();
   proxy.StopRecording();
   proxy.ReleasePlatformAdm();
@@ -405,7 +421,7 @@ std::string NoChoice() {
 
 rust::String adm_device_choice_check() {
   for (auto check : {NoPlatformModule, GoneBeforeTheEngineStarts, Refused,
-                     SharedNames, NoChoice}) {
+                     IdentityIsTheGuid, NoChoice}) {
     std::string failure = check();
     if (!failure.empty()) {
       return rust::String(failure);

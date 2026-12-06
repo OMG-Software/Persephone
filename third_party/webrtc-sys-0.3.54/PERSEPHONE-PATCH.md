@@ -59,14 +59,18 @@ Each change is marked `PERSEPHONE PATCH (ADR-0043)`.
   selects its devices before it connects, so the engine replaced them.
 - `include/livekit/adm_proxy.h`, `src/adm_proxy.cpp`: `AdmProxy` keeps
   `chosen_playout_device_` and `chosen_recording_device_`: the device's
-  ID, its GUID else its name. `FindPlayoutDevice` and `FindRecordingDevice`
-  give the index of the one listed device with an ID, and none when no
-  device or more than one has it (two devices of one name and no GUID).
-  The new `ChoosePlayoutDevice` and `ChooseRecordingDevice` read the ID and
-  keep it when that ID names this one device and the platform module takes
-  the index. A choice fails (-1) when there is no platform module, the ID
-  cannot be read or is not unique, or the module refuses the index; the
-  earlier choice then stays.
+  ID, its GUID. A device with no GUID has no ID: its name is no identity,
+  because another device can have that name after it leaves, so it is
+  never chosen. `FindPlayoutDevice` and `FindRecordingDevice` give the
+  index of the one listed device with an ID, and none when no device or
+  more than one has it. The new `ChoosePlayoutDevice` and
+  `ChooseRecordingDevice` read the ID and keep it when that ID names this
+  one device and the platform module takes the index. A choice fails (-1)
+  when there is no platform module, the device has no GUID, its GUID is not
+  unique, or the module refuses the index; the earlier choice then stays.
+  The platform modules of Linux (PulseAudio, ALSA) give no GUIDs, so no
+  device is chosen through the proxy there; the call worker never chooses
+  their `index:` IDs.
 - After a choice, the four `SetPlayoutDevice`/`SetRecordingDevice`
   overrides, which the engine calls, ignore their argument and answer 0, so
   `adm_helpers::Init` goes on to the other device.
@@ -91,9 +95,12 @@ Each change is marked `PERSEPHONE PATCH (ADR-0043)`.
   defaults, then the stream starts and a switch to the synthetic module and
   back) for five cases: no platform module; a chosen speaker and microphone
   removed before the engine starts, then back at another index; refused;
-  two devices of one name (and two of one name with their own GUIDs); and
-  no choice. It returns the first failure. Nothing calls it except the
-  call worker's tests.
+  the identity (devices with no GUID and a GUID that two devices share
+  cannot be chosen, two devices of one name with their own GUIDs are two
+  devices, a chosen headset replaced by another of the same name opens
+  nothing until it comes back, and a chosen GUID that a second device gets
+  opens nothing until it is unique again); and no choice. It returns the
+  first failure. Nothing calls it except the call worker's tests.
 - No native object, thread, callback or observer is added to the
   product's path: two `std::optional<std::string>` fields guarded by the
   worker thread, and an empty `std::function`. The check's thread, proxy,
@@ -102,13 +109,17 @@ Each change is marked `PERSEPHONE PATCH (ADR-0043)`.
   `given_a_chosen_device_that_is_gone_refused_or_ambiguous_when_the_engine_starts_then_no_stream_opens`
   runs the check (a warm-up and 24 rounds) and checks that native resources
   return to their level. With the guard in `InitPlayout` removed on
-  purpose, it failed ("playout started with the chosen speaker gone").
+  purpose, it failed ("playout started with the chosen speaker gone"); with
+  the name taken as the ID again, it failed ("a device with no GUID was
+  chosen").
   `given_chosen_devices_when_the_voice_engine_starts_and_stops_then_playout_opens_and_all_is_released`
   is the workload with the real platform module: three factories, an index
-  past each list refused, a listed speaker and microphone chosen by ID, the
-  engine started (twice) and stopped, playout opened on the kept choice and
-  stopped, and the platform module released. It runs only where the
-  platform module lists devices. No API reads back the device that the
+  past each list refused, a listed speaker and microphone chosen by ID (a
+  device with no GUID refused), the engine started (twice) and stopped,
+  playout opened on the kept choice and stopped, and the platform module
+  released. It runs only where the platform module lists devices. The
+  tests of that file run one at a time (`native_tests`), so no test counts
+  another test's native objects. No API reads back the device that the
   real platform module uses: the endpoint that the stream opens on is a
   measurement (ADR-0043, amendment of 2026-12-05).
 

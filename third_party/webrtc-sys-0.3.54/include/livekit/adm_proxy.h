@@ -180,17 +180,18 @@ class AdmProxy : public webrtc::AudioDeviceModule {
   // application chooses, through AudioDeviceController. The voice engine
   // selects its own default each time it starts (`adm_helpers::Init`: the
   // default communications device on Windows, index 0 elsewhere), through
-  // the four setters above. A choice is kept by the device's ID (its GUID,
-  // else its name), read when it is chosen, so a change of the device list
-  // never moves it to another device. An ID that more than one listed
-  // device has (two devices of one name and no GUID) identifies neither.
+  // the four setters above. A choice is kept by the device's ID (its GUID),
+  // read when it is chosen, so a change of the device list never moves it
+  // to another device. A device with no GUID cannot be chosen: its name is
+  // no identity, because another device can have it after it leaves. An ID
+  // that more than one listed device has identifies neither.
   // After a choice, those setters ignore the engine's default. The chosen
   // device is found again by its ID before each platform stream starts. If
   // it is gone, shares its ID, or the platform module refuses it, the stream
   // does not start: no other device is used in its place (fail closed). A
   // choice fails, and the earlier one stays, when the platform module is not
-  // there, the ID cannot be read or is not unique, or the module refuses the
-  // device.
+  // there, the device has no GUID, its GUID is not unique, or the module
+  // refuses the device.
   int32_t ChoosePlayoutDevice(uint16_t index);
   int32_t ChooseRecordingDevice(uint16_t index);
 
@@ -292,8 +293,8 @@ class AdmProxy : public webrtc::AudioDeviceModule {
   // device, or is refused: the caller must not start the platform stream.
   bool SelectChosenPlayoutDevice() RTC_RUN_ON(worker_thread_);
   bool SelectChosenRecordingDevice() RTC_RUN_ON(worker_thread_);
-  // The ID of the platform device at `index`: its GUID, else its name.
-  // Empty when the module cannot name the device.
+  // The ID of the platform device at `index`: its GUID. Empty when the
+  // device has no GUID or the module cannot name it.
   std::string PlatformPlayoutDeviceId(uint16_t index) RTC_RUN_ON(worker_thread_);
   std::string PlatformRecordingDeviceId(uint16_t index)
       RTC_RUN_ON(worker_thread_);

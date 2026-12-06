@@ -408,28 +408,31 @@ Decision:
 
 * `webrtc-sys` (`AdmProxy`): a selection through `AudioDeviceController`,
   which `PlatformAudio` uses, is the application's choice. The proxy keeps
-  it by the device's ID (its GUID, else its name), which it reads when the
-  device is chosen, not by its list index. After a choice, the ADM setters
-  that the engine calls ignore their argument. Before each platform stream
-  starts (`InitPlayout`, `InitRecording`, and the switches between the
-  platform and the synthetic module), the proxy finds the ID in the current
-  list and selects that device. An ID that more than one listed device has
-  (two devices of one name and no GUID) identifies neither: such a device
-  cannot be chosen, and a chosen device whose name another device takes
-  starts no stream until the name is unique again.
+  it by the device's ID, its GUID, which it reads when the device is
+  chosen, not by its list index. A device with no GUID cannot be chosen:
+  its name is no identity, because another device can have that name after
+  it leaves. After a choice, the ADM setters that the engine calls ignore
+  their argument. Before each platform stream starts (`InitPlayout`,
+  `InitRecording`, and the switches between the platform and the synthetic
+  module), the proxy finds the GUID in the current list and selects that
+  device. A GUID that more than one listed device has identifies neither:
+  such a device cannot be chosen, and a chosen device whose GUID another
+  device also has starts no stream until the GUID is unique again.
 * The choice fails closed, as the rule above for a chosen device that is
   not connected requires. If the chosen device is gone, or the platform
   module refuses it, the stream does not start: the proxy never uses the
   engine's default or the device that now has the old index. This applies
   from the choice to the end of the call. The worker is not told, so the
   call has no sound in that direction, as for a lost device. A choice also
-  fails when the device's ID cannot be read or is not unique; the earlier
-  choice then stays, and the join's choice fails with `DeviceNotFound`.
+  fails when the device has no GUID, or its GUID cannot be read or is not
+  unique; the earlier choice then stays, and the join's choice fails with
+  `DeviceNotFound`.
 * On Linux, a `pulse:` choice opens through the sound server name
   (ADR-0049), and with no choice the worker reads no default. In both
   cases the worker makes no choice through the proxy, and libwebrtc's
-  default stream goes where it went before. Only a choice from libwebrtc's
-  own list (`index:` IDs) goes through the proxy there.
+  default stream goes where it went before. libwebrtc's own list has no
+  GUIDs there, only `index:` IDs: the worker never chooses them, and the
+  proxy refuses them.
 * The worker does not change.
 * The ducking opt-out of the amendment of 2026-12-03 stays.
 
@@ -447,14 +450,20 @@ Consequences:
   by their IDs in three rounds, starts and stops the voice engine in two of
   them, and opens playout after each start. A second test runs the proxy
   against a fake platform module: a chosen speaker and microphone that are
-  removed before the engine starts, refused, or share their name open no
-  stream, the engine's defaults never reach the module, and a device that
-  comes back at another index opens there. With the guard removed on
-  purpose, that test failed. No real device was removed during a test.
-* Where the platform module gives no GUIDs (Linux, and perhaps macOS), two
-  devices of one name cannot be chosen through the proxy. On Linux the
-  worker uses the sound server's names instead (ADR-0049). Not measured yet: a full call in the AppContainer, and a
-  chosen device on macOS.
+  removed before the engine starts, refused, replaced by a device of the
+  same name, or whose GUID another device also has open no stream, the
+  engine's defaults never reach the module, and a device that comes back
+  at another index opens there. A device with no GUID, or with a GUID that
+  another device has, cannot be chosen. With the guard removed on purpose,
+  that test failed; with the name taken as the ID again, it failed at the
+  first choice of a device with no GUID. No real device was removed during
+  a test.
+* Where the platform module gives no GUIDs (Linux, and perhaps macOS), no
+  device can be chosen through the proxy. On Linux the worker uses the
+  sound server's names instead (ADR-0049). On macOS, whether libwebrtc
+  gives GUIDs was not checked; without them, the worker lists no device to
+  choose (`index:` IDs), as before this amendment. Not measured yet: a full
+  call in the AppContainer, and a chosen device on macOS.
 * The report of quieter programs stays open. A next step needs which
   programs got quieter, on which system, and the Windows Sound >
   Communications setting.

@@ -230,6 +230,55 @@ runs the proxy against a fake platform module (`webrtc-sys`
 started with the chosen speaker gone"; the file was then restored (same
 SHA-256 as before).
 
+Second rerun on 6 December 2026, after the review of commit `9d383ca`: a
+device with no GUID was chosen by its name, and another device could take
+that name after it left. The change takes the GUID as the only ID, so such
+a device cannot be chosen, and the fake-module check now covers a chosen
+headset replaced by another of the same name. Source: `src/adm_proxy.cpp`
+SHA-256 `2da6d566cf3d4d97494f99cbc6bc2148946d07c2893a3f488c530ba2b0e59f49`,
+`src/adm_device_choice_check.cpp` SHA-256
+`0e53108f7f6184cebc67d4b4249a3e958beb8c86559065fab30440df0a43b9f9`,
+`crates/call-worker/src/native_volume_tests.rs` SHA-256
+`a4cc8db6339468bfc622029955057f355562d7d0915c5c1c2505d1723c410ab9`.
+
+Two test faults came up during these checks; both are in test code:
+
+* The check's `SilentTransport` cleared `samples * bytes_per_sample *
+  channels` bytes. The synthetic module, like WebRTC's `AudioDeviceBuffer`,
+  passes the size of one frame (all channels) as `bytes_per_sample`, so
+  each 10 ms request wrote 1920 bytes past its 1920-byte buffer. With every
+  lock of `native_volume_tests.rs` taken out, the module's tests ended with
+  `STATUS_HEAP_CORRUPTION` (0xc0000374) in 2 of 12 runs; in 40 runs each,
+  4 or 5 crashed while the fake-module test ran beside the others, and none
+  without it. With the size corrected, the unlocked build gave no crash in 40
+  runs. No other `AudioTransport` in the vendored code is affected: the
+  product uses WebRTC's own.
+* The tests that count the process's native resources counted the
+  factories, platform modules and threads of tests that ran beside them.
+  With the corrected transport and the old locks, the fake-module test went
+  past `ALLOWED_GROWTH` in 5 of 6 runs that were read (for example "native
+  resources grew from 310 to 400 over 24 rounds"); with
+  `-- --test-threads=1`, before the transport was corrected, the module
+  passed 3 of 3 runs. All tests in `native_volume_tests.rs` now hold one
+  lock (`native_tests`), so they run one at a time.
+
+Final checks on the source above, with the commands of the table before:
+
+| Command | Exit | Result |
+| --- | --- | --- |
+| `cargo fmt --all -- --check` | 0 | no change |
+| the test command, five runs | 0 | 351 passed, 3 ignored each time |
+| the test command with the filter `native_volume_tests`, twenty runs | 0 | 9 passed, 1 ignored each time |
+| the clippy command | 0 | no warning |
+
+Control, run before the transport was corrected: with the name taken as
+the ID again (the rule of `9d383ca`), the fake-module test failed at its
+warm-up with "a device with no GUID was chosen"; `src/adm_proxy.cpp` was
+then restored (same SHA-256 as above). A first try of this control did not
+compile (the edit put a NUL byte in the source) and gave no result. The
+device test, which now expects a device with no GUID (an `index:` ID) to
+be refused, was not run on Linux.
+
 ## Limits
 
 * No call between two clients was run, and nothing was judged by ear.
