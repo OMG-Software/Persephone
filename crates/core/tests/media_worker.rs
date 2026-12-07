@@ -10,29 +10,14 @@ use persephone_core::{
 use persephone_core_protocol::ErrorCode;
 use persephone_media_broker::AppContainerProfile;
 use persephone_media_protocol::{BudgetClass, ResourceBudgets};
-use std::{
-    path::PathBuf,
-    sync::{
-        Arc,
-        atomic::{AtomicU32, Ordering},
-    },
+use std::sync::{
+    Arc,
+    atomic::{AtomicU32, Ordering},
 };
+use worker::worker_exe;
 
-fn worker_exe() -> PathBuf {
-    // Tests run from target/<profile>/deps; the worker binary is one level up.
-    let path = std::env::current_exe()
-        .unwrap()
-        .parent()
-        .and_then(|deps| deps.parent())
-        .unwrap()
-        .join("persephone-media-worker.exe");
-    assert!(
-        path.is_file(),
-        "worker binary missing at {}; build persephone-media-worker first",
-        path.display()
-    );
-    path
-}
+#[path = "../../media-broker/tests/support/worker.rs"]
+mod worker;
 
 fn media() -> MediaService {
     static NEXT: AtomicU32 = AtomicU32::new(0);

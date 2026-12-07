@@ -8,11 +8,14 @@ use persephone_media_broker::WORKER_EXIT_CONTAINMENT;
 use persephone_media_broker::{ContainmentProfile, RunError, WorkerPolicy, run_decode, run_strip};
 use persephone_media_protocol::{FrameKind, ResourceBudgets, WorkerFailure};
 use std::{
-    path::PathBuf,
     process::{Command, Stdio},
     sync::atomic::{AtomicU32, Ordering},
     time::Duration,
 };
+use worker::worker_exe;
+
+#[path = "support/worker.rs"]
+mod worker;
 
 /// Self-check bits the worker reports (crates/media-worker/src/containment.rs).
 #[cfg(windows)]
@@ -30,25 +33,6 @@ const FAILURE_FRAME_BYTES: usize = 17 + 6;
 /// A control frame's header and the `WorkerReady` body.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 const READY_FRAME_BYTES: usize = 17 + 2;
-
-fn worker_exe() -> PathBuf {
-    // tests run from target/<profile>/deps; the worker binary is one level up.
-    let path = std::env::current_exe()
-        .unwrap()
-        .parent()
-        .and_then(|deps| deps.parent())
-        .unwrap()
-        .join(format!(
-            "persephone-media-worker{}",
-            std::env::consts::EXE_SUFFIX
-        ));
-    assert!(
-        path.is_file(),
-        "worker binary missing at {}; run `cargo test --workspace` or build persephone-media-worker",
-        path.display()
-    );
-    path
-}
 
 fn profile() -> ContainmentProfile {
     static NEXT: AtomicU32 = AtomicU32::new(0);

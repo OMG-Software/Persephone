@@ -36,6 +36,9 @@ use wiremock::{
 use zeroize::Zeroizing;
 
 mod common;
+#[cfg(windows)]
+#[path = "../../media-broker/tests/support/worker.rs"]
+mod worker;
 
 const ROOM: &str = "!room:synthetic.test";
 const USER: &str = "@alice:synthetic.test";
@@ -4710,17 +4713,7 @@ fn image_event(id: &str, content: Value) -> Value {
 #[cfg(windows)]
 fn core_with_worker(dir: &Path) -> Core {
     use persephone_core::media::contained::ContainedWorker;
-    let worker = std::env::current_exe()
-        .unwrap()
-        .parent()
-        .and_then(|deps| deps.parent())
-        .unwrap()
-        .join("persephone-media-worker.exe");
-    assert!(
-        worker.is_file(),
-        "worker binary missing at {}",
-        worker.display()
-    );
+    let worker = worker::worker_exe();
     // One profile per core: a temporary profile is deleted when dropped, and
     // tests run at once in this process.
     static NEXT: AtomicUsize = AtomicUsize::new(0);
