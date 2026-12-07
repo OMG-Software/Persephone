@@ -177,6 +177,12 @@ commands.
   reply in its own order. In the main window the view also shows the room's
   name and the display names of the call room's members, which the call
   window cannot read.
+* The page keeps the view's volume and gain sends for its life, so each
+  stays one send at a time, newest last, when the view goes and comes back.
+  The call's room shows the view also when the bounded room list leaves the
+  room out. A draft of the call's room that cannot be saved shows its error,
+  "Retry draft" and "Discard draft" above the view, because another room
+  opens only once the draft is saved.
 * A new call no longer opens the call window. Answering a ring opens the
   call's room, so the answered call shows, as a call started from the room
   header does.

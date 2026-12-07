@@ -2,6 +2,10 @@ import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
 import { createServer } from 'vite';
 import { IDLE_CALL } from '../src/calls.ts';
+import { CallSliders } from '../src/callSliders.ts';
+
+/** Sliders that send nothing, for a view that is only rendered. */
+const idleSliders = () => new CallSliders(async () => {}, async () => {});
 
 let vite;
 let Message;
@@ -378,9 +382,9 @@ test('GIVEN a call whose ring was declined WHEN the call bar or the call view re
   const { body: plain } = render(CallBar, { props: { ...props, status: { ...status, ringDeclined: false } } });
   assert.doesNotMatch(plain, /Declined/);
   // While the call shows, the bar is hidden, so the call view says it.
-  const { body: view } = render(CallView, { props: { status, run: async () => {} } });
+  const { body: view } = render(CallView, { props: { status, run: async () => {}, sliders: idleSliders() } });
   assert.match(view, /class="note call-window-note call-declined" role="status">Declined</);
-  const { body: quiet } = render(CallView, { props: { status: { ...status, ringDeclined: false }, run: async () => {} } });
+  const { body: quiet } = render(CallView, { props: { status: { ...status, ringDeclined: false }, run: async () => {}, sliders: idleSliders() } });
   assert.doesNotMatch(quiet, /Declined/);
 });
 
@@ -436,7 +440,7 @@ test('GIVEN a call that shows elsewhere WHEN the call bar renders THEN it shows 
 test('GIVEN an active call and a sound level WHEN the call view renders THEN your meter shows it, loud near full scale, and only while the call is active', async () => {
   const { default: CallView } = await vite.ssrLoadModule('/src/CallView.svelte');
   const view = (phase, ownLevel) =>
-    render(CallView, { props: { status: { ...IDLE_CALL, phase, roomId: '!r:s' }, ownLevel, run: async () => {} } }).body;
+    render(CallView, { props: { status: { ...IDLE_CALL, phase, roomId: '!r:s' }, ownLevel, run: async () => {}, sliders: idleSliders() } }).body;
   const quiet = view('active', 50);
   assert.match(quiet, /role="meter" aria-label="Your microphone"[^>]*aria-valuenow="50" aria-valuetext="−30 dB"/);
   assert.match(quiet, /scaleX\(0\.5\)/);
@@ -456,6 +460,7 @@ test('GIVEN the call view in the main window WHEN it renders THEN it names the r
     props: {
       status,
       run: async () => {},
+      sliders: idleSliders(),
       embedded: true,
       roomName: '<b>Plans</b>',
       names: new Map([['@a:s', 'Ann']]),
@@ -477,7 +482,7 @@ test('GIVEN the call view in the main window WHEN it renders THEN it names the r
   assert.match(body, /class="secondary call-devices-button"/);
   assert.match(body, />Leave</);
   // In the main window no call means no view, so it offers no Close.
-  const { body: none } = render(CallView, { props: { status: IDLE_CALL, run: async () => {}, embedded: true } });
+  const { body: none } = render(CallView, { props: { status: IDLE_CALL, run: async () => {}, sliders: idleSliders(), embedded: true } });
   assert.match(none, /No call is running\./);
   assert.doesNotMatch(none, />Close</);
 });

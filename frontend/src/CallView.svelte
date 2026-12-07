@@ -12,9 +12,9 @@
 <script lang="ts">
   import { onDestroy, onMount, tick, untrack, type Snippet } from 'svelte';
   import type { CallStatus, CallVideoTile } from '../../crates/contracts/generated/contracts';
-  import { callCamera, callDeafen, callLeave, callMicrophone, callMute, callScreen, callVolume } from './bridge';
+  import { callCamera, callDeafen, callLeave, callMute, callScreen } from './bridge';
   import { toggleFullscreen } from './fullscreen';
-  import { GainSender } from './callGain';
+  import type { CallSliders } from './callSliders';
   import {
     CAMERA_COMMAND_TEXT,
     CAMERA_TEXT,
@@ -29,7 +29,6 @@
     FULLSCREEN_LABEL,
     inCall,
     deviceKey,
-    LatestOnly,
     MIC_GAIN_CHANGE_TEXT,
     MIC_GAIN_LABEL,
     MIC_GAIN_MAX,
@@ -86,6 +85,7 @@
     names = new Map(),
     roomName = null,
     run,
+    sliders,
     embedded = false,
     notice = null,
     onclose,
@@ -106,6 +106,9 @@
     roomName?: string | null;
     // Runs one call command and applies its reply; rejects when it fails.
     run: (command: () => Promise<CallStatus>) => Promise<void>;
+    // The page's volume and gain sends, kept for the page's life, so their
+    // order holds across views (callSliders.ts). The view never replaces it.
+    sliders: CallSliders;
     // Shown inside the main window, not as a window of its own.
     embedded?: boolean;
     // A note from the page that holds the view, such as a failed pop-out.
@@ -123,8 +126,8 @@
   // Only the macOS screen refusal names a setting to change.
   const platform = platformOf(typeof navigator !== 'undefined' ? navigator.platform : '');
   let failure = $state<string | null>(null);
-  let volumeDraft = $state<number | null>(null);
-  let gainDraft = $state<number | null>(null);
+  let volumeDraft = $state<number | null>(untrack(() => sliders.volumeDraft));
+  let gainDraft = $state<number | null>(untrack(() => sliders.gainDraft));
   // The viewer's pick of a large feed (ADR-0065) and the device panel.
   let pick = $state.raw<ViewPick>(AUTO_PICK);
   let devicesOpen = $state(false);
@@ -165,38 +168,30 @@
     }
   }
 
-  // One send at a time (ADR-0055): while one waits, later volumes replace
-  // each other and the newest goes when it ends, so the volume the viewer
-  // stops at is the one the call uses and the profile saves. The draft shows
-  // the chosen value until the newest send ends.
-  const volumeSender = new LatestOnly<number>(
-    (percent) => run(() => callVolume(percent)),
-    (failed) => {
-      volumeDraft = null;
-      if (failed) failure = 'The call volume could not be changed.';
-    }
+  // The volume and gain go through the page's sliders (callSliders.ts), one
+  // send at a time, also across views: a value an earlier view left waiting
+  // goes first. The drafts show a chosen value until its newest send ends;
+  // a view that comes while one waits starts with it.
+  const detachSliders = untrack(() =>
+    sliders.attach({
+      volume: (failed) => {
+        volumeDraft = null;
+        if (failed) failure = 'The call volume could not be changed.';
+      },
+      gain: (failed) => {
+        gainDraft = null;
+        if (failed) failure = MIC_GAIN_CHANGE_TEXT;
+      }
+    })
   );
+  onDestroy(detachSliders);
   function setVolume(percent: number) {
     volumeDraft = percent;
-    volumeSender.set(percent);
+    sliders.setVolume(percent);
   }
-
-  // The gain goes with the call's own automatic level flag and noise
-  // suppression choice (ADR-0074), read from the newest status when the
-  // slider moves, never from an older copy.
-  // One send at a time: the newest chosen gain is the one the call uses and
-  // the profile saves. The draft shows the chosen value while sends wait.
-  const gainSender = new GainSender<void>(
-    (gain) => run(() => callMicrophone(status.autoLevel, gain, status.strongNoise)),
-    () => {},
-    (failed) => {
-      gainDraft = null;
-      if (failed) failure = MIC_GAIN_CHANGE_TEXT;
-    }
-  );
   function setGain(gain: number) {
     gainDraft = gain;
-    gainSender.set(gain);
+    sliders.setGain(gain);
   }
 
   // The tile that fills the screen, if any (full screen of a screen share).

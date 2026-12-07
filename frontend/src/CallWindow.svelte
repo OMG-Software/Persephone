@@ -1,7 +1,16 @@
 <script lang="ts">
   import { onDestroy, onMount, untrack } from 'svelte';
   import type { CallParticipantLevel, CallStatus } from '../../crates/contracts/generated/contracts';
-  import { callStatus, callWindowReady, closeCallWindow, setCallFullscreen, watchSession } from './bridge';
+  import {
+    callMicrophone,
+    callStatus,
+    callVolume,
+    callWindowReady,
+    closeCallWindow,
+    setCallFullscreen,
+    watchSession
+  } from './bridge';
+  import { CallSliders } from './callSliders';
   import { FullscreenReporter } from './fullscreen';
   import { IDLE_CALL, inCall, levelMap } from './calls';
   import { RETURN_TO_MAIN_LABEL, SelfClose } from './callWindow';
@@ -56,6 +65,15 @@
     if (mine === request) take(next);
   }
 
+  // The view's volume and gain sends, for the window's life (callSliders.ts).
+  // The gain goes with the call's own automatic level flag and noise
+  // suppression choice (ADR-0074), read from the newest status when it is
+  // sent.
+  const sliders = new CallSliders(
+    (percent) => run(() => callVolume(percent)),
+    (gain) => run(() => callMicrophone(status.autoLevel, gain, status.strongNoise))
+  );
+
   // The host turns the window full screen on Windows; Escape, the exit
   // button and the end of the share all come here and send false.
   onMount(() => {
@@ -103,7 +121,7 @@
 <svelte:window onfocus={() => selfClose.shown()} />
 
 <main class="call-page">
-  <CallView {status} {ownLevel} {levels} {ticks} {run} notice={unreachable} onclose={close}>
+  <CallView {status} {ownLevel} {levels} {ticks} {run} {sliders} notice={unreachable} onclose={close}>
     {#snippet headerAction()}
       <!-- Closing the window puts the call back in the main window. With no
            call, the view's own Close does the same. -->

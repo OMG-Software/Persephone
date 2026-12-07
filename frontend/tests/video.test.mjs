@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { after, before, test } from 'node:test';
 import { createServer } from 'vite';
 import { IDLE_CALL } from '../src/calls.ts';
+import { CallSliders } from '../src/callSliders.ts';
 import {
   BAD_VIDEO,
   VIDEO_PREFIX_BYTES,
@@ -55,7 +56,13 @@ let render;
 /** An active call; `over` changes it. */
 const activeCall = (over = {}) => ({ ...IDLE_CALL, phase: 'active', roomId: '!r:s', ...over });
 /** The call view as the main window shows it, with no reads or commands. */
-const viewProps = (status, more = {}) => ({ status, run: async () => {}, embedded: true, ...more });
+const viewProps = (status, more = {}) => ({
+  status,
+  run: async () => {},
+  sliders: new CallSliders(async () => {}, async () => {}),
+  embedded: true,
+  ...more
+});
 
 before(async () => {
   // Each test file keeps its own Vite cache, so parallel files do not
@@ -526,6 +533,17 @@ test('GIVEN a call WHEN the call view is rendered THEN deafen is a toggle that s
   assert.match(deaf, />\s*Unmute\s*</);
   const ended = view({ phase: 'ended', ended: 'left' });
   assert.doesNotMatch(ended, /type="range"|call-deafen/);
+});
+
+test('GIVEN a volume and a gain chosen in an earlier view that still wait WHEN a new view renders THEN its sliders show the chosen values, not the call', () => {
+  const waiting = () => new Promise(() => {});
+  const sliders = new CallSliders(waiting, waiting);
+  sliders.setVolume(70);
+  sliders.setGain(150);
+  const body = render(CallView, { props: viewProps(activeCall({ volume: 40, micGain: 100 }), { sliders }) }).body;
+  assert.match(body, /aria-valuetext="70%"/);
+  assert.match(body, /aria-valuetext="150%"/);
+  assert.doesNotMatch(body, /aria-valuetext="(40|100)%"/);
 });
 
 test('GIVEN the video source files WHEN read THEN they use no raw HTML insertion', async () => {

@@ -30,4 +30,9 @@ export class GainSender<R> {
     this.#latest = gain;
     this.#only.set(gain);
   }
+
+  /** Drops a gain not sent yet and disowns a send that waits (`LatestOnly.clear`). */
+  clear(): void {
+    this.#only.clear();
+  }
 }

@@ -27,6 +27,7 @@
     type ShownRing
   } from './calls';
   import { CALL_WINDOW_UNAVAILABLE_TEXT, CallWindowOpener, callPlace, POP_OUT_LABEL, POP_OUT_OPENING_LABEL } from './callWindow.ts';
+  import { CallSliders } from './callSliders.ts';
   import { CallSounds, partyChange, ringWanted } from './callSounds.ts';
   import { resettable, storeText, unlockable } from './storeText.ts';
   import RoomTools from './RoomTools.svelte';
@@ -34,7 +35,7 @@
   import HealthDetails from './HealthDetails.svelte';
   import AppMenuSettings from './AppMenuSettings.svelte';
   import DiagnosticsSettings from './DiagnosticsSettings.svelte';
-  import { callDeclineRing, callDevices, closeCallWindow, openCallWindow, callJoin, callLeave, callReadiness, callRings, callStatus, changeRoom, roomMembers, jumpToDate, eventContext, setMainFullscreen, setPinned, setRoomPreference, startConversation } from './bridge';
+  import { callDeclineRing, callDevices, closeCallWindow, openCallWindow, callJoin, callLeave, callMicrophone, callReadiness, callRings, callStatus, callVolume, changeRoom, roomMembers, jumpToDate, eventContext, setMainFullscreen, setPinned, setRoomPreference, startConversation } from './bridge';
   import { FullscreenReporter } from './fullscreen';
   import { LEAVE_NOT_DONE, LEAVE_QUESTION, LEAVING_TEXT, leaveAfterDraftFlush } from './roomLeave';
   import type { CallParticipantLevel, FocusedTimeline, ImagePick } from '../../crates/contracts/generated/contracts';
@@ -881,6 +882,15 @@
     }
   }
 
+  // The call view's volume and gain sends, for this page's life, so their
+  // order holds when the view goes and comes back (callSliders.ts). The gain
+  // goes with the call's own automatic level flag and noise suppression
+  // choice (ADR-0074), read from the newest status when it is sent.
+  const callSliders = new CallSliders(
+    (percent) => runCallCommand(() => callVolume(percent)),
+    (gain) => runCallCommand(() => callMicrophone(callState.autoLevel, gain, callState.strongNoise))
+  );
+
   const callRoomName = $derived(
     callState.roomId === null
       ? ''
@@ -890,9 +900,9 @@
     selected === null ? null : callButton(selected, readiness, callState, callPending)
   );
   // Where this window shows the call: here, behind another room, or in the
-  // call window. Only a room that the room view shows can hold the call, so
-  // the call bar never hides a call that nothing shows.
-  const callShown = $derived(callPlace(callState, callWindowOpen, selectedRoom?.roomId ?? null));
+  // call window. The call's room shows the call also when the bounded room
+  // list leaves it out, so "Show call" always reaches the view.
+  const callShown = $derived(callPlace(callState, callWindowOpen, selected));
   const videoView = $derived(
     selected === null ? null : videoCallButton(selected, readiness, callState, callPending)
   );
@@ -1169,6 +1179,7 @@
 
   /** Clear session-bound UI state and invalidate pending room-context work. */
   function reset() {
+    callSliders.clear();
     callOperations.reset();
     callRefresher.reset();
     readiness = null;
@@ -3201,36 +3212,47 @@
           onshow={showCall}
           onwindow={popOut}
         />
+        {#snippet callHere()}
+          <!-- The call, in place of the room's chat (ADR-0060 amendment of
+               6 December 2026). Its participant list takes the member list's
+               place. A join that still waits for its reply says so here, as
+               the room header did. Another room opens only once the room's
+               draft is saved, so a draft failure and its way out stay here. -->
+          {#if callPending}
+            <p class="call-notice note" role="status">{STARTING_TEXT}</p>
+          {/if}
+          {#if draftFailure}
+            <div class="draft-status" role="alert"><p class="error">{draftFailure}</p>
+              <button type="button" class="secondary" onclick={() => draftKeeper.retry()}>Retry draft</button>
+              <button type="button" class="secondary" disabled={textSending} onclick={discardDraft}>Discard draft</button>
+            </div>
+          {/if}
+          <CallView
+            status={callState}
+            ownLevel={callSoundLevel}
+            levels={callLevels}
+            ticks={callVideoTicks}
+            names={callNames}
+            roomName={callRoomName}
+            run={runCallCommand}
+            sliders={callSliders}
+            embedded
+            notice={callWindowText}
+            onleft={focusCallControl}
+          >
+            {#snippet headerAction()}
+              <button type="button" class="secondary call-pop-out" disabled={callWindowOpening} onclick={popOut}>
+                <Icon name="pop-out" />
+                {callWindowOpening ? POP_OUT_OPENING_LABEL : POP_OUT_LABEL}
+              </button>
+            {/snippet}
+          </CallView>
+        {/snippet}
         {#if selectedRoom}
           <div class="room-view" style:--members-width="{shownMembers}px">
           <div class="room-main">
           {#if callShown === 'here'}
-            <!-- The call, in place of the room's chat (ADR-0060 amendment of
-                 6 December 2026). Its participant list takes the member
-                 list's place. A join that still waits for its reply says so
-                 here, as the room header did. -->
-            {#if callPending}
-              <p class="call-notice note" role="status">{STARTING_TEXT}</p>
-            {/if}
-            <CallView
-              status={callState}
-              ownLevel={callSoundLevel}
-              levels={callLevels}
-              ticks={callVideoTicks}
-              names={callNames}
-              roomName={callRoomName}
-              run={runCallCommand}
-              embedded
-              notice={callWindowText}
-              onleft={focusCallControl}
-            >
-              {#snippet headerAction()}
-                <button type="button" class="secondary call-pop-out" disabled={callWindowOpening} onclick={popOut}>
-                  <Icon name="pop-out" />
-                  {callWindowOpening ? POP_OUT_OPENING_LABEL : POP_OUT_LABEL}
-                </button>
-              {/snippet}
-            </CallView>
+            {@render callHere()}
           {:else}
           {#if searchLocation || (signedIn && focusedContext)}
             <div class="search-location">
@@ -3499,6 +3521,11 @@
               </div>
             {/if}
           {/if}
+          </div>
+        {:else if callShown === 'here'}
+          <!-- The call's room is open but not in the bounded room list. -->
+          <div class="room-view">
+            <div class="room-main">{@render callHere()}</div>
           </div>
         {:else}
           <section class="empty-pane" aria-label="No room selected">
