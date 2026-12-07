@@ -8,18 +8,17 @@
 use persephone_media_broker::{AppContainerProfile, WorkerPolicy, run_decode};
 use persephone_media_protocol::ResourceBudgets;
 use std::path::PathBuf;
+use worker::worker_exe;
+
+#[path = "support/worker.rs"]
+mod worker;
 
 #[test]
 #[ignore = "benchmark; needs PERSEPHONE_BENCH_DIR and a release build"]
 fn benchmark_contained_worker_on_largest_budgeted_images() {
     let dir =
         PathBuf::from(std::env::var_os("PERSEPHONE_BENCH_DIR").expect("PERSEPHONE_BENCH_DIR"));
-    let worker = std::env::current_exe()
-        .unwrap()
-        .parent()
-        .and_then(|deps| deps.parent())
-        .unwrap()
-        .join("persephone-media-worker.exe");
+    let worker = worker_exe();
     let profile = AppContainerProfile::temporary(&format!(
         "Persephone.MediaWorker.Bench.{}",
         std::process::id()

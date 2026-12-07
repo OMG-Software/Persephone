@@ -287,9 +287,10 @@ def main():
         run(["cargo", "build", *cargo_flags, "--release", *wasm_guest], environment)
         # The worker stays uninstrumented: contained, it may open no file, so
         # it could not write a profile as it exits, and on Linux seccomp would
-        # kill it for trying. It is built as for `rust` and copied next to the
-        # instrumented tests, which launch it from there. Its own package's
-        # tests contain themselves the same way, so they are left out.
+        # kill it for trying. It is built as for `rust` and copied into the
+        # coverage target's profile directory, where the instrumented tests
+        # look for it (crates/media-broker/tests/support/worker.rs). Its own
+        # package's tests contain themselves the same way, so they are left out.
         run(["cargo", "build", *cargo_flags, "-p", "persephone-media-worker"], environment)
         # The call worker builds apart, uninstrumented, and has no coverage yet.
         if worker_built:
