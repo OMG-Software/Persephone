@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { CallWindowOpener, callGrid, SelfClose, statsStayOpen } from '../src/callWindow.ts';
+import { CallWindowOpener, callGrid, callPlace, SelfClose, statsStayOpen } from '../src/callWindow.ts';
 import {
   DEVICE_CHANGE_TEXT,
   DEVICE_TEST_LABEL,
@@ -314,4 +314,24 @@ test('GIVEN an ended call in room A WHEN a new call in room A comes THEN the pan
     assert.equal(statsStayOpen(inRoom('!a:s', 'ended'), inRoom('!a:s', phase)), false);
   }
   assert.equal(statsStayOpen(IDLE_CALL, inRoom('!a:s', 'joining')), false);
+});
+
+test('GIVEN a call WHEN the main window places it THEN it shows in its own room unless the call window holds it, and nowhere once it stops', () => {
+  const call = (phase, roomId = '!call:s') => ({ ...IDLE_CALL, phase, roomId });
+  // Its room is open: the call takes the chat's place, also while it joins.
+  assert.equal(callPlace(call('joining'), false, '!call:s'), 'here');
+  assert.equal(callPlace(call('active'), false, '!call:s'), 'here');
+  // Another room, or none, is open: the call goes on behind it.
+  assert.equal(callPlace(call('active'), false, '!other:s'), 'room');
+  assert.equal(callPlace(call('active'), false, null), 'room');
+  // The call window holds it, whichever room is open.
+  assert.equal(callPlace(call('active'), true, '!call:s'), 'window');
+  assert.equal(callPlace(call('joining'), true, '!other:s'), 'window');
+  // No call joins or runs: the call bar alone shows an ended one.
+  for (const phase of ['idle', 'ended']) {
+    assert.equal(callPlace(call(phase), false, '!call:s'), 'none');
+    assert.equal(callPlace(call(phase), true, '!call:s'), 'none');
+  }
+  // A call with no room never takes a room's place.
+  assert.equal(callPlace(call('active', null), false, null), 'room');
 });

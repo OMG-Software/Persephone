@@ -27,7 +27,6 @@ import {
   SCREEN_TEXT,
   SCREEN_REFUSED_TEXT,
   screenNote,
-  hasVideo,
   videoCallButton,
   deviceChoice,
   deviceOptions,
@@ -350,15 +349,6 @@ test('GIVEN the same room states WHEN both buttons are built THEN the video butt
   }
   assert.equal(videoCallButton('!r:s', ready(), IDLE_CALL, false).label, VIDEO_CALL_LABEL);
   assert.equal(videoCallButton('!r:s', ready({ activeMembers: 3 }), IDLE_CALL, false).label, 'Join with video (3)');
-});
-
-test('GIVEN a call WHEN video tiles exist or not THEN the grid shows only during a call with tiles', () => {
-  const tile = { tile: 0, participant: null, own: true };
-  assert.equal(hasVideo(IDLE_CALL), false);
-  assert.equal(hasVideo(status({ phase: 'active' })), false);
-  assert.equal(hasVideo(status({ phase: 'active', video: [tile] })), true);
-  assert.equal(hasVideo(status({ phase: 'joining', video: [tile] })), true);
-  assert.equal(hasVideo(status({ phase: 'ended', video: [tile] })), false);
 });
 
 test('GIVEN a camera request pending WHEN leave starts and finishes THEN the late camera reply is not current', () => {

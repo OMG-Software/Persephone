@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { after, before, test } from 'node:test';
 import { createServer } from 'vite';
+import { IDLE_CALL } from '../src/calls.ts';
 import {
   BAD_VIDEO,
   VIDEO_PREFIX_BYTES,
@@ -48,7 +49,13 @@ test('a tile canvas follows its tile and clears only its own registration', () =
 let vite;
 let CallVideo;
 let CallBar;
+let CallView;
 let render;
+
+/** An active call; `over` changes it. */
+const activeCall = (over = {}) => ({ ...IDLE_CALL, phase: 'active', roomId: '!r:s', ...over });
+/** The call view as the main window shows it, with no reads or commands. */
+const viewProps = (status, more = {}) => ({ status, run: async () => {}, embedded: true, ...more });
 
 before(async () => {
   // Each test file keeps its own Vite cache, so parallel files do not
@@ -63,6 +70,7 @@ before(async () => {
   });
   ({ default: CallVideo } = await vite.ssrLoadModule('/src/CallVideo.svelte'));
   ({ default: CallBar } = await vite.ssrLoadModule('/src/CallBar.svelte'));
+  ({ default: CallView } = await vite.ssrLoadModule('/src/CallView.svelte'));
   ({ render } = await vite.ssrLoadModule('svelte/server'));
 });
 
@@ -492,98 +500,36 @@ test('GIVEN no tiles WHEN rendered THEN nothing shows', () => {
   assert.doesNotMatch(html, /<canvas|call-video/);
 });
 
-test('GIVEN each camera state WHEN the call bar is rendered THEN failures say so in plain text and working states do not', () => {
-  const base = {
-    phase: 'active',
-    roomId: '!r:s',
-    muted: false,
-    deafened: false,
-    volume: 100,
-    participants: [],
-    ended: null,
-    joinError: null,
-    screen: 'off',
-    video: []
-  };
-  const bar = (camera) =>
-    render(CallBar, {
-      props: {
-        status: { ...base, camera },
-        dismissed: false,
-        full: true,
-        roomName: 'Plans',
-        names: new Map(),
-        busy: false,
-        cameraBusy: false,
-        screenBusy: false,
-        volume: 100,
-        onmute() {},
-        ondeafen() {},
-        onvolume() {},
-        oncamera() {},
-        onscreen() {},
-        onleave() {},
-        ondismiss() {}
-      }
-    }).body;
-  assert.match(bar('not_found'), /The chosen camera is not connected/);
-  assert.match(bar('unavailable'), /The camera could not start/);
-  assert.match(bar('starting'), /Starting the camera/);
-  assert.match(bar('off'), /Turn camera on/);
-  assert.match(bar('on'), /Turn camera off/);
-  assert.doesNotMatch(bar('on'), /not connected|could not start|Starting the camera/);
-  assert.doesNotMatch(bar('off'), /not connected|could not start|Starting the camera/);
-  assert.match(bar('not_found'), /aria-pressed="false"/);
+test('GIVEN each camera state WHEN the call view is rendered THEN failures say so in plain text and working states do not', () => {
+  const view = (camera) => render(CallView, { props: viewProps(activeCall({ camera })) }).body;
+  assert.match(view('not_found'), /The chosen camera is not connected/);
+  assert.match(view('unavailable'), /The camera could not start/);
+  assert.match(view('starting'), /Starting the camera/);
+  assert.match(view('off'), /Turn camera on/);
+  assert.match(view('on'), /Turn camera off/);
+  assert.doesNotMatch(view('on'), /not connected|could not start|Starting the camera/);
+  assert.doesNotMatch(view('off'), /not connected|could not start|Starting the camera/);
+  assert.match(view('not_found'), /class="secondary call-camera"[^>]*aria-pressed="false"/);
 });
 
-test('GIVEN a call WHEN the call bar is rendered THEN deafen is a toggle that says what it does, and the volume is a 0 to 100 slider read as a percentage', () => {
-  const bar = (over, volume = 40) =>
-    render(CallBar, {
-      props: {
-        status: {
-          phase: 'active',
-          roomId: '!r:s',
-          muted: false,
-          deafened: false,
-          volume: 100,
-          participants: [],
-          ended: null,
-          joinError: null,
-          camera: 'off',
-          video: [],
-          ...over
-        },
-        dismissed: false,
-        full: true,
-        roomName: 'Plans',
-        names: new Map(),
-        busy: false,
-        cameraBusy: false,
-        volume,
-        onmute() {},
-        ondeafen() {},
-        onvolume() {},
-        oncamera() {},
-        onleave() {},
-        ondismiss() {}
-      }
-    }).body;
-  const hearing = bar({});
-  assert.match(hearing, /class="secondary call-deafen"[^>]*aria-pressed="false"/);
+test('GIVEN a call WHEN the call view is rendered THEN deafen is a toggle that says what it does, and the volume is a 0 to 100 slider read as a percentage', () => {
+  const view = (over) => render(CallView, { props: viewProps(activeCall({ volume: 40, ...over })) }).body;
+  const hearing = view({});
+  assert.match(hearing, /class="secondary call-deafen"[^>]*aria-pressed="false"[^>]*aria-describedby="call-deafen-text"/);
   assert.match(hearing, />\s*Deafen\s*</);
-  assert.match(hearing, /Turns off all call sound and mutes your microphone/);
+  assert.match(hearing, /id="call-deafen-text" class="visually-hidden">Turns off all call sound and mutes your microphone</);
   assert.match(hearing, /type="range"[^>]*min="0"[^>]*max="100"/);
   assert.match(hearing, /aria-valuetext="40%"/);
-  const deaf = bar({ deafened: true, muted: true });
+  const deaf = view({ deafened: true, muted: true });
   assert.match(deaf, /class="secondary call-deafen"[^>]*aria-pressed="true"/);
   assert.match(deaf, />\s*Undeafen\s*</);
   assert.match(deaf, />\s*Unmute\s*</);
-  const ended = bar({ phase: 'ended', ended: 'left' });
+  const ended = view({ phase: 'ended', ended: 'left' });
   assert.doesNotMatch(ended, /type="range"|call-deafen/);
 });
 
 test('GIVEN the video source files WHEN read THEN they use no raw HTML insertion', async () => {
-  for (const file of ['video.ts', 'CallVideo.svelte', 'CallBar.svelte']) {
+  for (const file of ['video.ts', 'CallVideo.svelte', 'CallBar.svelte', 'CallView.svelte']) {
     const source = await readFile(new URL(`../src/${file}`, import.meta.url), 'utf8');
     assert.doesNotMatch(source, /\{@html\b|\binnerHTML\b/, file);
   }
@@ -631,49 +577,28 @@ test('GIVEN the screen tile WHEN the fetcher asks THEN it is asked like any othe
   assert.deepEqual(fetcher.active, [5]);
 });
 
-test('GIVEN each screen state WHEN the call bar is rendered THEN the button and the note follow the state and nothing names a source', async () => {
-  const base = {
-    phase: 'active',
-    roomId: '!r:s',
-    muted: false,
-    participants: [],
-    ended: null,
-    joinError: null,
-    camera: 'off',
-    video: []
-  };
-  const bar = (screen, over = {}) =>
+test('GIVEN each screen state WHEN the call view is rendered THEN the button and the note follow the state and nothing names a source', async () => {
+  const view = (screen, over = {}) => render(CallView, { props: viewProps(activeCall({ screen, ...over })) }).body;
+  assert.match(view('off'), /Share screen/);
+  assert.match(view('starting'), /Stop sharing/);
+  assert.match(view('starting'), /Starting the screen share/);
+  assert.match(view('on'), /Stop sharing/);
+  assert.match(view('on'), /You are sharing your screen/);
+  assert.match(view('not_found'), /Share screen/);
+  assert.match(view('not_found'), /not available any more/);
+  assert.match(view('unavailable'), /Screen sharing is not available here/);
+  assert.match(view('refused'), /did not allow the screen share/);
+  assert.doesNotMatch(view('off'), /not available|did not allow|You are sharing/);
+  // A call that still joins cannot share yet.
+  assert.match(view('off', { phase: 'joining' }), /class="secondary call-screen"[^>]*disabled/);
+  assert.doesNotMatch(view('off'), /class="secondary call-screen"[^>]*disabled/);
+  assert.match(view('refused'), /class="secondary call-screen"[^>]*aria-pressed="false"/);
+  assert.match(view('on'), /class="secondary call-screen"[^>]*aria-pressed="true"/);
+  // The call bar keeps the note while the call shows behind another room.
+  const bar = (screen) =>
     render(CallBar, {
-      props: {
-        status: { ...base, screen },
-        dismissed: false,
-        full: true,
-        roomName: 'Plans',
-        names: new Map(),
-        busy: false,
-        cameraBusy: false,
-        screenBusy: false,
-        onmute() {},
-        oncamera() {},
-        onscreen() {},
-        onleave() {},
-        ondismiss() {},
-        ...over
-      }
+      props: { status: activeCall({ screen }), dismissed: false, place: 'room', roomName: 'Plans', onleave() {}, ondismiss() {} }
     }).body;
-  assert.match(bar('off'), /Share screen/);
-  assert.match(bar('starting'), /Stop sharing/);
-  assert.match(bar('starting'), /Starting the screen share/);
-  assert.match(bar('on'), /Stop sharing/);
-  assert.match(bar('on'), /You are sharing your screen/);
-  assert.match(bar('not_found'), /Share screen/);
-  assert.match(bar('not_found'), /not available any more/);
-  assert.match(bar('unavailable'), /Screen sharing is not available here/);
-  assert.match(bar('refused'), /did not allow the screen share/);
-  assert.doesNotMatch(bar('off'), /not available|did not allow|You are sharing/);
-  assert.match(bar('off', { screenBusy: true }), /call-screen[^>]*disabled/);
-  assert.match(bar('refused'), /aria-pressed="false"/);
-  assert.match(bar('on'), /aria-pressed="true"/);
   // Both windows show the platform's refusal text as rendered: on macOS it
   // names the setting, elsewhere it does not.
   const { default: CallWindow } = await vite.ssrLoadModule('/src/CallWindow.svelte');
@@ -686,12 +611,10 @@ test('GIVEN each screen state WHEN the call bar is rendered THEN the button and 
       Object.defineProperty(globalThis, 'navigator', { value: real, configurable: true, writable: true });
     }
   };
-  const windowStatus = {
-    ...base, deafened: false, volume: 100, ringDeclined: false, deviceChange: null, screen: 'refused'
-  };
   const windows = {
     'call bar': () => bar('refused'),
-    'call window': () => render(CallWindow, { props: { initialStatus: windowStatus } }).body
+    'call view': () => view('refused'),
+    'call window': () => render(CallWindow, { props: { initialStatus: activeCall({ screen: 'refused' }) } }).body
   };
   for (const [name, draw] of Object.entries(windows)) {
     const mac = asPlatform('MacIntel', draw);
@@ -704,46 +627,26 @@ test('GIVEN each screen state WHEN the call bar is rendered THEN the button and 
   }
 });
 
-test('GIVEN a participant that shares WHEN the call bar is rendered THEN the mark is plain text, also for a hostile name', () => {
+test('GIVEN a participant that shares WHEN the call view is rendered THEN the mark is plain text, also for a hostile name', () => {
   const person = (sharing) => ({
     userId: '@a:s',
     deviceId: 'D',
     speaking: false,
     reachable: true,
     keyed: true,
-    sharing
+    sharing,
+    muted: false,
+    deafened: false
   });
-  const bar = (sharing, name) =>
-    render(CallBar, {
-      props: {
-        status: {
-          phase: 'active',
-          roomId: '!r:s',
-          muted: false,
-          participants: [person(sharing)],
-          ended: null,
-          joinError: null,
-          camera: 'off',
-          screen: 'off',
-          video: []
-        },
-        dismissed: false,
-        full: true,
-        roomName: 'Plans',
-        names: new Map([['@a:s', name]]),
-        busy: false,
-        cameraBusy: false,
-        screenBusy: false,
-        onmute() {},
-        oncamera() {},
-        onscreen() {},
-        onleave() {},
-        ondismiss() {}
-      }
+  const view = (sharing, name) =>
+    render(CallView, {
+      props: viewProps(activeCall({ participants: [person(sharing)] }), { names: new Map([['@a:s', name]]) })
     }).body;
-  assert.match(bar(true, 'Ann'), /is sharing their screen/);
-  assert.doesNotMatch(bar(false, 'Ann'), /is sharing their screen/);
-  const hostile = bar(true, '<img src=x onerror=alert(1)>');
+  assert.match(view(true, 'Ann'), /is sharing their screen/);
+  assert.doesNotMatch(view(false, 'Ann'), /is sharing their screen/);
+  // The main window knows the display name; the user ID shows beside it.
+  assert.match(view(false, 'Ann'), /<bdi class="person-name">Ann<\/bdi>/);
+  const hostile = view(true, '<img src=x onerror=alert(1)>');
   assert.doesNotMatch(hostile, /<img/);
   assert.match(hostile, /&lt;img/);
 });

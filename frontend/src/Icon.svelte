@@ -42,6 +42,8 @@
     | 'screen'
     | 'maximize'
     | 'minimize'
+    | 'pop-out'
+    | 'pop-in'
     | 'activity';
 </script>
 
@@ -126,6 +128,10 @@
     <path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" />
   {:else if name === 'minimize'}
     <path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5" />
+  {:else if name === 'pop-out'}
+    <path d="M14 4h6v6M20 4l-8 8M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5" />
+  {:else if name === 'pop-in'}
+    <path d="M12 6v6h6M20 4l-8 8M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5" />
   {:else if name === 'video-off'}
     <path d="M10 6h3a2 2 0 0 1 2 2v3l6-4v10M15 15v1a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2M3 3l18 18" />
   {:else if name === 'chevron-left'}

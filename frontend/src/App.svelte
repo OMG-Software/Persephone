@@ -5,11 +5,9 @@
   import Accounts from './Accounts.svelte';
   import Composer from './Composer.svelte';
   import CallBar from './CallBar.svelte';
-  import CallVideo from './CallVideo.svelte';
+  import CallView from './CallView.svelte';
   import RingPrompt from './RingPrompt.svelte';
   import {
-    CAMERA_COMMAND_TEXT,
-    SCREEN_COMMAND_TEXT,
     CallRefresher,
     IDLE_CALL,
     JOIN_ERROR_TEXT,
@@ -18,19 +16,17 @@
     callReasonNote,
     cameraAvailable,
     keptReasonRoom,
-    hasVideo,
     inCall,
+    levelMap,
     liveRings,
     nextRingEnd,
     shownRings,
     shownSoundLevel,
     videoCallButton,
     CallOperations,
-    LatestOnly,
-    VOLUME_SAVE_TEXT,
     type ShownRing
   } from './calls';
-  import { CALL_WINDOW_UNAVAILABLE_TEXT, CallWindowOpener } from './callWindow.ts';
+  import { CALL_WINDOW_UNAVAILABLE_TEXT, CallWindowOpener, callPlace, POP_OUT_LABEL, POP_OUT_OPENING_LABEL } from './callWindow.ts';
   import { CallSounds, partyChange, ringWanted } from './callSounds.ts';
   import { resettable, storeText, unlockable } from './storeText.ts';
   import RoomTools from './RoomTools.svelte';
@@ -38,10 +34,10 @@
   import HealthDetails from './HealthDetails.svelte';
   import AppMenuSettings from './AppMenuSettings.svelte';
   import DiagnosticsSettings from './DiagnosticsSettings.svelte';
-  import { callCamera, callDeafen, callDeclineRing, callDevices, callScreen, openCallWindow, callJoin, callLeave, callMute, callReadiness, callRings, callStatus, callVolume, changeRoom, roomMembers, jumpToDate, eventContext, setMainFullscreen, setPinned, setRoomPreference, startConversation } from './bridge';
+  import { callDeclineRing, callDevices, closeCallWindow, openCallWindow, callJoin, callLeave, callReadiness, callRings, callStatus, changeRoom, roomMembers, jumpToDate, eventContext, setMainFullscreen, setPinned, setRoomPreference, startConversation } from './bridge';
   import { FullscreenReporter } from './fullscreen';
   import { LEAVE_NOT_DONE, LEAVE_QUESTION, LEAVING_TEXT, leaveAfterDraftFlush } from './roomLeave';
-  import type { FocusedTimeline, ImagePick } from '../../crates/contracts/generated/contracts';
+  import type { CallParticipantLevel, FocusedTimeline, ImagePick } from '../../crates/contracts/generated/contracts';
   import LocalSearch from './LocalSearch.svelte';
   import IgnoreUsers from './IgnoreUsers.svelte';
   import ReportAbuse from './ReportAbuse.svelte';
@@ -772,11 +768,6 @@
   let callState = $state<CallStatus>(IDLE_CALL);
   let callDismissed = $state(false);
   let callPending = $state(false);
-  let callBusy = $state(false);
-  let cameraBusy = $state(false);
-  let screenBusy = $state(false);
-  // The volume the slider is moving to, until the core has the last value.
-  let volumeDraft = $state<number | null>(null);
   // Goes up each time the core says a new video picture is waiting.
   let callVideoTicks = $state(0);
   // The own microphone level (ADR-0055, ADR-0059): 0 to 100. It is the
@@ -786,76 +777,81 @@
   function takeSoundLevel(level: number) {
     callSoundLevel = shownSoundLevel(callState.phase, level);
   }
+  // The other devices' levels (ADR-0059), by device key, while the call is
+  // active. The call view shows them in its participant list.
+  let callLevels = $state<ReadonlyMap<string, number>>(new Map());
+  function takeCallLevels(next: CallParticipantLevel[]) {
+    callLevels = callState.phase === 'active' ? levelMap(next) : new Map();
+  }
   // Goes up each time a device test changes (ADR-0059).
   let deviceTestTicks = $state(0);
-  // The call window opens when a call starts joining (ADR-0060). It opens
-  // once per call: closing it during the call keeps it closed until the call
-  // bar's "Call window" button.
-  let callWindowFor = false;
-  // The call window could not open for this call, or its page did not say
-  // in time that it is ready. The main window then shows the call's controls
-  // and video itself; otherwise only the call window does, and the short bar
-  // keeps Leave. A later open that works hides them again.
-  let callWindowFailed = $state(false);
+  // The call shows in this window, in place of the chat of its room, until
+  // the call view's "Pop out" moves it to the call window (ADR-0060
+  // amendment of 6 December 2026). Another room shows its own chat, and the
+  // call goes on: a room change never ends or mutes it. The call window is
+  // open from an open that worked until the host says that it closed. While
+  // it is open it holds the call, also a next one, and every room shows its
+  // chat; closing it puts the call back here.
+  let callWindowOpen = $state(false);
+  // An open waits for the call page, up to ten seconds; the buttons that
+  // open it say so and take no more clicks meanwhile.
+  let callWindowOpening = $state(false);
+  // A failed open: the call stays here, and the call view says why.
+  let callWindowText = $state<string | null>(null);
   // Which open replies count is decided in callWindow.ts.
   const callWindowOpener = new CallWindowOpener(
     () => openCallWindow(),
     (failed) => {
       callWindowOpening = false;
-      callWindowFailed = failed;
-      // A window that cannot open leaves the call here; say so, so no
-      // window is missed without a reason.
-      if (failed) error = CALL_WINDOW_UNAVAILABLE_TEXT;
-      else if (error === CALL_WINDOW_UNAVAILABLE_TEXT) error = null;
+      callWindowOpen = !failed;
+      callWindowText = failed ? CALL_WINDOW_UNAVAILABLE_TEXT : null;
+      if (failed) {
+        // A window whose page did not say in time that it is ready would
+        // show the call beside this one, so it goes. Its close comes back
+        // as `callWindowClosed`.
+        closeCallWindow().catch(() => {});
+      } else {
+        // The call view went with the focus in it: the call bar's "Call
+        // window" takes the focus.
+        void tick().then(() => {
+          if (document.activeElement === null || document.activeElement === document.body) {
+            document.querySelector<HTMLElement>('.call-window-open')?.focus();
+          }
+        });
+      }
     }
   );
-  // An open waits for the call page, up to ten seconds; the button says so
-  // and takes no more clicks meanwhile.
-  let callWindowOpening = $state(false);
-  function showCallWindow() {
+  // Pops the call out into the call window, or brings that window to the
+  // front.
+  function popOut() {
     callWindowOpening = true;
+    callWindowText = null;
     callWindowOpener.open();
   }
-  // Ends the call window state of a call that is over: no fallback, no
-  // "could not open" message, and no reply from an open still waiting.
-  function forgetCallWindow() {
+  // The host says the call window closed, so the call shows here again. No
+  // open from before counts.
+  function callWindowClosed() {
     callWindowOpener.forget();
+    callWindowOpen = false;
     callWindowOpening = false;
-    callWindowFailed = false;
-    if (error === CALL_WINDOW_UNAVAILABLE_TEXT) error = null;
   }
-  $effect(() => {
-    const joined = inCall(callState);
-    if (joined && !callWindowFor) showCallWindow();
-    // Not read: an error change must not run this again.
-    else if (!joined && callWindowFor) untrack(forgetCallWindow);
-    callWindowFor = joined;
-  });
+  // Opens the call's room, which shows the call.
+  function showCall() {
+    if (callState.roomId !== null) void open(callState.roomId);
+  }
   let callJoinText = $state<string | null>(null);
-  let cameraText = $state<string | null>(null);
-  let screenText = $state<string | null>(null);
-  // The newest screen share command; as `cameraRequest`.
-  let screenRequest = 0;
-  // The newest camera command. Its failure alone shows `cameraText`; a
-  // Mute or Leave in between does not hide it. Goes up when the call ends
-  // and on a session change, so an old command shows nothing.
-  let cameraRequest = 0;
   let readiness = $state<CallReadiness | null>(null);
   let callNames = $state<ReadonlyMap<string, string>>(new Map());
   let readinessRequest = 0;
   let callNamesFor: string | null = null;
   const callOperations = new CallOperations();
-  // A camera failure is about the call that is running; it goes when that
-  // call ends.
+  // Levels and a failed pop-out are about the call that is running; they go
+  // when it stops.
   $effect(() => {
     // Only written, never read here, so a level change does not run this.
     if (callState.phase === 'joining') callSoundLevel = 0;
-    if (callState.phase === 'ended' || callState.phase === 'idle') {
-      cameraRequest += 1;
-      cameraText = null;
-      screenRequest += 1;
-      screenText = null;
-    }
+    if (callState.phase !== 'active') callLevels = new Map();
+    if (callState.phase === 'ended' || callState.phase === 'idle') callWindowText = null;
   });
   // A status read during which a call command finished is dropped: that
   // command's reply is newer, and the command asks for a fresh read.
@@ -868,33 +864,21 @@
     () => callOperations.completed
   );
 
-  // Shown when the last volume from the call bar was not saved. The running
-  // call may already use it, but the next call would not (ADR-0055).
-  let volumeSaveText = $state<string | null>(null);
-
-  // Sends the newest call volume only, one at a time (ADR-0055). A failure
-  // goes to `LatestOnly`, which reports only the last value's outcome.
-  const volumeSender = new LatestOnly<number>(
-    async (percent) => {
-      const generation = sessionGeneration;
-      const operation = callOperations.begin();
-      try {
-        const reply = await callVolume(percent);
-        if (generation === sessionGeneration && callOperations.isCurrent(operation)) callState = reply;
-      } finally {
-        if (generation === sessionGeneration) callOperations.complete(operation);
+  // Runs one command of the call view and shows its reply, as every call
+  // command does: only the newest command's reply counts, and a fresh read
+  // follows. A failure goes back to the view, which says so.
+  async function runCallCommand(command: () => Promise<CallStatus>): Promise<void> {
+    const generation = sessionGeneration;
+    const operation = callOperations.begin();
+    try {
+      const reply = await command();
+      if (generation === sessionGeneration && callOperations.isCurrent(operation)) callState = reply;
+    } finally {
+      if (generation === sessionGeneration) {
+        callOperations.complete(operation);
+        callRefresher.request();
       }
-    },
-    (failed) => {
-      volumeDraft = null;
-      volumeSaveText = failed ? VOLUME_SAVE_TEXT : null;
-      callRefresher.request();
     }
-  );
-
-  function changeVolume(percent: number) {
-    volumeDraft = percent;
-    volumeSender.set(percent);
   }
 
   const callRoomName = $derived(
@@ -905,6 +889,10 @@
   const callView = $derived(
     selected === null ? null : callButton(selected, readiness, callState, callPending)
   );
+  // Where this window shows the call: here, behind another room, or in the
+  // call window. Only a room that the room view shows can hold the call, so
+  // the call bar never hides a call that nothing shows.
+  const callShown = $derived(callPlace(callState, callWindowOpen, selectedRoom?.roomId ?? null));
   const videoView = $derived(
     selected === null ? null : videoCallButton(selected, readiness, callState, callPending)
   );
@@ -1100,6 +1088,11 @@
     markRingBusy(roomId, true);
     try {
       await runJoin(roomId, video);
+      // The answered call shows in place of its room's chat, as a call
+      // started there does.
+      if (generation === sessionGeneration && inCall(callState) && callState.roomId === roomId && !callWindowOpen && selected !== roomId) {
+        void open(roomId);
+      }
     } finally {
       if (generation === sessionGeneration) {
         markRingBusy(roomId, false);
@@ -1160,105 +1153,11 @@
     new Map((rooms?.rooms ?? []).map((room) => [room.roomId, room.displayName ?? room.roomId]))
   );
 
-  async function toggleMute() {
-    const generation = sessionGeneration;
-    callBusy = true;
-    const operation = callOperations.begin();
-    try {
-      const reply = await callMute(!callState.muted);
-      if (generation === sessionGeneration && callOperations.isCurrent(operation)) callState = reply;
-    } catch {
-      // The next call change shows the real state.
-    } finally {
-      if (generation === sessionGeneration) {
-        callOperations.complete(operation);
-        callBusy = false;
-        callRefresher.request();
-      }
-    }
-  }
-
-  // Starts or stops the screen share. The page sends no source: on a start the
-  // core shows its own warning or chooser, and a cancel leaves the share off.
-  async function toggleScreen() {
-    const generation = sessionGeneration;
-    screenBusy = true;
-    screenText = null;
-    screenRequest += 1;
-    const request = screenRequest;
-    const operation = callOperations.begin();
-    try {
-      const reply = await callScreen(callState.screen !== 'on' && callState.screen !== 'starting');
-      if (generation === sessionGeneration && callOperations.isCurrent(operation)) callState = reply;
-    } catch {
-      if (generation === sessionGeneration && request === screenRequest) {
-        screenText = SCREEN_COMMAND_TEXT;
-      }
-    } finally {
-      if (generation === sessionGeneration) {
-        callOperations.complete(operation);
-        screenBusy = false;
-        callRefresher.request();
-      }
-    }
-  }
-
-  async function toggleDeafen() {
-    const generation = sessionGeneration;
-    callBusy = true;
-    const operation = callOperations.begin();
-    try {
-      const reply = await callDeafen(!callState.deafened);
-      if (generation === sessionGeneration && callOperations.isCurrent(operation)) callState = reply;
-    } catch {
-      // The next call change shows the real state.
-    } finally {
-      if (generation === sessionGeneration) {
-        callOperations.complete(operation);
-        callBusy = false;
-        callRefresher.request();
-      }
-    }
-  }
-
-  async function toggleCamera() {
-    const generation = sessionGeneration;
-    cameraBusy = true;
-    cameraText = null;
-    cameraRequest += 1;
-    const request = cameraRequest;
-    const operation = callOperations.begin();
-    try {
-      const reply = await callCamera(callState.camera !== 'on' && callState.camera !== 'starting');
-      if (generation === sessionGeneration && callOperations.isCurrent(operation)) callState = reply;
-    } catch {
-      // The command failed before the core answered. The refresh shows the
-      // real camera state; this says why it did not change.
-      if (generation === sessionGeneration && request === cameraRequest) {
-        cameraText = CAMERA_COMMAND_TEXT;
-      }
-    } finally {
-      if (generation === sessionGeneration) {
-        callOperations.complete(operation);
-        cameraBusy = false;
-        callRefresher.request();
-      }
-    }
-  }
-
   async function leaveCall() {
-    const generation = sessionGeneration;
-    const operation = callOperations.begin();
     try {
-      const reply = await callLeave();
-      if (generation === sessionGeneration && callOperations.isCurrent(operation)) callState = reply;
+      await runCallCommand(callLeave);
     } catch {
       // The next call change shows the real state.
-    } finally {
-      if (generation === sessionGeneration) {
-        callOperations.complete(operation);
-        callRefresher.request();
-      }
     }
     focusCallControl();
   }
@@ -1275,22 +1174,12 @@
     readiness = null;
     readinessRequest += 1;
     callPending = false;
-    callBusy = false;
-    cameraBusy = false;
-    screenBusy = false;
-    volumeSender.clear();
-    volumeDraft = null;
-    volumeSaveText = null;
     callJoinText = null;
-    cameraText = null;
-    cameraRequest += 1;
-    screenText = null;
-    screenRequest += 1;
     callDismissed = false;
-    // The next call status opens the call window again if a call still
-    // runs, so the fallback follows that open, not the old session's.
-    forgetCallWindow();
-    callWindowFor = false;
+    // The call window outlives a session change; its own page follows the
+    // call. A failed pop-out was about the old session's call.
+    callWindowText = null;
+    callLevels = new Map();
     callNames = new Map();
     callNamesFor = null;
     callRefresher.request();
@@ -1820,7 +1709,7 @@
     // Without the channel the page could keep showing a locked session, so it
     // loads nothing.
     try {
-      await watchSession(reset, refreshRooms, refreshSecurity, refreshModules, () => callRefresher.request(), () => (callVideoTicks += 1), refreshRings, refreshAccount, takeSoundLevel, () => {}, () => (deviceTestTicks += 1));
+      await watchSession(reset, refreshRooms, refreshSecurity, refreshModules, () => callRefresher.request(), () => (callVideoTicks += 1), refreshRings, refreshAccount, takeSoundLevel, takeCallLevels, () => (deviceTestTicks += 1), callWindowClosed);
     } catch {
       unavailable = true;
       return;
@@ -3304,48 +3193,45 @@
         <CallBar
           status={callState}
           dismissed={callDismissed}
-          full={callWindowFailed}
+          place={callShown}
           opening={callWindowOpening}
           roomName={callRoomName}
-          names={callNames}
-          busy={callBusy}
-          {cameraBusy}
-          {screenBusy}
-          volume={volumeDraft ?? callState.volume}
-          soundLevel={callSoundLevel}
-          onmute={toggleMute}
-          ondeafen={toggleDeafen}
-          onvolume={changeVolume}
-          oncamera={toggleCamera}
-          onscreen={toggleScreen}
           onleave={leaveCall}
           ondismiss={dismissCall}
-          onwindow={showCallWindow}
+          onshow={showCall}
+          onwindow={popOut}
         />
-        {#if cameraText}
-          <p class="call-notice camera-notice error" role="alert">
-            <span>{cameraText}</span>
-            <button type="button" class="secondary" onclick={() => (cameraText = null)}>Dismiss</button>
-          </p>
-        {/if}
-        {#if volumeSaveText}
-          <p class="call-notice volume-notice error" role="alert">
-            <span>{volumeSaveText}</span>
-            <button type="button" class="secondary" onclick={() => (volumeSaveText = null)}>Dismiss</button>
-          </p>
-        {/if}
-        {#if screenText}
-          <p class="call-notice screen-notice error" role="alert">
-            <span>{screenText}</span>
-            <button type="button" class="secondary" onclick={() => (screenText = null)}>Dismiss</button>
-          </p>
-        {/if}
-        {#if callWindowFailed && hasVideo(callState)}
-          <CallVideo tiles={callState.video} names={callNames} ticks={callVideoTicks} mirror={callState.mirror} />
-        {/if}
         {#if selectedRoom}
           <div class="room-view" style:--members-width="{shownMembers}px">
           <div class="room-main">
+          {#if callShown === 'here'}
+            <!-- The call, in place of the room's chat (ADR-0060 amendment of
+                 6 December 2026). Its participant list takes the member
+                 list's place. A join that still waits for its reply says so
+                 here, as the room header did. -->
+            {#if callPending}
+              <p class="call-notice note" role="status">{STARTING_TEXT}</p>
+            {/if}
+            <CallView
+              status={callState}
+              ownLevel={callSoundLevel}
+              levels={callLevels}
+              ticks={callVideoTicks}
+              names={callNames}
+              roomName={callRoomName}
+              run={runCallCommand}
+              embedded
+              notice={callWindowText}
+              onleft={focusCallControl}
+            >
+              {#snippet headerAction()}
+                <button type="button" class="secondary call-pop-out" disabled={callWindowOpening} onclick={popOut}>
+                  <Icon name="pop-out" />
+                  {callWindowOpening ? POP_OUT_OPENING_LABEL : POP_OUT_LABEL}
+                </button>
+              {/snippet}
+            </CallView>
+          {:else}
           {#if searchLocation || (signedIn && focusedContext)}
             <div class="search-location">
               {#if searchLocation}<p class="note" role="status">{searchLocation}</p>{/if}
@@ -3566,8 +3452,9 @@
               <button type="button" class="link discard-draft" disabled={textSending} onclick={discardDraft}>Discard draft</button>
             {/if}
           {/if}
+          {/if}
           </div>
-          {#if signedIn && membersRoom}
+          {#if signedIn && membersRoom && callShown !== 'here'}
             {#if membersShown}
               <!-- Drag, or focus and use the arrow keys, to resize the member
                    list; it grows to the left. The same window-splitter pattern

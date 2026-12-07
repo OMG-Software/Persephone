@@ -479,7 +479,8 @@ test('GIVEN session channel messages WHEN delivered THEN each reaches its own ca
     () => seen.push('account'),
     (level) => seen.push(`level ${level}`),
     (levels) => seen.push(`others ${JSON.stringify(levels)}`),
-    () => seen.push('deviceTest')
+    () => seen.push('deviceTest'),
+    () => seen.push('callWindow')
   );
   // The other devices' levels: a bounded list reaches the page, anything
   // else is dropped whole.
@@ -499,6 +500,10 @@ test('GIVEN session channel messages WHEN delivered THEN each reaches its own ca
   assert.deepEqual(seen.splice(0), [`others ${JSON.stringify([bob])}`, 'others []']);
   channel.onmessage('deviceTest');
   assert.deepEqual(seen.splice(0), ['deviceTest']);
+  // The call window closed (ADR-0060 amendment of 6 December 2026): the main
+  // window shows the call again. It is no session change.
+  channel.onmessage('callWindow');
+  assert.deepEqual(seen.splice(0), ['callWindow']);
   // The sound level has its own channel: a number from 0 to 100 reaches the
   // page, anything else is dropped and is never a session change.
   for (const value of [0, 42, 100, 101, -1, 4.5, '42', null]) levelChannel.onmessage(value);

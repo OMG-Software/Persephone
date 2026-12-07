@@ -161,6 +161,65 @@ commands.
   draw anything inside the window, and the call window already has the same
   command.
 
+### Amendment of 6 December 2026 (proposed, needs owner approval)
+
+* On 6 December 2026 the owner asked to show the call in the main window, in
+  place of the chat, with a button that pops it out into its own window.
+  Selecting another room shows that room, and the call does not end and is
+  not muted. Selecting the call's room again shows the call again. This
+  changes the chosen option: the call is a panel inside the main window by
+  default, and the separate window of this record is its pop-out.
+* One component, `CallView.svelte`, is the call view of both pages. The main
+  window shows it in place of the call room's timeline, composer and member
+  list while a call joins or runs, the call's room is open and the call
+  window is closed. The call window's page is a shell around the same view.
+  Each page reads the call and its levels itself, and puts each command
+  reply in its own order. In the main window the view also shows the room's
+  name and the display names of the call room's members, which the call
+  window cannot read.
+* A new call no longer opens the call window. Answering a ring opens the
+  call's room, so the answered call shows, as a call started from the room
+  header does.
+* "Pop out" in the head of the main window's view opens the call window with
+  `open_call_window`, with the rules above: the open returns when the call
+  page is ready, and fails after 10 seconds. After an open that worked, the
+  call window holds the call, also a next call, and the call's room shows its
+  chat. When the open fails, the call stays in the main window, the view says
+  so, and the main window closes the call window that did not become ready.
+* The call window's head has "Return to the main window", which calls
+  `close_call_window` (already in its capability). Every close of the call
+  window puts the call back in the main window: that button, the window's
+  own close, and its close four seconds after the call ends. When the call
+  window is destroyed, the host drops its channels and sends `"callWindow"`
+  on the main window's session channel only. The message names no call and
+  carries no content. The main window then drops the replies of every open
+  that started before, and shows the call again.
+* The call bar shows only where the view does not. An ended call shows its
+  reason and "Dismiss", as before. A call that joins or runs shows the room,
+  the phase, "Show call" when another room is open (it opens the call's
+  room) or "Call window" when the call window holds the call (it brings that
+  window to the front), "Leave", and the "Declined", camera, screen share and
+  device change notes. The view shows the "Declined" note too. The bar's full
+  controls and the main window's video tiles are removed: they were the
+  fallback for a call window that could not open, and the view in the main
+  window is now that fallback.
+* The capability `main` also gets `call_stats` and `call_stats_read`
+  (ADR-0066), so the main window's view has the technical details. The host
+  keeps each window's statistics channel and page count under the window's
+  label, as before, and the core reads while any window has a channel. The
+  main window already reads the call's status, levels and participants, so
+  the readings give it no new kind of data. The capability `call` does not
+  change.
+* The technical details panel lies over the view, not over the whole page,
+  so in the main window it does not cover the room list.
+* Positive: the call and the rooms are in one window, and the call can still
+  have a window of its own. The main window's view shows names.
+* Negative: while the view shows, the call room's chat, room header and
+  member list do not show; pop out the call to read the room. The view is
+  part of the room view, so the settings pages hide it, and the call goes on.
+  The main page does not know about a call window that was open before the
+  page loaded again; it then shows the call too, until that window closes.
+
 ### Positive Consequences
 
 * Calls with video no longer take space from the timeline.

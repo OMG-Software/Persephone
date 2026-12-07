@@ -353,9 +353,11 @@ export async function subscribeRoom(
  * ADR-0059): a whole number from 0 to 100; anything else is dropped.
  * `onLevels` gets the other devices' levels on a third channel: every device
  * that is not silent now; a bad list is dropped. `onDeviceTest` runs when a
- * device test changed (ask `callDeviceTestStatus`; it clears nothing). The
- * host also gives the page its count, which each statistics request carries
- * (ADR-0066).
+ * device test changed (ask `callDeviceTestStatus`; it clears nothing).
+ * `onCallWindowClosed` runs in the main window when the call window has
+ * closed, so the main window shows the call again (ADR-0060 amendment of
+ * 6 December 2026; it clears nothing). The host also gives the page its
+ * count, which each statistics request carries (ADR-0066).
  */
 export async function watchSession(
   onSession: () => void,
@@ -368,7 +370,8 @@ export async function watchSession(
   onAccount: () => void,
   onSoundLevel: (level: number) => void = () => {},
   onLevels: (levels: CallParticipantLevel[]) => void = () => {},
-  onDeviceTest: () => void = () => {}
+  onDeviceTest: () => void = () => {},
+  onCallWindowClosed: () => void = () => {}
 ): Promise<void> {
   const channel = new Channel<string>((message) =>
     message === 'rooms'
@@ -389,7 +392,9 @@ export async function watchSession(
                     ? void followDiagnostics()
                     : message === 'deviceTest'
                       ? onDeviceTest()
-                      : onSession()
+                      : message === 'callWindow'
+                        ? onCallWindowClosed()
+                        : onSession()
   );
   if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
     installPageDiagnostics(window);
@@ -449,8 +454,9 @@ export function minimiseToTray(): Promise<void> {
 /**
  * Opens the call window (ADR-0060), or brings it to the front, and resolves
  * when its page says it is ready. It shows the call's video grid,
- * participants and controls. The main window keeps a short call bar, with
- * the full controls only when this fails.
+ * participants and controls, popped out of the main window. When this
+ * fails, the main window keeps the call (ADR-0060 amendment of 6 December
+ * 2026).
  */
 export function openCallWindow(): Promise<void> {
   return invoke<void>('open_call_window');
@@ -473,7 +479,10 @@ export function setMainFullscreen(on: boolean): Promise<void> {
   return invoke<void>('set_main_fullscreen', { on });
 }
 
-/** Closes the call window, if it is open. The call goes on. */
+/**
+ * Closes the call window, if it is open. The call goes on, and the main
+ * window shows it again.
+ */
 export function closeCallWindow(): Promise<void> {
   return invoke<void>('close_call_window');
 }

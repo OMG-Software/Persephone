@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
 import { createServer } from 'vite';
+import { IDLE_CALL } from '../src/calls.ts';
 
 let vite;
 let Message;
@@ -366,78 +367,119 @@ test('GIVEN a room with a call and one without WHEN the room list renders THEN o
   assert.equal((html.match(/Call in progress/g) ?? []).length, 1);
 });
 
-test('GIVEN a call whose ring was declined WHEN the call bar renders THEN it says Declined and the call goes on', async () => {
+test('GIVEN a call whose ring was declined WHEN the call bar or the call view renders THEN it says Declined and the call goes on', async () => {
   const { default: CallBar } = await vite.ssrLoadModule('/src/CallBar.svelte');
-  const status = { phase: 'active', roomId: '!r:s', muted: false, participants: [], ended: null, joinError: null, camera: 'off', video: [], ringDeclined: true };
-  const props = { dismissed: false, full: true, roomName: 'Plans', names: new Map(), busy: false, cameraBusy: false, onmute() {}, oncamera() {}, onleave() {}, ondismiss() {} };
+  const { default: CallView } = await vite.ssrLoadModule('/src/CallView.svelte');
+  const status = { ...IDLE_CALL, phase: 'active', roomId: '!r:s', ringDeclined: true };
+  const props = { dismissed: false, place: 'room', roomName: 'Plans', onleave() {}, ondismiss() {} };
   const { body: declined } = render(CallBar, { props: { ...props, status } });
   assert.match(declined, />Declined</);
   assert.match(declined, />Leave</);
   const { body: plain } = render(CallBar, { props: { ...props, status: { ...status, ringDeclined: false } } });
   assert.doesNotMatch(plain, /Declined/);
+  // While the call shows, the bar is hidden, so the call view says it.
+  const { body: view } = render(CallView, { props: { status, run: async () => {} } });
+  assert.match(view, /class="note call-window-note call-declined" role="status">Declined</);
+  const { body: quiet } = render(CallView, { props: { status: { ...status, ringDeclined: false }, run: async () => {} } });
+  assert.doesNotMatch(quiet, /Declined/);
 });
 
-test('GIVEN a call window that opens WHEN the call bar renders THEN it shows the room, the phase, the call window button and Leave only', async () => {
+test('GIVEN a call that shows elsewhere WHEN the call bar renders THEN it shows the room, the phase, a way to the call and Leave only', async () => {
   const { default: CallBar } = await vite.ssrLoadModule('/src/CallBar.svelte');
   const status = {
-    phase: 'active', roomId: '!r:s', muted: true, deafened: false, volume: 100, ended: null, joinError: null,
-    camera: 'not_found', screen: 'on', video: [], ringDeclined: true, deviceChange: null,
-    participants: [{ userId: '@a:s', deviceId: 'D', speaking: true, reachable: false, keyed: false, sharing: true, muted: true }]
+    ...IDLE_CALL, phase: 'active', roomId: '!r:s', muted: true, camera: 'not_found', screen: 'on', ringDeclined: true,
+    participants: [{ userId: '@a:s', deviceId: 'D', speaking: true, reachable: false, keyed: false, sharing: true, muted: true, deafened: false }]
   };
-  const props = { dismissed: false, full: false, roomName: 'Plans', names: new Map(), busy: false, cameraBusy: false, screenBusy: false, volume: 100, soundLevel: 80, onmute() {}, ondeafen() {}, onvolume() {}, oncamera() {}, onscreen() {}, onleave() {}, ondismiss() {} };
-  const { body: short } = render(CallBar, { props: { ...props, status } });
-  assert.match(short, /<bdi>Plans<\/bdi>/);
-  assert.match(short, />In call</);
-  assert.match(short, /class="secondary call-window-open"/);
-  assert.match(short, />Declined</);
-  // The camera and screen share notes still show: the call window may be closed.
-  assert.match(short, /class="call-camera-note note"[^>]*>The chosen camera is not connected</);
-  assert.match(short, /class="call-screen-note note"[^>]*>You are sharing your screen</);
-  // Leave stays, in case the call page stops working.
-  assert.match(short, /class="secondary call-leave"[^>]*>Leave</);
+  const props = { dismissed: false, roomName: 'Plans', onleave() {}, ondismiss() {} };
   const controls = /call-mute|call-deafen|class="secondary call-camera"|class="secondary call-screen"|type="range"|role="meter"|call-people|@a:s/;
-  assert.doesNotMatch(short, controls);
-  assert.doesNotMatch(short, /call-device-note/);
+
+  // Another room is open, and the call goes on: "Show call" opens its room.
+  const { body: room } = render(CallBar, { props: { ...props, status, place: 'room' } });
+  assert.match(room, /<bdi>Plans<\/bdi>/);
+  assert.match(room, />In call</);
+  assert.match(room, /class="secondary call-show"[^>]*>[\s\S]*?Show call/);
+  assert.doesNotMatch(room, /call-window-open/);
+  assert.match(room, />Declined</);
+  // The camera and screen share notes still show: the call view is not shown.
+  assert.match(room, /class="call-camera-note note"[^>]*>The chosen camera is not connected</);
+  assert.match(room, /class="call-screen-note note"[^>]*>You are sharing your screen</);
+  assert.match(room, /class="secondary call-leave"[^>]*>Leave</);
+  assert.doesNotMatch(room, controls);
+  assert.doesNotMatch(room, /call-device-note/);
   // A device change still shows, and the bar stays short.
-  const { body: changed } = render(CallBar, { props: { ...props, status: { ...status, deviceChange: 'failed' } } });
+  const { body: changed } = render(CallBar, { props: { ...props, status: { ...status, deviceChange: 'failed' }, place: 'room' } });
   assert.match(changed, /class="call-device-note note"/);
   assert.match(changed, /rejoin/);
   assert.doesNotMatch(changed, controls);
-  assert.doesNotMatch(short, /call-window-open"[^>]*disabled/);
-  // While an open waits for the call page, the button says so and is off.
-  const { body: opening } = render(CallBar, { props: { ...props, status, opening: true } });
+
+  // The call window holds the call: its button brings that window to the
+  // front, and is off while an open waits for the call page.
+  const { body: popped } = render(CallBar, { props: { ...props, status, place: 'window' } });
+  assert.match(popped, /class="secondary call-window-open"[^>]*>[\s\S]*?Call window/);
+  assert.doesNotMatch(popped, /call-window-open"[^>]*disabled|call-show/);
+  assert.doesNotMatch(popped, controls);
+  const { body: opening } = render(CallBar, { props: { ...props, status, place: 'window', opening: true } });
   assert.match(opening, /class="secondary call-window-open"[^>]*disabled[^>]*>[\s\S]*?Opening the call window…/);
   assert.match(opening, /class="secondary call-leave"/);
-  // The full bar, from which a failed open is retried, does the same.
-  const { body: retrying } = render(CallBar, { props: { ...props, status, full: true, opening: true } });
-  assert.match(retrying, /class="secondary call-mute"/);
-  assert.match(retrying, /class="secondary call-window-open"[^>]*disabled[^>]*>[\s\S]*?Opening the call window…/);
-  const { body: retry } = render(CallBar, { props: { ...props, status, full: true } });
-  assert.match(retry, /class="secondary call-mute"/);
-  assert.doesNotMatch(retry, /call-window-open"[^>]*disabled|Opening the call window/);
+
+  // The call shows in this window: only the live region is left.
+  const { body: here } = render(CallBar, { props: { ...props, status, place: 'here' } });
+  assert.doesNotMatch(here, /class="call-bar"|call-leave|call-show|call-window-open|Declined/);
+  assert.match(here, /aria-live="polite"[^>]*>\s*In call\s*</);
+
   // An ended call still says why, and can be dismissed.
-  const { body: ended } = render(CallBar, { props: { ...props, status: { ...status, phase: 'ended', ended: 'internal' } } });
+  const { body: ended } = render(CallBar, { props: { ...props, status: { ...status, phase: 'ended', ended: 'internal' }, place: 'none' } });
   assert.match(ended, /call-dismiss/);
-  assert.doesNotMatch(ended, /call-window-open/);
+  assert.doesNotMatch(ended, /call-window-open|call-show|call-leave/);
 });
 
-test('GIVEN an active call and a sound level WHEN the call bar renders THEN a meter follows the volume slider, loud near full scale', async () => {
-  const { default: CallBar } = await vite.ssrLoadModule('/src/CallBar.svelte');
-  const status = { phase: 'active', roomId: '!r:s', muted: false, deafened: false, volume: 100, participants: [], ended: null, joinError: null, camera: 'off', screen: 'off', video: [], ringDeclined: false };
-  const props = { dismissed: false, full: true, roomName: 'Plans', names: new Map(), busy: false, cameraBusy: false, screenBusy: false, volume: 100, onmute() {}, ondeafen() {}, onvolume() {}, oncamera() {}, onscreen() {}, onleave() {}, ondismiss() {} };
-  const { body: quiet } = render(CallBar, { props: { ...props, status, soundLevel: 50 } });
-  const slider = quiet.indexOf('type="range"');
-  const meter = quiet.indexOf('role="meter"');
-  assert.ok(slider >= 0 && meter > slider, 'the meter comes right after the volume slider');
-  assert.match(quiet, /aria-label="Your microphone"/);
-  assert.match(quiet, /aria-valuenow="50"/);
-  assert.match(quiet, /aria-valuetext="−30 dB"/);
+test('GIVEN an active call and a sound level WHEN the call view renders THEN your meter shows it, loud near full scale, and only while the call is active', async () => {
+  const { default: CallView } = await vite.ssrLoadModule('/src/CallView.svelte');
+  const view = (phase, ownLevel) =>
+    render(CallView, { props: { status: { ...IDLE_CALL, phase, roomId: '!r:s' }, ownLevel, run: async () => {} } }).body;
+  const quiet = view('active', 50);
+  assert.match(quiet, /role="meter" aria-label="Your microphone"[^>]*aria-valuenow="50" aria-valuetext="−30 dB"/);
   assert.match(quiet, /scaleX\(0\.5\)/);
   assert.doesNotMatch(quiet, /class="call-level[^"]*loud/);
-  const { body: loud } = render(CallBar, { props: { ...props, status, soundLevel: 95 } });
-  assert.match(loud, /class="call-level[^"]*loud/);
-  const { body: ended } = render(CallBar, { props: { ...props, status: { ...status, phase: 'ended', ended: 'internal' }, soundLevel: 95 } });
-  assert.doesNotMatch(ended, /role="meter"/);
+  assert.match(view('active', 95), /class="call-level[^"]*loud/);
+  // A call that still joins shows no level yet.
+  assert.match(view('joining', 95), /aria-label="Your microphone"[^>]*aria-valuenow="0"/);
+});
+
+test('GIVEN the call view in the main window WHEN it renders THEN it names the room, shows display names, the page buttons and its note, and has every control', async () => {
+  const { default: CallView } = await vite.ssrLoadModule('/src/CallView.svelte');
+  const { createRawSnippet } = await vite.ssrLoadModule('svelte');
+  const person = { userId: '@a:s', deviceId: 'A', speaking: false, reachable: true, keyed: true, sharing: false, muted: false, deafened: false };
+  const status = { ...IDLE_CALL, phase: 'active', roomId: '!r:s', participants: [person] };
+  const headerAction = createRawSnippet(() => ({ render: () => '<button type="button" class="secondary call-pop-out">Pop out</button>' }));
+  const { body } = render(CallView, {
+    props: {
+      status,
+      run: async () => {},
+      embedded: true,
+      roomName: '<b>Plans</b>',
+      names: new Map([['@a:s', 'Ann']]),
+      notice: 'The call window could not open. The call stays in this window.',
+      headerAction
+    }
+  });
+  assert.match(body, /<section class="call-window call-embedded" aria-label="Call">/);
+  const head = body.slice(body.indexOf('class="call-window-head"'), body.indexOf('</header>'));
+  // The room name is inert text.
+  assert.match(head, /<p class="call-room"><bdi>&lt;b>Plans&lt;\/b><\/bdi><\/p>/);
+  const phase = head.indexOf('class="call-phase"');
+  const popOut = head.indexOf('call-pop-out');
+  assert.ok(phase >= 0 && popOut > phase && head.indexOf('call-roster-toggle') > popOut, 'the page buttons follow the phase');
+  // The display name, with the user ID beside it, in the tile and the roster.
+  assert.equal((body.match(/<bdi class="person-name">Ann<\/bdi>/g) ?? []).length, 2);
+  assert.match(body, /role="alert">The call window could not open\. The call stays in this window\.</);
+  assert.match(body, /class="secondary call-stats-button"/);
+  assert.match(body, /class="secondary call-devices-button"/);
+  assert.match(body, />Leave</);
+  // In the main window no call means no view, so it offers no Close.
+  const { body: none } = render(CallView, { props: { status: IDLE_CALL, run: async () => {}, embedded: true } });
+  assert.match(none, /No call is running\./);
+  assert.doesNotMatch(none, />Close</);
 });
 
 test('GIVEN a call with a camera on and one off WHEN the call window renders THEN each device has a cell and a roster row with a meter and a mute mark', async () => {
@@ -478,9 +520,13 @@ test('GIVEN a call with a camera on and one off WHEN the call window renders THE
   assert.match(html, /class="secondary call-stats-button"[^>]*aria-expanded="false"[^>]*aria-controls="call-window-stats"/);
   assert.doesNotMatch(html, /class="call-stats"/);
 
+  // Closing the window puts the call back in the main window.
+  assert.match(html, /class="secondary call-return"[^>]*>[\s\S]*?Return to the main window/);
+
   const { body: idle } = render(CallWindow, { props: {} });
   assert.match(idle, /No call is running\./);
-  assert.doesNotMatch(idle, /role="meter"|class="video-tile/);
+  assert.match(idle, />Close</);
+  assert.doesNotMatch(idle, /role="meter"|class="video-tile|call-return/);
 });
 
 test('GIVEN a call with a screen share WHEN the call window renders THEN the gain slider sits below the volume and only the share has a full screen button', async () => {
