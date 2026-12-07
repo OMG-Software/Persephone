@@ -97,10 +97,17 @@
     levels = status.phase === 'active' ? levelMap(next) : new Map();
   }
 
+  // The window outlives a session change. Nothing the old session's sliders
+  // still wait to send may reach the next one, so they clear first.
+  function sessionChanged() {
+    sliders.clear();
+    void refresh();
+  }
+
   onMount(() => {
     const nothing = () => {};
     void watchSession(
-      refresh,
+      sessionChanged,
       nothing,
       nothing,
       nothing,
