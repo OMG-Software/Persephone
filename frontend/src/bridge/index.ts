@@ -597,12 +597,15 @@ export function callCamera(on: boolean): Promise<CallStatus> {
 /**
  * Turns the call's technical details on (ADR-0066): the host asks the core
  * to read the numbers, and each reading reaches `onStats` about once a
- * second. Only the call window may call it, after {@link watchSession}: the
- * request carries the page's count, and with none it fails with
- * `core_unavailable` and asks nothing. A reading that does not match the
- * contract is dropped whole. The host sends one reading at a time: after
- * each one, handled or dropped, the bridge tells the host with
- * `call_stats_read`, and only then comes the next. Turn them off with
+ * second. The main window and the call window may each call it (ADR-0066
+ * amendment of 6 December 2026), after {@link watchSession}: the request
+ * carries the page's count, and with none it fails with `core_unavailable`
+ * and asks nothing. The host keeps each window's channel and count apart, so
+ * one window's start, stop or `call_stats_read` never touches the other's,
+ * and the core reads while either has a channel. A reading that does not
+ * match the contract is dropped whole. The host sends one reading at a time
+ * per window: after each one, handled or dropped, the bridge tells the host
+ * with `call_stats_read`, and only then comes the next. Turn them off with
  * {@link stopCallStats}.
  */
 export async function startCallStats(onStats: (stats: CallStats) => void): Promise<void> {

@@ -29,6 +29,7 @@
     FULLSCREEN_LABEL,
     inCall,
     deviceKey,
+    LatestOnly,
     MIC_GAIN_CHANGE_TEXT,
     MIC_GAIN_LABEL,
     MIC_GAIN_MAX,
@@ -164,15 +165,20 @@
     }
   }
 
-  async function setVolume(percent: number) {
-    volumeDraft = percent;
-    try {
-      await run(() => callVolume(percent));
-    } catch {
-      failure = 'The call volume could not be changed.';
-    } finally {
-      if (volumeDraft === percent) volumeDraft = null;
+  // One send at a time (ADR-0055): while one waits, later volumes replace
+  // each other and the newest goes when it ends, so the volume the viewer
+  // stops at is the one the call uses and the profile saves. The draft shows
+  // the chosen value until the newest send ends.
+  const volumeSender = new LatestOnly<number>(
+    (percent) => run(() => callVolume(percent)),
+    (failed) => {
+      volumeDraft = null;
+      if (failed) failure = 'The call volume could not be changed.';
     }
+  );
+  function setVolume(percent: number) {
+    volumeDraft = percent;
+    volumeSender.set(percent);
   }
 
   // The gain goes with the call's own automatic level flag and noise
@@ -559,7 +565,7 @@
             step="5"
             value={volume}
             aria-valuetext={volumeText(volume)}
-            onchange={(event) => void setVolume(volumeValue(Number(event.currentTarget.value)))}
+            onchange={(event) => setVolume(volumeValue(Number(event.currentTarget.value)))}
           />
           <output class="note">{volumeText(volume)}</output>
         </label>
