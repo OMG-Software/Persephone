@@ -35,19 +35,22 @@ fn given_camera_paths_then_each_maps_to_its_broker_mode() {
 }
 
 /// The call worker that `cargo build -p persephone-call-worker` put in
-/// this test binary's profile directory.
+/// this test binary's profile directory. Cargo puts the test binary below
+/// that directory: in `deps/` up to Cargo 1.99 and in
+/// `build/<package>/<hash>/out/` from Cargo 1.100. So the nearest
+/// directory above the test binary that holds the worker is used.
 fn built_worker() -> std::path::PathBuf {
     let exe = std::env::current_exe().expect("this test binary exists");
-    let profile = exe
-        .parent()
-        .and_then(Path::parent)
-        .expect("target/<profile>/deps");
-    let worker = profile.join("persephone-call-worker");
-    assert!(
-        worker.is_file(),
-        "build the worker first: cargo build -p persephone-call-worker"
-    );
-    worker
+    exe.ancestors()
+        .skip(1)
+        .map(|dir| dir.join("persephone-call-worker"))
+        .find(|worker| worker.is_file())
+        .unwrap_or_else(|| {
+            panic!(
+                "build the worker first: cargo build -p persephone-call-worker (none in a directory above {})",
+                exe.display()
+            )
+        })
 }
 
 /// A broker for the built worker, as the core starts it, with no camera.
