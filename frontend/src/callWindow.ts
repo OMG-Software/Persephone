@@ -1,7 +1,8 @@
-// The call window's grid (ADR-0060), as plain data: one cell for you, one
-// for each other device in the call and one for a shared screen. A cell
-// names the video tile that shows its camera, or none, and then the window
-// shows a placeholder. User IDs are untrusted text for text rendering only.
+// The call view (ADR-0060), as plain data: where the main window shows the
+// call, and the grid, with one cell for you, one for each other device in
+// the call and one for a shared screen. A cell names the video tile that
+// shows its camera, or none, and then the view shows a placeholder. User IDs
+// are untrusted text for text rendering only.
 import type { CallStatus } from '../../crates/contracts/generated/contracts';
 import { deviceKey, inCall } from './calls.ts';
 import { SCREEN_TILE } from './video.ts';
@@ -77,20 +78,51 @@ export function statsStayOpen(previous: CallStatus, next: CallStatus): boolean {
   return inCall(previous) && inCall(next) && next.roomId === previous.roomId;
 }
 
-/** Shown in the main window when the call window cannot open. */
-export const CALL_WINDOW_UNAVAILABLE_TEXT = 'The call window could not open. The call goes on in this window.';
+/** Shown in the main window's call view when the call window cannot open. */
+export const CALL_WINDOW_UNAVAILABLE_TEXT = 'The call window could not open. The call stays in this window.';
+/** Moves the call from the main window into the call window. */
+export const POP_OUT_LABEL = 'Pop out';
+/** Shown on the pop-out button while the call window opens. */
+export const POP_OUT_OPENING_LABEL = 'Opening the call window…';
+/** Closes the call window, which puts the call back in the main window. */
+export const RETURN_TO_MAIN_LABEL = 'Return to the main window';
+/** Opens the call's room, which shows the call. */
+export const SHOW_CALL_LABEL = 'Show call';
+
+/**
+ * Where the main window shows a call that joins or runs (ADR-0060 amendment
+ * of 6 December 2026):
+ *
+ * - `here`: in place of the chat, because the call's room is open and the
+ *   call is not in the call window.
+ * - `room`: another room, or no room, is open. The call goes on, and the call
+ *   bar offers to show it.
+ * - `window`: the call window holds the call, so every room shows its chat.
+ * - `none`: no call joins or runs; the call bar shows an ended call.
+ */
+export type CallPlace = 'here' | 'room' | 'window' | 'none';
+
+/**
+ * Where the main window shows the call `status`, while the call window is
+ * open (`windowOpen`) or not, with the room `selected` open.
+ */
+export function callPlace(status: CallStatus, windowOpen: boolean, selected: string | null): CallPlace {
+  if (!inCall(status)) return 'none';
+  if (windowOpen) return 'window';
+  return status.roomId !== null && status.roomId === selected ? 'here' : 'room';
+}
 
 /**
  * Opens the call window (ADR-0060) and reports whether the main window must
- * show the call itself: `report(true)` after a failed open, `report(false)`
- * after one that worked. Opens can overlap, as the automatic open and a
- * "Call window" click do, and their replies can come in any order:
+ * keep the call itself: `report(true)` after a failed open, `report(false)`
+ * after one that worked. Opens can overlap, as a "Pop out" and a "Call
+ * window" click do, and their replies can come in any order:
  *
  * - An open that worked always counts, because the call page then works:
  *   the host replies only when the page has said it is ready.
  * - A failure counts only for the newest open, and only when no open has
  *   worked since it started.
- * - `forget()` ends the call: no reply from before it counts.
+ * - `forget()` says the call window closed: no reply from before it counts.
  */
 export class CallWindowOpener {
   #request = 0;

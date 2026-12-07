@@ -4,7 +4,7 @@
 use persephone_core_protocol::{Call, ErrorCode, Event, MAX_CALL_SOUND_LEVEL, MAX_ROOM_ID_BYTES};
 use persephone_desktop::{
     BAND_PREFIX_BYTES, CALL_WINDOW, MAIN_WINDOW, Notice, Subscriptions, VIDEO_PREFIX_BYTES,
-    attention, configure, context,
+    attention, call_window_closed, configure, context,
     core_link::{Band, CoreError, CoreLink, CoreTransport, Video},
     create_call_window, create_main_window, reset_subscriptions,
 };
@@ -1075,6 +1075,8 @@ fn given_shell_config_then_security_settings_are_restrictive() {
             "allow-call-screen",
             "allow-call-video-frame",
             "allow-call-status",
+            "allow-call-stats",
+            "allow-call-stats-read",
             "allow-call-rings",
             "allow-call-decline-ring",
             "allow-open-call-window",
@@ -1435,13 +1437,13 @@ fn given_the_call_window_then_it_lists_and_changes_call_devices() {
     assert_eq!(core.calls.load(Ordering::SeqCst), relayed + 2);
 }
 
-/// GIVEN the call statistics command WHEN the main window calls it THEN it is
-/// refused before the core; WHEN the call window turns it on THEN the core
-/// is told, and a reading reaches only that window's channel while it is on,
-/// is dropped when out of its limits, and stops when the window turns it off,
-/// reloads or closes.
+/// GIVEN the call statistics command WHEN the call window turns it on THEN
+/// the core is told, and a reading reaches only that window's channel while
+/// it is on, is dropped when out of its limits, and stops when the window
+/// turns it off, reloads or closes. A read from the main window frees only
+/// the main window's own page.
 #[test]
-fn given_call_statistics_then_only_the_call_window_may_open_them_and_only_while_open() {
+fn given_call_statistics_then_a_window_gets_them_only_while_it_has_them_open() {
     use persephone_contracts::{CallStats, CallStatsAudioSent};
     let delivered: Arc<Mutex<Vec<(u32, String)>>> = Arc::default();
     let record = delivered.clone();
@@ -1546,9 +1548,8 @@ fn given_call_statistics_then_only_the_call_window_may_open_them_and_only_while_
         (at_core, release)
     };
 
-    // The main window has no permission, so nothing reaches the core. Its
-    // page is counted first, so the request is valid apart from the window:
-    // only the capability can refuse it.
+    // The main window's page, which shows the call view too (ADR-0060
+    // amendment of 6 December 2026). It opens no details here.
     let main_page = invoke_on(
         &main,
         "watch_session",
@@ -1559,10 +1560,6 @@ fn given_call_statistics_then_only_the_call_window_may_open_them_and_only_while_
     .unwrap()
     .as_u64()
     .expect("watch_session gives the main page its count");
-    let refused = invoke_on(&main, "call_stats", app_origin(), stats_on(true, main_page));
-    assert!(refused.is_err());
-    assert_ne!(refused, Err(serde_json::json!("invalid_argument")));
-    assert!(switches().is_empty());
 
     // Not asked for: no channel, nothing is delivered.
     none_delivered(reading(1));
@@ -1716,23 +1713,195 @@ fn given_call_statistics_then_only_the_call_window_may_open_them_and_only_while_
     assert_eq!(total() - base, 2);
     subscriptions.dispatch(Event::CallStats { stats: reading(13) });
     assert_eq!(sent(13), 1);
-    // A read of a page that is gone, or from the main window, changes nothing.
-    // The main window's read names its own counted page, so only the
-    // capability can refuse it.
+    // A read of a page that is gone changes nothing. A read from the main
+    // window names the main page: it is taken, and frees only the main
+    // window's own channel, which it has none of, never the call window's.
     assert_eq!(read(page - 1), Err(serde_json::json!("invalid_argument")));
-    let refused = invoke_on(
-        &main,
-        "call_stats_read",
-        app_origin(),
-        serde_json::json!({"page": main_page}),
+    assert_eq!(
+        invoke_on(
+            &main,
+            "call_stats_read",
+            app_origin(),
+            serde_json::json!({"page": main_page}),
+        ),
+        Ok(serde_json::Value::Null)
     );
-    assert!(refused.is_err());
-    assert_ne!(refused, Err(serde_json::json!("invalid_argument")));
     subscriptions.dispatch(Event::CallStats { stats: reading(14) });
-    assert_eq!(sent(14), 0, "the stale read did not free the page");
+    assert_eq!(sent(14), 0, "no other read freed the page");
     // With no statistics channel a read is fine and does nothing.
     assert!(subscriptions.forget_stats(CALL_WINDOW));
     assert_eq!(read(page), Ok(serde_json::Value::Null));
+}
+
+/// GIVEN the call view in both windows (ADR-0060 amendment of 6 December
+/// 2026) WHEN each opens the technical details THEN each gets every reading
+/// on its own channel, and the core reads until the last one stops.
+#[test]
+fn given_both_windows_with_call_statistics_then_each_has_its_own_channel() {
+    use persephone_contracts::{CallStats, CallStatsAudioSent};
+    let delivered: Arc<Mutex<Vec<(u32, String)>>> = Arc::default();
+    let record = delivered.clone();
+    let subscriptions = Arc::new(Subscriptions::default());
+    let core = FakeCore::new(true);
+    let app = configure(
+        mock_builder().channel_interceptor(move |_, callback, _, body| {
+            let body = match body {
+                tauri::ipc::InvokeResponseBody::Json(json) => json.clone(),
+                tauri::ipc::InvokeResponseBody::Raw(_) => "raw".into(),
+            };
+            record.lock().unwrap().push((callback.0, body));
+            true
+        }),
+        core.clone(),
+        subscriptions.clone(),
+    )
+    .build(context())
+    .unwrap();
+    let main = create_main_window(&app).unwrap();
+    let call = create_call_window(&app).unwrap();
+    let page = |window: &tauri::WebviewWindow<MockRuntime>, first: u32| {
+        invoke_on(
+            window,
+            "watch_session",
+            app_origin(),
+            serde_json::json!({"onChange": format!("__CHANNEL__:{first}"),
+                               "onSoundLevel": format!("__CHANNEL__:{}", first + 1),
+                               "onLevels": format!("__CHANNEL__:{}", first + 2)}),
+        )
+        .unwrap()
+        .as_u64()
+        .expect("watch_session gives the page its count")
+    };
+    let stats = |window: &tauri::WebviewWindow<MockRuntime>, on: bool, page: u64, channel: u32| {
+        invoke_on(
+            window,
+            "call_stats",
+            app_origin(),
+            serde_json::json!({"on": on, "page": page, "onStats": format!("__CHANNEL__:{channel}")}),
+        )
+    };
+    let reading = CallStats {
+        microphone: Some(CallStatsAudioSent {
+            level: 20,
+            bitrate_kbps: Some(32),
+            packets_sent: 7,
+            packets_lost: None,
+            jitter_ms: None,
+            rtt_ms: None,
+        }),
+        ..CallStats::default()
+    };
+    let on = |channel: u32| {
+        delivered
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(to, _)| *to == channel)
+            .count()
+    };
+    let main_page = page(&main, 3);
+    let call_page = page(&call, 13);
+
+    assert_eq!(
+        stats(&main, true, main_page, 9),
+        Ok(serde_json::Value::Null)
+    );
+    assert_eq!(
+        stats(&call, true, call_page, 19),
+        Ok(serde_json::Value::Null)
+    );
+    subscriptions.dispatch(Event::CallStats {
+        stats: reading.clone(),
+    });
+    assert_eq!((on(9), on(19)), (1, 1), "each window has its own reading");
+
+    // The main window stops: the call window still wants them, so the core
+    // keeps reading, and only the call window gets the next one.
+    assert_eq!(
+        stats(&main, false, main_page, 9),
+        Ok(serde_json::Value::Null)
+    );
+    invoke_on(
+        &call,
+        "call_stats_read",
+        app_origin(),
+        serde_json::json!({"page": call_page}),
+    )
+    .unwrap();
+    subscriptions.dispatch(Event::CallStats {
+        stats: reading.clone(),
+    });
+    assert_eq!((on(9), on(19)), (1, 2));
+
+    // The last one stops: the core stops too.
+    assert_eq!(
+        stats(&call, false, call_page, 19),
+        Ok(serde_json::Value::Null)
+    );
+    assert_eq!(
+        core.stats_switches.lock().unwrap().clone(),
+        [true, true, true, false]
+    );
+}
+
+/// GIVEN both windows watching the session WHEN the call window goes THEN
+/// the main window's session channel gets `"callWindow"`, the call window's
+/// gets nothing, and its channels are dropped, so later changes reach the
+/// main window only.
+#[test]
+fn given_the_call_window_closes_then_the_main_window_is_told() {
+    let delivered: Arc<Mutex<Vec<(u32, String)>>> = Arc::default();
+    let record = delivered.clone();
+    let subscriptions = Arc::new(Subscriptions::default());
+    let core = FakeCore::new(true);
+    let app = configure(
+        mock_builder().channel_interceptor(move |_, callback, _, body| {
+            let body = match body {
+                tauri::ipc::InvokeResponseBody::Json(json) => json.clone(),
+                tauri::ipc::InvokeResponseBody::Raw(_) => "raw".into(),
+            };
+            record.lock().unwrap().push((callback.0, body));
+            true
+        }),
+        core.clone(),
+        subscriptions.clone(),
+    )
+    .build(context())
+    .unwrap();
+    let main = create_main_window(&app).unwrap();
+    let call = create_call_window(&app).unwrap();
+    for (window, first) in [(&main, 3), (&call, 13)] {
+        invoke_on(
+            window,
+            "watch_session",
+            app_origin(),
+            serde_json::json!({"onChange": format!("__CHANNEL__:{first}"),
+                               "onSoundLevel": format!("__CHANNEL__:{}", first + 1),
+                               "onLevels": format!("__CHANNEL__:{}", first + 2)}),
+        )
+        .unwrap();
+    }
+    let session = |channel: u32| -> Vec<String> {
+        delivered
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(to, _)| *to == channel)
+            .map(|(_, body)| body.clone())
+            .collect()
+    };
+
+    let link: CoreLink = core.clone();
+    call_window_closed(&link, &subscriptions);
+    assert_eq!(session(3), [r#""callWindow""#.to_owned()]);
+    assert!(session(13).is_empty(), "the call window is not told");
+
+    subscriptions.dispatch(Event::CallChanged {});
+    assert_eq!(
+        session(3),
+        [r#""callWindow""#.to_owned(), r#""calls""#.to_owned()]
+    );
+    assert!(session(13).is_empty(), "its session channel went with it");
 }
 
 /// GIVEN a call window WHEN the main window says its page is ready THEN it

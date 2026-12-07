@@ -200,6 +200,15 @@ candidate type, SSRC, codec or other text.
   packets. Participants show as in the call window. All text is inert. The
   page checks each reading against the contract again and drops a bad one.
 
+### Amendment of 6 December 2026 (proposed, needs owner approval)
+
+* The main window shows the call view too (the ADR-0060 amendment of
+  6 December 2026), so its capability also gets `call_stats` and
+  `call_stats_read`. Each window has its own channel and page count, under
+  its label. A read frees only the calling window's own channel. The core
+  reads while any window has a channel, and stops when the last one goes.
+  The rest of this record does not change.
+
 ### Positive Consequences
 
 * No cost while the panel is closed: no read, no message, no timer work.
@@ -250,7 +259,8 @@ candidate type, SSRC, codec or other text.
 ## Links
 
 * Refines [ADR-0060](0060-show-calls-in-a-separate-call-window.md): the call
-  window's capability gains `call_stats`.
+  window's capability gains `call_stats`, and after its amendment of
+  6 December 2026 the main window's does too.
 * Follows the probe design of [ADR-0055](0055-add-deafen-and-a-call-volume-to-calls.md)
   and [ADR-0059](0059-test-call-devices-show-each-participants-level-and-switch-devices-during-a-call.md).
 * Follows the switch design of [ADR-0058](0058-write-a-diagnostic-log-only-when-the-user-turns-it-on.md).

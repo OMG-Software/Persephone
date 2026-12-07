@@ -425,7 +425,9 @@ pub struct Subscriptions {
     levels: Mutex<HashMap<String, Channel<Vec<CallParticipantLevel>>>>,
     /// Each page's channel for the call statistics (ADR-0066). A window has
     /// one only while its page has the technical details open, so a reading
-    /// goes only to a page that asked for it.
+    /// goes only to a page that asked for it. The call view shows them in
+    /// the call window and in the main window (ADR-0060 amendment of
+    /// 6 December 2026), each under its own label.
     stats: Mutex<HashMap<String, StatsChannel>>,
     /// How many pages each window has loaded (ADR-0066). A page gets its
     /// count from `watch_session` and sends it with each statistics request,
@@ -549,6 +551,14 @@ impl Subscriptions {
     /// Tells every page's session channel about `what`.
     fn tell_sessions(&self, what: &'static str) {
         for channel in self.session().values() {
+            let _ = channel.send(what);
+        }
+    }
+
+    /// Tells the session channel of the window `label` about `what`, if its
+    /// page has one.
+    fn tell_window(&self, label: &str, what: &'static str) {
+        if let Some(channel) = self.session().get(label) {
             let _ = channel.send(what);
         }
     }
@@ -767,8 +777,9 @@ fn watch_session<R: Runtime>(
 }
 
 /// Turns the call's technical details on or off for the calling window
-/// (ADR-0066). Only the call window may call it, with the count its page got
-/// from `watch_session`. The channel is kept only after the core accepted
+/// (ADR-0066). The call window and the main window, which both show the call
+/// view (ADR-0060 amendment of 6 December 2026), may call it, each with the
+/// count its page got from `watch_session`. The channel is kept only after the core accepted
 /// the start, and only while the window shows that page. The core reads the
 /// numbers only while they are on, and the host drops a reading outside its
 /// limits.
@@ -814,8 +825,9 @@ async fn call_stats<R: Runtime>(
 }
 
 /// Says that the calling window's page handled its last statistics reading
-/// (ADR-0066), so the host sends the next one. Only the call window may call
-/// it, with the count its page got from `watch_session`. It never reaches the
+/// (ADR-0066), so the host sends the next one. The call window and the main
+/// window may call it, each with the count its page got from
+/// `watch_session`, and it frees only the calling window's own channel. It never reaches the
 /// core. A request with another count comes from a page the window no longer
 /// shows, and it fails and changes nothing. With no statistics channel it
 /// does nothing.
@@ -2930,14 +2942,23 @@ pub fn create_call_window<R: Runtime, M: Manager<R>>(
             app.state::<Arc<Subscriptions>>()
                 .capture()
                 .remove_window_applier(CALL_WINDOW);
-            reset_subscriptions(
+            call_window_closed(
                 app.state::<CoreLink>().inner(),
                 app.state::<Arc<Subscriptions>>().inner(),
-                CALL_WINDOW,
             );
         }
     });
     Ok(window)
+}
+
+/// The call window has gone: its subscriptions go, and the main window's
+/// session channel gets `"callWindow"`, so the main window shows the call
+/// again (ADR-0060 amendment of 6 December 2026). The notice names no call
+/// and no window content. The window-destroyed handler calls it; it is
+/// public for the IPC tests, because the mock runtime sends no window events.
+pub fn call_window_closed(core: &CoreLink, subscriptions: &Arc<Subscriptions>) {
+    reset_subscriptions(core, subscriptions, CALL_WINDOW);
+    subscriptions.tell_window(MAIN_WINDOW, "callWindow");
 }
 
 fn call_window<R: Runtime, M: Manager<R>>(manager: &M) -> WebviewWindowBuilder<'_, R, M> {

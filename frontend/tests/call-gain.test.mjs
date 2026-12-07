@@ -69,3 +69,14 @@ test('GIVEN a failed older send WHEN a newer value was chosen THEN the newer sen
   await flush();
   assert.deepEqual(settles, [false]);
 });
+
+test('GIVEN a gain that waits and one that is due WHEN cleared THEN the due gain is never sent and the old send reports nothing', async () => {
+  const { sender, sent, waits, settles } = setup();
+  sender.set(120);
+  sender.set(180);
+  sender.clear();
+  waits[0].resolve('r120');
+  await flush();
+  assert.deepEqual(sent, [120]);
+  assert.deepEqual(settles, []);
+});

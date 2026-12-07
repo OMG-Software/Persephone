@@ -4074,9 +4074,12 @@ mark {
   margin: 0;
 }
 
-/* Opens the call window (ADR-0060). Not `.call-window`: that is the call
-   window page's root. */
-.call-window-open {
+/* Opens the call window (ADR-0060), shows the call's room, pops the call
+   out, or puts it back. Not `.call-window`: that is the call view's root. */
+.call-window-open,
+.call-show,
+.call-pop-out,
+.call-return {
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -4324,13 +4327,25 @@ mark {
   margin: 0;
 }
 
-/* The call window (ADR-0060): the grid fills the space, the participant
-   list sits on the right and can be hidden, the controls are at the
-   bottom. */
-.call-window {
+/* The call window's page (ADR-0060): the call view fills the window. */
+.call-page {
   display: flex;
   flex-direction: column;
   height: 100vh;
+}
+
+/* The call view (ADR-0060): the grid fills the space, the participant
+   list sits on the right and can be hidden, the controls are at the
+   bottom. It fills the call window, or the room's place in the main window
+   (ADR-0060 amendment of 6 December 2026). The technical details lie over
+   it, so it places them. */
+.call-window {
+  position: relative;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
   background: var(--bg);
   color: var(--ink);
 }
@@ -4346,6 +4361,10 @@ mark {
 
 .call-window-head .call-phase {
   flex: 1;
+  margin: 0;
+}
+
+.call-window-head .call-room {
   margin: 0;
 }
 
@@ -4718,9 +4737,9 @@ mark {
   padding: 4px 16px;
 }
 
-/* The call's technical details (ADR-0066): a panel over the call window. */
+/* The call's technical details (ADR-0066): a panel over the call view. */
 .call-stats {
-  position: fixed;
+  position: absolute;
   inset: 44px 0 56px auto;
   z-index: 5;
   width: min(420px, 100%);

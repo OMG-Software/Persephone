@@ -313,11 +313,6 @@ export const OWN_TILE_LABEL = 'You';
 /** The label of a remote tile the core sent without a device. */
 export const PARTICIPANT_TILE_LABEL = 'Participant';
 
-/** The call has a camera picture to show: at least one video tile. */
-export function hasVideo(status: CallStatus): boolean {
-  return inCall(status) && status.video.length > 0;
-}
-
 /**
  * Whether the call bar shows. An ended call shows until dismissed, except
  * `left`, which needs no text.

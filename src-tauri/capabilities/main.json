@@ -1,6 +1,6 @@
 {
   "identifier": "main",
-  "description": "The main window may call the app's view, subscription, session lock, profile reset, sign-in, registration, sign-out, encryption, audio call, sending, image, conversation, room, room settings, account, account change, notification level, profile, window display, call window, device test, tray, image viewer full screen and exit commands and nothing else: no core plugin, notification plugin, event, window, path or webview permissions.",
+  "description": "The main window may call the app's view, subscription, session lock, profile reset, sign-in, registration, sign-out, encryption, audio call, call statistics, sending, image, conversation, room, room settings, account, account change, notification level, profile, window display, call window, device test, tray, image viewer full screen and exit commands and nothing else: no core plugin, notification plugin, event, window, path or webview permissions.",
   "windows": ["main"],
   "permissions": [
     "allow-app-status",
@@ -59,6 +59,8 @@
     "allow-call-screen",
     "allow-call-video-frame",
     "allow-call-status",
+    "allow-call-stats",
+    "allow-call-stats-read",
     "allow-call-rings",
     "allow-call-decline-ring",
     "allow-open-call-window",
