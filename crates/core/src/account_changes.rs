@@ -451,6 +451,7 @@ pub async fn submit_code(
     );
     let mut response = client
         .http_client()
+        .raw()
         .post(url.clone())
         .header("content-type", "application/json")
         .body(body.to_vec())

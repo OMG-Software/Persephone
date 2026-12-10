@@ -87,6 +87,7 @@ pub async fn send_to(
     let attempt = async |token: &str| {
         let mut request = client
             .http_client()
+            .raw()
             .request(method.clone(), url)
             .bearer_auth(token);
         if let Some(timeout) = timeout {

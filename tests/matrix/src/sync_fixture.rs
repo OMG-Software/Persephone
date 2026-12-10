@@ -8,7 +8,7 @@ use matrix_sdk::{
     Client,
     config::SyncSettings,
     ruma::{
-        RoomId, api::client::sync::sync_events::v5::request::RoomSubscription,
+        RoomId, api::client::sync::sync_events::msc4186::request::RoomSubscription,
         events::StateEventType,
     },
     sliding_sync::{SlidingSync, SlidingSyncList, SlidingSyncMode, Version},
@@ -87,7 +87,7 @@ async fn native(client: &Client, id: &str) -> Result<SlidingSync> {
     );
     Ok(client
         .sliding_sync(id)?
-        .version(Version::Native)
+        .version(Version::Unstable)
         .add_list(
             SlidingSyncList::builder("rooms")
                 .sync_mode(SlidingSyncMode::new_selective().add_range(0..=9))

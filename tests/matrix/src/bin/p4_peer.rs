@@ -476,8 +476,8 @@ impl Peer {
                         UserIdentifier::Matrix(MatrixUserIdentifier::new(user)),
                         self.account.password.clone(),
                     );
-                    auth.session = uiaa.session.clone();
-                    handle.auth(Some(AuthData::Password(auth))).await?;
+                    auth.session = Some(uiaa.session().to_owned());
+                    handle.auth(AuthData::Password(auth)).await?;
                 }
                 let mut withdrawn = false;
                 if let Some(user) = words.next() {

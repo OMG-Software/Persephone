@@ -1,3 +1,7 @@
+// Rust 1.99 needs more than the default 128 levels for matrix-sdk 0.20's sync
+// futures (E0275, or "queries overflow the depth limit"); 1.100 does not.
+#![recursion_limit = "256"]
+
 use std::{
     future::Future,
     sync::{Arc, Mutex, MutexGuard},
@@ -295,7 +299,7 @@ async fn given_paused_sdk_handler_when_stop_times_out_then_replacement_waits_for
     let sliding = client
         .sliding_sync("p0-drain")
         .unwrap()
-        .version(Version::Native)
+        .version(Version::Unstable)
         .add_list(
             SlidingSyncList::builder("rooms")
                 .sync_mode(SlidingSyncMode::new_selective().add_range(0..=9)),

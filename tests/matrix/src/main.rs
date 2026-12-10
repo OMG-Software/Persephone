@@ -1,3 +1,7 @@
+// Rust 1.99 needs more than the default 128 levels for matrix-sdk 0.20's sync
+// futures (E0275, or "queries overflow the depth limit"); 1.100 does not.
+#![recursion_limit = "256"]
+
 use anyhow::{Context, Result, ensure};
 use matrix_sdk::{
     config::SyncSettings,
@@ -93,7 +97,7 @@ async fn main() -> Result<()> {
         let room = c.create_room(create).await?;
         let sliding = c
             .sliding_sync("p0-probe")?
-            .version(Version::Native)
+            .version(Version::Unstable)
             .add_list(
                 SlidingSyncList::builder("rooms")
                     .sync_mode(SlidingSyncMode::new_selective().add_range(0..=9))
@@ -153,7 +157,7 @@ async fn main() -> Result<()> {
         ensure!(c.get_room(room.room_id()).is_some(), "room projection lost");
         results.push(json!({
             "server": profile.name, "reported_version": profile.version,
-            "sdk": "0.19.1", "native_sliding": "passed", "classic_after_sliding": "passed",
+            "sdk": "0.20.0", "native_sliding": "passed", "classic_after_sliding": "passed",
             "concurrent_history_and_key_query": "passed", "history_events": history_events,
             "account_device_and_own_keys_preserved": true,
             "limits": ["in-memory SDK store", "completed operations before switch", "no forced-cancellation/drain proof", "not encrypted-message interoperability"]

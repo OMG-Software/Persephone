@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "generated_at_utc": "2026-11-17T23:51:24+00:00",
+  "generated_at_utc": "2026-12-10T09:26:17+00:00",
   "source": {
     "service": "OSV",
     "endpoint": "https://api.osv.dev/v1/querybatch",
@@ -11,14 +11,14 @@
     "lockfiles": [
       "Cargo.lock"
     ],
-    "registry_package_versions": 757,
+    "registry_package_versions": 806,
     "batch_size": 100
   },
   "status": "complete",
-  "query_batches": 8,
-  "advisory_detail_queries": 12,
+  "query_batches": 9,
+  "advisory_detail_queries": 8,
   "query_failures": [],
-  "advisory_count": 12,
+  "advisory_count": 8,
   "packages": [
     {
       "name": "accessory",
@@ -46,7 +46,7 @@
     },
     {
       "name": "aes",
-      "version": "0.9.3",
+      "version": "0.9.4",
       "lockfiles": [
         "Cargo.lock"
       ],
@@ -93,63 +93,12 @@
       "advisories": []
     },
     {
-      "name": "anymap2",
-      "version": "0.13.0",
+      "name": "anymap3",
+      "version": "1.1.0",
       "lockfiles": [
         "Cargo.lock"
       ],
-      "advisories": [
-        {
-          "id": "RUSTSEC-2026-0319",
-          "aliases": [],
-          "summary": "anymap2 is unmaintained",
-          "details": "The `anymap2` crate is not maintained. `anymap3` is the recommended replacement.",
-          "published": "2026-10-02T12:00:00Z",
-          "modified": "2026-10-02T09:00:02.606950167Z",
-          "withdrawn": null,
-          "references": [
-            "https://crates.io/crates/anymap2",
-            "https://rustsec.org/advisories/RUSTSEC-2026-0319.html",
-            "https://github.com/rustsec/advisory-db/issues/3300#issuecomment-5939722190"
-          ],
-          "database_specific": {
-            "license": "CC0-1.0"
-          },
-          "affected": [
-            {
-              "package": {
-                "name": "anymap2",
-                "ecosystem": "crates.io",
-                "purl": "pkg:cargo/anymap2"
-              },
-              "ranges": [
-                {
-                  "type": "SEMVER",
-                  "events": [
-                    {
-                      "introduced": "0.0.0-0"
-                    }
-                  ]
-                }
-              ],
-              "ecosystem_specific": {
-                "affects": {
-                  "arch": [],
-                  "os": [],
-                  "functions": []
-                },
-                "affected_functions": null
-              },
-              "database_specific": {
-                "categories": [],
-                "cvss": null,
-                "informational": "unmaintained",
-                "source": "https://github.com/rustsec/advisory-db/blob/osv/crates/RUSTSEC-2026-0319.json"
-              }
-            }
-          ]
-        }
-      ]
+      "advisories": []
     },
     {
       "name": "archery",
@@ -162,6 +111,14 @@
     {
       "name": "argon2",
       "version": "0.6.0",
+      "lockfiles": [
+        "Cargo.lock"
+      ],
+      "advisories": []
+    },
+    {
+      "name": "array-init",
+      "version": "2.1.0",
       "lockfiles": [
         "Cargo.lock"
       ],
@@ -225,7 +182,7 @@
     },
     {
       "name": "async-executor",
-      "version": "1.14.0",
+      "version": "1.14.1",
       "lockfiles": [
         "Cargo.lock"
       ],
@@ -409,7 +366,23 @@
     },
     {
       "name": "bit-set",
+      "version": "0.11.1",
+      "lockfiles": [
+        "Cargo.lock"
+      ],
+      "advisories": []
+    },
+    {
+      "name": "bit-set",
       "version": "0.8.0",
+      "lockfiles": [
+        "Cargo.lock"
+      ],
+      "advisories": []
+    },
+    {
+      "name": "bit-vec",
+      "version": "0.10.2",
       "lockfiles": [
         "Cargo.lock"
       ],
@@ -504,6 +477,22 @@
       "advisories": []
     },
     {
+      "name": "borsh",
+      "version": "1.8.1",
+      "lockfiles": [
+        "Cargo.lock"
+      ],
+      "advisories": []
+    },
+    {
+      "name": "borsh-derive",
+      "version": "1.8.1",
+      "lockfiles": [
+        "Cargo.lock"
+      ],
+      "advisories": []
+    },
+    {
       "name": "bs58",
       "version": "0.5.1",
       "lockfiles": [
@@ -537,7 +526,7 @@
     },
     {
       "name": "bytes",
-      "version": "1.12.1",
+      "version": "1.12.2",
       "lockfiles": [
         "Cargo.lock"
       ],
@@ -876,7 +865,7 @@
     },
     {
       "name": "cookie",
-      "version": "0.18.2",
+      "version": "0.18.3",
       "lockfiles": [
         "Cargo.lock"
       ],
@@ -971,6 +960,14 @@
       "advisories": []
     },
     {
+      "name": "crunchy",
+      "version": "0.2.4",
+      "lockfiles": [
+        "Cargo.lock"
+      ],
+      "advisories": []
+    },
+    {
       "name": "crypto-common",
       "version": "0.1.7",
       "lockfiles": [
@@ -1028,7 +1025,7 @@
     },
     {
       "name": "curve25519-dalek",
-      "version": "5.0.0",
+      "version": "5.1.0",
       "lockfiles": [
         "Cargo.lock"
       ],
@@ -1188,7 +1185,7 @@
     },
     {
       "name": "decancer",
-      "version": "3.3.3",
+      "version": "4.0.0",
       "lockfiles": [
         "Cargo.lock"
       ],
@@ -1284,22 +1281,30 @@
               ],
               "ecosystem_specific": {
                 "affects": {
-                  "os": [],
                   "arch": [],
-                  "functions": []
+                  "functions": [],
+                  "os": []
                 },
                 "affected_functions": null
               },
               "database_specific": {
-                "source": "https://github.com/rustsec/advisory-db/blob/osv/crates/RUSTSEC-2024-0388.json",
                 "categories": [],
                 "cvss": null,
-                "informational": "unmaintained"
+                "informational": "unmaintained",
+                "source": "https://github.com/rustsec/advisory-db/blob/osv/crates/RUSTSEC-2024-0388.json"
               }
             }
           ]
         }
       ]
+    },
+    {
+      "name": "derive-new",
+      "version": "0.7.0",
+      "lockfiles": [
+        "Cargo.lock"
+      ],
+      "advisories": []
     },
     {
       "name": "derive_more",
@@ -1414,6 +1419,14 @@
       "advisories": []
     },
     {
+      "name": "downcast-rs",
+      "version": "2.0.2",
+      "lockfiles": [
+        "Cargo.lock"
+      ],
+      "advisories": []
+    },
+    {
       "name": "dpi",
       "version": "0.1.2",
       "lockfiles": [
@@ -1448,6 +1461,22 @@
     {
       "name": "dyn-clone",
       "version": "1.0.20",
+      "lockfiles": [
+        "Cargo.lock"
+      ],
+      "advisories": []
+    },
+    {
+      "name": "dyn-hash",
+      "version": "1.0.0",
+      "lockfiles": [
+        "Cargo.lock"
+      ],
+      "advisories": []
+    },
+    {
+      "name": "easyfft",
+      "version": "0.4.2",
       "lockfiles": [
         "Cargo.lock"
       ],
@@ -1630,6 +1659,14 @@
       "advisories": []
     },
     {
+      "name": "filetime",
+      "version": "0.2.30",
+      "lockfiles": [
+        "Cargo.lock"
+      ],
+      "advisories": []
+    },
+    {
       "name": "find-msvc-tools",
       "version": "0.1.15",
       "lockfiles": [
@@ -1703,7 +1740,7 @@
     },
     {
       "name": "form_urlencoded",
-      "version": "1.2.2",
+      "version": "1.2.3",
       "lockfiles": [
         "Cargo.lock"
       ],
@@ -1870,6 +1907,14 @@
       "advisories": []
     },
     {
+      "name": "generic_singleton",
+      "version": "0.5.3",
+      "lockfiles": [
+        "Cargo.lock"
+      ],
+      "advisories": []
+    },
+    {
       "name": "getrandom",
       "version": "0.2.17",
       "lockfiles": [
@@ -1932,11 +1977,11 @@
             "https://rustsec.org/advisories/RUSTSEC-2024-0429.html"
           ],
           "database_specific": {
+            "severity": "MODERATE",
             "github_reviewed": true,
             "github_reviewed_at": "2024-12-23T20:19:24Z",
             "nvd_published_at": null,
-            "cwe_ids": [],
-            "severity": "MODERATE"
+            "cwe_ids": []
           },
           "affected": [
             {
@@ -2003,7 +2048,6 @@
                 }
               ],
               "ecosystem_specific": {
-                "affected_functions": null,
                 "affects": {
                   "arch": [],
                   "functions": [
@@ -2014,7 +2058,8 @@
                     "glib::VariantStrIter::nth_back"
                   ],
                   "os": []
-                }
+                },
+                "affected_functions": null
               },
               "database_specific": {
                 "informational": "unsound",
@@ -2061,7 +2106,7 @@
     },
     {
       "name": "gloo-timers",
-      "version": "0.4.0",
+      "version": "0.4.1",
       "lockfiles": [
         "Cargo.lock"
       ],
@@ -2069,7 +2114,7 @@
     },
     {
       "name": "gloo-utils",
-      "version": "0.3.0",
+      "version": "0.3.1",
       "lockfiles": [
         "Cargo.lock"
       ],
@@ -2118,6 +2163,14 @@
     {
       "name": "h2",
       "version": "0.4.20",
+      "lockfiles": [
+        "Cargo.lock"
+      ],
+      "advisories": []
+    },
+    {
+      "name": "half",
+      "version": "2.7.1",
       "lockfiles": [
         "Cargo.lock"
       ],
@@ -2468,6 +2521,14 @@
       "advisories": []
     },
     {
+      "name": "inventory",
+      "version": "0.3.25",
+      "lockfiles": [
+        "Cargo.lock"
+      ],
+      "advisories": []
+    },
+    {
       "name": "ipnet",
       "version": "2.12.2",
       "lockfiles": [
@@ -2621,7 +2682,7 @@
     },
     {
       "name": "js-sys",
-      "version": "0.3.106",
+      "version": "0.3.107",
       "lockfiles": [
         "Cargo.lock"
       ],
@@ -2773,76 +2834,11 @@
     },
     {
       "name": "libsqlite3-sys",
-      "version": "0.38.2",
+      "version": "0.39.1",
       "lockfiles": [
         "Cargo.lock"
       ],
-      "advisories": [
-        {
-          "id": "RUSTSEC-2026-0459",
-          "aliases": [
-            "BIT-sqlite-2026-119375",
-            "CVE-2026-119375",
-            "GHSA-72w2-rjgg-q729",
-            "RUSTSEC-2026-0502"
-          ],
-          "summary": "`libsqlite3-sys` via C SQLite CVE-2026-119375",
-          "details": "SQLite versions before 3.54.0 can return uninitialized page-cache memory when a process opens a database file together with a sibling write-ahead-log (`-wal`) file whose page size differs from the database's. A crafted pair of files can make ordinary queries return stale bytes from the process's memory. The attack vector is local and needs the victim to open the files.\n\nAs `libsqlite3-sys` bundles SQLite when it is built from its bundled source (the `bundled` feature, which `rusqlite`'s `bundled` feature enables), it is susceptible to the vulnerability. The releases `0.6.0` to `0.38.2` bundle SQLite `3.13.0` to `3.53.2` and are affected; the earlier releases contain no SQLite source. `libsqlite3-sys` was updated to bundle the patched version of SQLite in `0.39.0` (SQLite `3.54.0`) and `0.39.1` (SQLite `3.54.1`), released with [`rusqlite` 0.41](https://github.com/rusqlite/rusqlite/releases/tag/v0.41.0). `libsqlite3-sys` `0.39` declares Rust 1.88 and `rusqlite` `0.41` declares Rust 1.89.\n\nOnly a process that opens a database file, with its `-wal`, that a less trusted party could have written is exposed. A build that links a system SQLite instead of the bundled source is not affected by the copy in this crate; its exposure is that of the system library's version. The `bundled-sqlcipher` feature builds SQLCipher instead of SQLite; in `0.39.0` and `0.39.1` it depends on `sqlcipher-src =419.0.6`, which bundles SQLite `3.53.4` and is affected.",
-          "published": "2026-10-30T12:00:00Z",
-          "modified": "2026-11-17T13:41:05.770775012Z",
-          "withdrawn": null,
-          "references": [
-            "https://crates.io/crates/libsqlite3-sys",
-            "https://rustsec.org/advisories/RUSTSEC-2026-0459.html",
-            "https://nvd.nist.gov/vuln/detail/CVE-2026-119375",
-            "https://sqlite.org/bugs/info/2026-08-17T15:54:41Z",
-            "https://github.com/sqlite/sqlite/commit/e5bf119821f25be1d7f10ef0a2edbe175289166e",
-            "https://sqlite.org/releaselog/3_54_0.html",
-            "https://github.com/rusqlite/rusqlite/releases/tag/v0.41.0"
-          ],
-          "database_specific": {
-            "license": "CC0-1.0"
-          },
-          "affected": [
-            {
-              "package": {
-                "name": "libsqlite3-sys",
-                "ecosystem": "crates.io",
-                "purl": "pkg:cargo/libsqlite3-sys"
-              },
-              "ranges": [
-                {
-                  "type": "SEMVER",
-                  "events": [
-                    {
-                      "introduced": "0.6.0"
-                    },
-                    {
-                      "fixed": "0.39.0"
-                    }
-                  ]
-                }
-              ],
-              "ecosystem_specific": {
-                "affects": {
-                  "arch": [],
-                  "os": [],
-                  "functions": []
-                },
-                "affected_functions": null
-              },
-              "database_specific": {
-                "categories": [
-                  "memory-exposure"
-                ],
-                "source": "https://github.com/rustsec/advisory-db/blob/osv/crates/RUSTSEC-2026-0459.json",
-                "cvss": "CVSS:4.0/AV:L/AC:L/AT:N/PR:N/UI:P/VC:H/VI:N/VA:N/SC:N/SI:N/SA:N",
-                "informational": null
-              }
-            }
-          ]
-        }
-      ]
+      "advisories": []
     },
     {
       "name": "link-cplusplus",
@@ -3062,7 +3058,7 @@
     },
     {
       "name": "matrix-sdk",
-      "version": "0.19.1",
+      "version": "0.20.0",
       "lockfiles": [
         "Cargo.lock"
       ],
@@ -3070,7 +3066,7 @@
     },
     {
       "name": "matrix-sdk-base",
-      "version": "0.19.1",
+      "version": "0.20.0",
       "lockfiles": [
         "Cargo.lock"
       ],
@@ -3078,7 +3074,7 @@
     },
     {
       "name": "matrix-sdk-common",
-      "version": "0.19.1",
+      "version": "0.20.0",
       "lockfiles": [
         "Cargo.lock"
       ],
@@ -3086,7 +3082,7 @@
     },
     {
       "name": "matrix-sdk-crypto",
-      "version": "0.19.1",
+      "version": "0.20.0",
       "lockfiles": [
         "Cargo.lock"
       ],
@@ -3094,7 +3090,7 @@
     },
     {
       "name": "matrix-sdk-indexeddb",
-      "version": "0.19.1",
+      "version": "0.20.0",
       "lockfiles": [
         "Cargo.lock"
       ],
@@ -3102,7 +3098,7 @@
     },
     {
       "name": "matrix-sdk-sqlite",
-      "version": "0.19.1",
+      "version": "0.20.0",
       "lockfiles": [
         "Cargo.lock"
       ],
@@ -3110,7 +3106,7 @@
     },
     {
       "name": "matrix-sdk-store-encryption",
-      "version": "0.19.1",
+      "version": "0.20.0",
       "lockfiles": [
         "Cargo.lock"
       ],
@@ -3133,8 +3129,24 @@
       "advisories": []
     },
     {
+      "name": "matrixmultiply",
+      "version": "0.3.11",
+      "lockfiles": [
+        "Cargo.lock"
+      ],
+      "advisories": []
+    },
+    {
       "name": "memchr",
       "version": "2.8.3",
+      "lockfiles": [
+        "Cargo.lock"
+      ],
+      "advisories": []
+    },
+    {
+      "name": "memmap2",
+      "version": "0.9.12",
       "lockfiles": [
         "Cargo.lock"
       ],
@@ -3149,8 +3161,16 @@
       "advisories": []
     },
     {
+      "name": "metrics",
+      "version": "0.24.6",
+      "lockfiles": [
+        "Cargo.lock"
+      ],
+      "advisories": []
+    },
+    {
       "name": "mime",
-      "version": "0.3.17",
+      "version": "0.3.18",
       "lockfiles": [
         "Cargo.lock"
       ],
@@ -3159,6 +3179,14 @@
     {
       "name": "mime2ext",
       "version": "0.1.54",
+      "lockfiles": [
+        "Cargo.lock"
+      ],
+      "advisories": []
+    },
+    {
+      "name": "minijinja",
+      "version": "3.1.0",
       "lockfiles": [
         "Cargo.lock"
       ],
@@ -3213,6 +3241,14 @@
       "advisories": []
     },
     {
+      "name": "ndarray",
+      "version": "0.17.2",
+      "lockfiles": [
+        "Cargo.lock"
+      ],
+      "advisories": []
+    },
+    {
       "name": "ndk",
       "version": "0.9.0",
       "lockfiles": [
@@ -3261,6 +3297,14 @@
       "advisories": []
     },
     {
+      "name": "nnnoiseless",
+      "version": "0.5.2",
+      "lockfiles": [
+        "Cargo.lock"
+      ],
+      "advisories": []
+    },
+    {
       "name": "nom",
       "version": "7.1.3",
       "lockfiles": [
@@ -3271,6 +3315,14 @@
     {
       "name": "nom",
       "version": "8.0.0",
+      "lockfiles": [
+        "Cargo.lock"
+      ],
+      "advisories": []
+    },
+    {
+      "name": "nom-language",
+      "version": "0.1.0",
       "lockfiles": [
         "Cargo.lock"
       ],
@@ -3293,8 +3345,40 @@
       "advisories": []
     },
     {
+      "name": "num-bigint",
+      "version": "0.4.8",
+      "lockfiles": [
+        "Cargo.lock"
+      ],
+      "advisories": []
+    },
+    {
+      "name": "num-complex",
+      "version": "0.4.6",
+      "lockfiles": [
+        "Cargo.lock"
+      ],
+      "advisories": []
+    },
+    {
       "name": "num-conv",
       "version": "0.2.2",
+      "lockfiles": [
+        "Cargo.lock"
+      ],
+      "advisories": []
+    },
+    {
+      "name": "num-integer",
+      "version": "0.1.47",
+      "lockfiles": [
+        "Cargo.lock"
+      ],
+      "advisories": []
+    },
+    {
+      "name": "num-rational",
+      "version": "0.4.2",
       "lockfiles": [
         "Cargo.lock"
       ],
@@ -3501,6 +3585,14 @@
       "advisories": []
     },
     {
+      "name": "objc2-screen-capture-kit",
+      "version": "0.3.2",
+      "lockfiles": [
+        "Cargo.lock"
+      ],
+      "advisories": []
+    },
+    {
       "name": "objc2-ui-kit",
       "version": "0.3.2",
       "lockfiles": [
@@ -3613,6 +3705,14 @@
       "advisories": []
     },
     {
+      "name": "pastey",
+      "version": "0.2.3",
+      "lockfiles": [
+        "Cargo.lock"
+      ],
+      "advisories": []
+    },
+    {
       "name": "pbjson",
       "version": "0.9.0",
       "lockfiles": [
@@ -3710,7 +3810,7 @@
     },
     {
       "name": "pin-project-lite",
-      "version": "0.2.17",
+      "version": "0.2.19",
       "lockfiles": [
         "Cargo.lock"
       ],
@@ -3853,6 +3953,14 @@
       "advisories": []
     },
     {
+      "name": "primal-check",
+      "version": "0.3.4",
+      "lockfiles": [
+        "Cargo.lock"
+      ],
+      "advisories": []
+    },
+    {
       "name": "proc-macro-crate",
       "version": "1.3.1",
       "lockfiles": [
@@ -3925,10 +4033,10 @@
                 "affected_functions": null
               },
               "database_specific": {
+                "categories": [],
                 "cvss": null,
                 "informational": "unmaintained",
-                "source": "https://github.com/rustsec/advisory-db/blob/osv/crates/RUSTSEC-2024-0370.json",
-                "categories": []
+                "source": "https://github.com/rustsec/advisory-db/blob/osv/crates/RUSTSEC-2024-0370.json"
               }
             }
           ]
@@ -3978,6 +4086,22 @@
     {
       "name": "prost-types",
       "version": "0.14.4",
+      "lockfiles": [
+        "Cargo.lock"
+      ],
+      "advisories": []
+    },
+    {
+      "name": "pulldown-cmark",
+      "version": "0.13.6",
+      "lockfiles": [
+        "Cargo.lock"
+      ],
+      "advisories": []
+    },
+    {
+      "name": "pulldown-cmark-escape",
+      "version": "0.11.0",
       "lockfiles": [
         "Cargo.lock"
       ],
@@ -4041,7 +4165,7 @@
     },
     {
       "name": "rand",
-      "version": "0.10.3",
+      "version": "0.10.5",
       "lockfiles": [
         "Cargo.lock"
       ],
@@ -4104,6 +4228,14 @@
       "advisories": []
     },
     {
+      "name": "rand_distr",
+      "version": "0.6.0",
+      "lockfiles": [
+        "Cargo.lock"
+      ],
+      "advisories": []
+    },
+    {
       "name": "rand_pcg",
       "version": "0.10.2",
       "lockfiles": [
@@ -4120,8 +4252,24 @@
       "advisories": []
     },
     {
+      "name": "rapidhash",
+      "version": "4.5.1",
+      "lockfiles": [
+        "Cargo.lock"
+      ],
+      "advisories": []
+    },
+    {
       "name": "raw-window-handle",
       "version": "0.6.2",
+      "lockfiles": [
+        "Cargo.lock"
+      ],
+      "advisories": []
+    },
+    {
+      "name": "rawpointer",
+      "version": "0.2.1",
       "lockfiles": [
         "Cargo.lock"
       ],
@@ -4138,6 +4286,14 @@
     {
       "name": "readlock-tokio",
       "version": "0.1.6",
+      "lockfiles": [
+        "Cargo.lock"
+      ],
+      "advisories": []
+    },
+    {
+      "name": "realfft",
+      "version": "3.5.1",
       "lockfiles": [
         "Cargo.lock"
       ],
@@ -4177,7 +4333,7 @@
     },
     {
       "name": "regex",
-      "version": "1.13.1",
+      "version": "1.13.2",
       "lockfiles": [
         "Cargo.lock"
       ],
@@ -4185,7 +4341,7 @@
     },
     {
       "name": "regex-automata",
-      "version": "0.4.18",
+      "version": "0.4.19",
       "lockfiles": [
         "Cargo.lock"
       ],
@@ -4193,7 +4349,7 @@
     },
     {
       "name": "regex-syntax",
-      "version": "0.8.11",
+      "version": "0.8.12",
       "lockfiles": [
         "Cargo.lock"
       ],
@@ -4257,7 +4413,7 @@
     },
     {
       "name": "ruma",
-      "version": "0.17.1",
+      "version": "0.18.0",
       "lockfiles": [
         "Cargo.lock"
       ],
@@ -4265,7 +4421,7 @@
     },
     {
       "name": "ruma-client-api",
-      "version": "0.25.1",
+      "version": "0.26.0",
       "lockfiles": [
         "Cargo.lock"
       ],
@@ -4273,7 +4429,7 @@
     },
     {
       "name": "ruma-common",
-      "version": "0.20.1",
+      "version": "0.21.0",
       "lockfiles": [
         "Cargo.lock"
       ],
@@ -4281,7 +4437,7 @@
     },
     {
       "name": "ruma-events",
-      "version": "0.35.1",
+      "version": "0.36.0",
       "lockfiles": [
         "Cargo.lock"
       ],
@@ -4289,7 +4445,7 @@
     },
     {
       "name": "ruma-federation-api",
-      "version": "0.16.1",
+      "version": "0.17.0",
       "lockfiles": [
         "Cargo.lock"
       ],
@@ -4297,7 +4453,7 @@
     },
     {
       "name": "ruma-html",
-      "version": "0.9.0",
+      "version": "0.10.0",
       "lockfiles": [
         "Cargo.lock"
       ],
@@ -4305,7 +4461,7 @@
     },
     {
       "name": "ruma-identifiers-validation",
-      "version": "0.13.0",
+      "version": "0.14.1",
       "lockfiles": [
         "Cargo.lock"
       ],
@@ -4313,7 +4469,7 @@
     },
     {
       "name": "ruma-macros",
-      "version": "0.20.1",
+      "version": "0.20.3",
       "lockfiles": [
         "Cargo.lock"
       ],
@@ -4321,7 +4477,7 @@
     },
     {
       "name": "ruma-signatures",
-      "version": "0.22.1",
+      "version": "0.23.0",
       "lockfiles": [
         "Cargo.lock"
       ],
@@ -4329,7 +4485,7 @@
     },
     {
       "name": "rusqlite",
-      "version": "0.40.2",
+      "version": "0.41.1",
       "lockfiles": [
         "Cargo.lock"
       ],
@@ -4352,75 +4508,20 @@
       "advisories": []
     },
     {
-      "name": "rustix",
-      "version": "1.1.5",
+      "name": "rustfft",
+      "version": "6.4.1",
       "lockfiles": [
         "Cargo.lock"
       ],
-      "advisories": [
-        {
-          "id": "RUSTSEC-2026-0486",
-          "aliases": [
-            "GHSA-jh2m-fhpj-3vr7"
-          ],
-          "summary": "xattr functions mark unwritten bytes as initialized when given a zero-length buffer",
-          "details": "The extended-attribute functions in `rustix::fs` (`getxattr`, `lgetxattr`, `fgetxattr`, `listxattr`, `llistxattr` and `flistxattr`) write into a `Buffer` and then mark as many bytes initialized as the system call reported. When the buffer has zero length, the operating system treats the call as a size query: it writes nothing and returns the size of the attribute value or of the name list. rustix still marked that many bytes as initialized.\n\nPassing a `Vec` whose length equals its capacity through `spare_capacity` gives such a zero-length buffer, and rustix then set the vector's length past its capacity over memory that was never written. This is undefined behavior reachable from safe code. With an empty `&mut [MaybeUninit<u8>]` the call panics instead.\n\nFrom 1.1.6 these functions return an empty result for a zero-length buffer, and new `getxattr_query`, `lgetxattr_query`, `fgetxattr_query`, `listxattr_query`, `llistxattr_query` and `flistxattr_query` functions return the size. The 0.38 series did not have the `Buffer` API and is not affected.",
-          "published": "2026-10-27T12:00:00Z",
-          "modified": "2026-11-11T08:45:02.466292839Z",
-          "withdrawn": null,
-          "references": [
-            "https://crates.io/crates/rustix",
-            "https://rustsec.org/advisories/RUSTSEC-2026-0486.html",
-            "https://github.com/bytecodealliance/rustix/commit/8e6aaa6713d2bb64b1fdd8c472e3a32a10a76d70"
-          ],
-          "database_specific": {
-            "license": "CC0-1.0"
-          },
-          "affected": [
-            {
-              "package": {
-                "name": "rustix",
-                "ecosystem": "crates.io",
-                "purl": "pkg:cargo/rustix"
-              },
-              "ranges": [
-                {
-                  "type": "SEMVER",
-                  "events": [
-                    {
-                      "introduced": "1.0.0"
-                    },
-                    {
-                      "fixed": "1.1.6"
-                    }
-                  ]
-                }
-              ],
-              "ecosystem_specific": {
-                "affected_functions": null,
-                "affects": {
-                  "arch": [],
-                  "os": [],
-                  "functions": [
-                    "rustix::fs::fgetxattr",
-                    "rustix::fs::flistxattr",
-                    "rustix::fs::getxattr",
-                    "rustix::fs::lgetxattr",
-                    "rustix::fs::listxattr",
-                    "rustix::fs::llistxattr"
-                  ]
-                }
-              },
-              "database_specific": {
-                "cvss": null,
-                "source": "https://github.com/rustsec/advisory-db/blob/osv/crates/RUSTSEC-2026-0486.json",
-                "informational": "unsound",
-                "categories": []
-              }
-            }
-          ]
-        }
-      ]
+      "advisories": []
+    },
+    {
+      "name": "rustix",
+      "version": "1.1.6",
+      "lockfiles": [
+        "Cargo.lock"
+      ],
+      "advisories": []
     },
     {
       "name": "rustls",
@@ -4616,7 +4717,7 @@
     },
     {
       "name": "serde",
-      "version": "1.0.229",
+      "version": "1.0.230",
       "lockfiles": [
         "Cargo.lock"
       ],
@@ -4648,7 +4749,7 @@
     },
     {
       "name": "serde_core",
-      "version": "1.0.229",
+      "version": "1.0.230",
       "lockfiles": [
         "Cargo.lock"
       ],
@@ -4656,7 +4757,7 @@
     },
     {
       "name": "serde_derive",
-      "version": "1.0.229",
+      "version": "1.0.230",
       "lockfiles": [
         "Cargo.lock"
       ],
@@ -4680,7 +4781,7 @@
     },
     {
       "name": "serde_json",
-      "version": "1.0.154",
+      "version": "1.0.157",
       "lockfiles": [
         "Cargo.lock"
       ],
@@ -4959,8 +5060,24 @@
       "advisories": []
     },
     {
+      "name": "strength_reduce",
+      "version": "0.2.4",
+      "lockfiles": [
+        "Cargo.lock"
+      ],
+      "advisories": []
+    },
+    {
       "name": "string-interner",
       "version": "0.19.0",
+      "lockfiles": [
+        "Cargo.lock"
+      ],
+      "advisories": []
+    },
+    {
+      "name": "string-interner",
+      "version": "0.20.0",
       "lockfiles": [
         "Cargo.lock"
       ],
@@ -5081,6 +5198,14 @@
     {
       "name": "tao-macros",
       "version": "0.1.4",
+      "lockfiles": [
+        "Cargo.lock"
+      ],
+      "advisories": []
+    },
+    {
+      "name": "tar",
+      "version": "0.4.46",
       "lockfiles": [
         "Cargo.lock"
       ],
@@ -5296,7 +5421,7 @@
     },
     {
       "name": "tokio",
-      "version": "1.53.3",
+      "version": "1.54.1",
       "lockfiles": [
         "Cargo.lock"
       ],
@@ -5479,6 +5604,78 @@
       "advisories": []
     },
     {
+      "name": "tract-core",
+      "version": "0.23.10",
+      "lockfiles": [
+        "Cargo.lock"
+      ],
+      "advisories": []
+    },
+    {
+      "name": "tract-data",
+      "version": "0.23.10",
+      "lockfiles": [
+        "Cargo.lock"
+      ],
+      "advisories": []
+    },
+    {
+      "name": "tract-extra",
+      "version": "0.23.10",
+      "lockfiles": [
+        "Cargo.lock"
+      ],
+      "advisories": []
+    },
+    {
+      "name": "tract-hir",
+      "version": "0.23.10",
+      "lockfiles": [
+        "Cargo.lock"
+      ],
+      "advisories": []
+    },
+    {
+      "name": "tract-linalg",
+      "version": "0.23.10",
+      "lockfiles": [
+        "Cargo.lock"
+      ],
+      "advisories": []
+    },
+    {
+      "name": "tract-nnef",
+      "version": "0.23.10",
+      "lockfiles": [
+        "Cargo.lock"
+      ],
+      "advisories": []
+    },
+    {
+      "name": "tract-onnx",
+      "version": "0.23.10",
+      "lockfiles": [
+        "Cargo.lock"
+      ],
+      "advisories": []
+    },
+    {
+      "name": "tract-onnx-opl",
+      "version": "0.23.10",
+      "lockfiles": [
+        "Cargo.lock"
+      ],
+      "advisories": []
+    },
+    {
+      "name": "transpose",
+      "version": "0.2.3",
+      "lockfiles": [
+        "Cargo.lock"
+      ],
+      "advisories": []
+    },
+    {
       "name": "tray-icon",
       "version": "0.25.1",
       "lockfiles": [
@@ -5567,6 +5764,14 @@
       "advisories": []
     },
     {
+      "name": "unicase",
+      "version": "2.10.0",
+      "lockfiles": [
+        "Cargo.lock"
+      ],
+      "advisories": []
+    },
+    {
       "name": "unicode-ident",
       "version": "1.0.27",
       "lockfiles": [
@@ -5624,7 +5829,7 @@
     },
     {
       "name": "url",
-      "version": "2.5.8",
+      "version": "2.5.9",
       "lockfiles": [
         "Cargo.lock"
       ],
@@ -5648,7 +5853,7 @@
     },
     {
       "name": "uuid",
-      "version": "1.28.0",
+      "version": "1.29.3",
       "lockfiles": [
         "Cargo.lock"
       ],
@@ -5736,7 +5941,7 @@
     },
     {
       "name": "wasm-bindgen",
-      "version": "0.2.129",
+      "version": "0.2.130",
       "lockfiles": [
         "Cargo.lock"
       ],
@@ -5744,7 +5949,7 @@
     },
     {
       "name": "wasm-bindgen-futures",
-      "version": "0.4.79",
+      "version": "0.4.80",
       "lockfiles": [
         "Cargo.lock"
       ],
@@ -5752,7 +5957,7 @@
     },
     {
       "name": "wasm-bindgen-macro",
-      "version": "0.2.129",
+      "version": "0.2.130",
       "lockfiles": [
         "Cargo.lock"
       ],
@@ -5760,7 +5965,7 @@
     },
     {
       "name": "wasm-bindgen-macro-support",
-      "version": "0.2.129",
+      "version": "0.2.130",
       "lockfiles": [
         "Cargo.lock"
       ],
@@ -5768,7 +5973,7 @@
     },
     {
       "name": "wasm-bindgen-shared",
-      "version": "0.2.129",
+      "version": "0.2.130",
       "lockfiles": [
         "Cargo.lock"
       ],
@@ -5800,7 +6005,7 @@
     },
     {
       "name": "wasmi",
-      "version": "2.0.0",
+      "version": "2.0.5",
       "lockfiles": [
         "Cargo.lock"
       ],
@@ -5808,7 +6013,7 @@
     },
     {
       "name": "wasmi_collections",
-      "version": "2.0.0",
+      "version": "2.0.5",
       "lockfiles": [
         "Cargo.lock"
       ],
@@ -5816,7 +6021,7 @@
     },
     {
       "name": "wasmi_core",
-      "version": "2.0.0",
+      "version": "2.0.5",
       "lockfiles": [
         "Cargo.lock"
       ],
@@ -5824,7 +6029,7 @@
     },
     {
       "name": "wasmi_ir",
-      "version": "2.0.0",
+      "version": "2.0.5",
       "lockfiles": [
         "Cargo.lock"
       ],
@@ -5864,7 +6069,7 @@
     },
     {
       "name": "web-sys",
-      "version": "0.3.106",
+      "version": "0.3.107",
       "lockfiles": [
         "Cargo.lock"
       ],
@@ -5904,81 +6109,11 @@
     },
     {
       "name": "webpki-root-certs",
-      "version": "1.0.9",
+      "version": "1.0.12",
       "lockfiles": [
         "Cargo.lock"
       ],
-      "advisories": [
-        {
-          "id": "RUSTSEC-2026-0383",
-          "aliases": [
-            "BIT-golang-2026-111943",
-            "CVE-2026-111943",
-            "GO-2026-6809",
-            "RUSTSEC-2026-0381",
-            "RUSTSEC-2026-0382"
-          ],
-          "summary": "Bundled root certificates allow trust in distrusted emSign intermediates",
-          "details": "Affected versions include `emSign ECC Root CA - G3`, which can allow certificate\npaths through distrusted emSign intermediates.\n\nAffected versions may accept certificate paths containing distrusted emSign\nintermediate public keys. The private keys corresponding to these intermediates\nare now well known.\n\nVersion 1.0.10+ removes this root.\n\nVersion 0.26.11 is a compatibility wrapper that re-exports\n`parent::TLS_SERVER_ROOT_CERTS` from its `webpki-root-certs` 1.x dependency; it\ncontains no separate root certificate list. Its resolved 1.x dependency must be\nupdated to 1.0.10 or later.",
-          "published": "2026-10-19T12:00:00Z",
-          "modified": "2026-10-29T10:55:54.096394276Z",
-          "withdrawn": null,
-          "references": [
-            "https://crates.io/crates/webpki-root-certs",
-            "https://rustsec.org/advisories/RUSTSEC-2026-0383.html",
-            "https://github.com/rustls/webpki-roots/pull/133",
-            "https://emudhra.we-have-a-problem.com/",
-            "https://bugzilla.mozilla.org/show_bug.cgi?id=2083449"
-          ],
-          "database_specific": {
-            "license": "CC0-1.0"
-          },
-          "affected": [
-            {
-              "package": {
-                "name": "webpki-root-certs",
-                "ecosystem": "crates.io",
-                "purl": "pkg:cargo/webpki-root-certs"
-              },
-              "ranges": [
-                {
-                  "type": "SEMVER",
-                  "events": [
-                    {
-                      "introduced": "0.0.0-0"
-                    },
-                    {
-                      "fixed": "0.26.11"
-                    },
-                    {
-                      "introduced": "0.26.12-0"
-                    },
-                    {
-                      "fixed": "1.0.10"
-                    }
-                  ]
-                }
-              ],
-              "ecosystem_specific": {
-                "affects": {
-                  "arch": [],
-                  "os": [],
-                  "functions": []
-                },
-                "affected_functions": null
-              },
-              "database_specific": {
-                "source": "https://github.com/rustsec/advisory-db/blob/osv/crates/RUSTSEC-2026-0383.json",
-                "informational": null,
-                "categories": [
-                  "crypto-failure"
-                ],
-                "cvss": null
-              }
-            }
-          ]
-        }
-      ]
+      "advisories": []
     },
     {
       "name": "webrtc-sys-build",
@@ -6397,6 +6532,14 @@
       "advisories": []
     },
     {
+      "name": "xattr",
+      "version": "1.6.1",
+      "lockfiles": [
+        "Cargo.lock"
+      ],
+      "advisories": []
+    },
+    {
       "name": "xxhash-rust",
       "version": "0.8.19",
       "lockfiles": [
@@ -6537,7 +6680,7 @@
     },
     {
       "name": "zeroize",
-      "version": "1.9.1",
+      "version": "1.9.2",
       "lockfiles": [
         "Cargo.lock"
       ],
@@ -6656,18 +6799,18 @@
                 }
               ],
               "ecosystem_specific": {
+                "affected_functions": null,
                 "affects": {
+                  "functions": [],
                   "arch": [],
-                  "os": [],
-                  "functions": []
-                },
-                "affected_functions": null
+                  "os": []
+                }
               },
               "database_specific": {
-                "categories": [],
-                "source": "https://github.com/rustsec/advisory-db/blob/osv/crates/RUSTSEC-2026-0370.json",
                 "cvss": null,
-                "informational": "unmaintained"
+                "informational": "unmaintained",
+                "categories": [],
+                "source": "https://github.com/rustsec/advisory-db/blob/osv/crates/RUSTSEC-2026-0370.json"
               }
             }
           ]
@@ -6747,6 +6890,6 @@
     "availability_checked": true,
     "installed": true
   },
-  "queried_package_versions": 757,
+  "queried_package_versions": 806,
   "advisories_found": true
 }
