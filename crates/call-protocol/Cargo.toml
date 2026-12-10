@@ -15,4 +15,4 @@ dev-disposable-servers = []
 
 [dependencies]
 persephone-media-protocol = { path = "../media-protocol" }
-zeroize = "=1.9.1"
+zeroize = "=1.9.2"

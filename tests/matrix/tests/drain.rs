@@ -295,7 +295,7 @@ async fn given_paused_sdk_handler_when_stop_times_out_then_replacement_waits_for
     let sliding = client
         .sliding_sync("p0-drain")
         .unwrap()
-        .version(Version::Native)
+        .version(Version::Unstable)
         .add_list(
             SlidingSyncList::builder("rooms")
                 .sync_mode(SlidingSyncMode::new_selective().add_range(0..=9)),

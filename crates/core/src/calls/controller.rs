@@ -2204,7 +2204,7 @@ impl CallController {
                     .await
                     .map_err(|_| CallError::OpenId)?;
                 let body = sfu::request_body(room_id, &device_id, &OpenIdToken::from(openid));
-                let grant = sfu::get_grant(client.http_client(), &sfu.url, &body)
+                let grant = sfu::get_grant(client.http_client().raw(), &sfu.url, &body)
                     .await
                     .map_err(CallError::Sfu)?;
                 (grant, own_identity.clone())
@@ -4767,7 +4767,7 @@ impl Call {
                     .await
                     .ok()?;
                 let body = sfu::request_body(&room_id, &device_id, &OpenIdToken::from(openid));
-                sfu::get_grant(client.http_client(), &service, &body)
+                sfu::get_grant(client.http_client().raw(), &service, &body)
                     .await
                     .ok()
             });

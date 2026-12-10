@@ -93,7 +93,7 @@ async fn main() -> Result<()> {
         let room = c.create_room(create).await?;
         let sliding = c
             .sliding_sync("p0-probe")?
-            .version(Version::Native)
+            .version(Version::Unstable)
             .add_list(
                 SlidingSyncList::builder("rooms")
                     .sync_mode(SlidingSyncMode::new_selective().add_range(0..=9))

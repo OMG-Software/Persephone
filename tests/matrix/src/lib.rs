@@ -32,7 +32,7 @@ pub enum SyncMode {
 pub async fn discover(client: &Client) -> matrix_sdk::HttpResult<SyncMode> {
     let supported = client.supported_versions().await?;
     Ok(
-        if VersionBuilder::DiscoverNative
+        if VersionBuilder::DiscoverUnstable
             .build(Some(&supported))
             .is_ok()
         {
@@ -309,7 +309,7 @@ mod tests {
         let sliding = c
             .sliding_sync("p0-drain")
             .unwrap()
-            .version(Version::Native)
+            .version(Version::Unstable)
             .add_list(
                 SlidingSyncList::builder("rooms")
                     .sync_mode(SlidingSyncMode::new_selective().add_range(0..=9)),

@@ -3547,7 +3547,7 @@ impl Core {
         // profile's proxy, as for every other request.
         let encoded = lease.stores().block_on(media::fetch(
             &client,
-            client.http_client(),
+            client.http_client().raw(),
             room_id,
             event_id,
             &self.budgets,
@@ -3609,7 +3609,7 @@ impl Core {
         let current = || self.session.open_generation() == Some(generation);
         let fetched = lease.stores().block_on(media::fetch_room_picture(
             &client,
-            client.http_client(),
+            client.http_client().raw(),
             room_id,
             &self.budgets,
             &current,
@@ -3781,7 +3781,7 @@ impl Core {
             }
             let bytes = media::fetch_source(
                 &client,
-                client.http_client(),
+                client.http_client().raw(),
                 &file.source,
                 &self.budgets,
                 &current,

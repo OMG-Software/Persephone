@@ -338,7 +338,7 @@ async fn discover(
     // The file is optional, so its absence or an unreadable one offers
     // none: `fetch` gives `Rejected` for a body over its limit as well.
     // A request that fails or a server error is not an answer.
-    match discovery::fetch(client.http_client(), url).await {
+    match discovery::fetch(client.http_client().raw(), url).await {
         Ok((200, body)) => Ok(read_well_known(&body, &own_server)),
         Ok((404, _)) | Err(ErrorCode::Rejected) => Ok(Discovery::NoneOffered),
         Ok(_) | Err(_) => Err(ReadinessError::Transports),

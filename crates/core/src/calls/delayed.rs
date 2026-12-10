@@ -74,7 +74,7 @@ impl DelayedLeave {
         let body = Raw::<AnyStateEventContent>::from_json(
             serde_json::value::to_raw_value(&leave_content()).map_err(|_| DelayedError::Refused)?,
         );
-        let request = delayed_state_event::unstable::Request::new_raw(
+        let request = delayed_state_event::msc4140::Request::new_raw(
             room_id.to_owned(),
             state_key.to_owned(),
             StateEventType::from(EVENT_TYPE),
@@ -96,8 +96,7 @@ impl DelayedLeave {
         client: &matrix_sdk::Client,
         action: UpdateAction,
     ) -> Result<(), DelayedError> {
-        let request =
-            update_delayed_event::unstable_v1::Request::new(self.delay_id.clone(), action);
+        let request = update_delayed_event::msc4140_v1::Request::new(self.delay_id.clone(), action);
         client
             .send(request)
             .await

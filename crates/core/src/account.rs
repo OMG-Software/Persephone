@@ -121,16 +121,17 @@ pub async fn build_client(homeserver: &Homeserver, stores: &Stores) -> Result<Cl
             // from the backup when that message fails to decrypt.
             backup_download_strategy: BackupDownloadStrategy::AfterDecryptionFailure,
         })
+        // Persist sync history in the existing encrypted SDK event cache.
+        // Search reads this cache directly and never starts network
+        // pagination/decryption. The SDK starts its tasks when the client is
+        // built; they retain the existing restart-required lifecycle limit.
+        .with_event_cache(true)
         .build()
         .await
         .map_err(|_| SignInError::Failed)?;
-    // Persist sync history in the existing encrypted SDK event cache. Search
-    // reads this cache directly and never starts network pagination/decryption.
-    // These SDK tasks retain the existing restart-required lifecycle limit.
-    client
-        .event_cache()
-        .subscribe()
-        .map_err(|_| SignInError::Failed)?;
+    if client.event_cache().is_none() {
+        return Err(SignInError::Failed);
+    }
     Ok(client)
 }
 
@@ -379,7 +380,7 @@ pub async fn select_engine(client: &Client) -> Result<Engine, SignInError> {
         .supported_versions()
         .await
         .map_err(|_| SignInError::SyncFailed)?;
-    if VersionBuilder::DiscoverNative
+    if VersionBuilder::DiscoverUnstable
         .build(Some(&versions))
         .is_err()
     {
@@ -388,7 +389,7 @@ pub async fn select_engine(client: &Client) -> Result<Engine, SignInError> {
     let sliding = client
         .sliding_sync("persephone")
         .map_err(|_| SignInError::SyncFailed)?
-        .version(Version::Native)
+        .version(Version::Unstable)
         .add_list(
             SlidingSyncList::builder("rooms")
                 .sync_mode(SlidingSyncMode::new_growing(50))

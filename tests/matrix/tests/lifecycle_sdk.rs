@@ -156,7 +156,7 @@ async fn controlled_sync(native: bool) {
         let sliding = client
             .sliding_sync("lifecycle")
             .unwrap()
-            .version(Version::Native)
+            .version(Version::Unstable)
             .add_list(
                 SlidingSyncList::builder("rooms")
                     .sync_mode(SlidingSyncMode::new_selective().add_range(0..=9)),
