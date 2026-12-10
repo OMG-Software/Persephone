@@ -129,9 +129,8 @@ pub async fn build_client(homeserver: &Homeserver, stores: &Stores) -> Result<Cl
         .build()
         .await
         .map_err(|_| SignInError::Failed)?;
-    if client.event_cache().is_none() {
-        return Err(SignInError::Failed);
-    }
+    // Search reads the cache: no client without it.
+    client.event_cache().ok_or(SignInError::Failed)?;
     Ok(client)
 }
 

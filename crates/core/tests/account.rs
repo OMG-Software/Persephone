@@ -4700,11 +4700,10 @@ fn given_no_changed_identity_then_nothing_is_listed_or_accepted() {
 }
 
 /// The synthetic 16 x 8 JPEG of the sandbox fixtures.
-#[cfg(windows)]
 const JPEG: &[u8] = include_bytes!("../../media-sandbox/tests/fixtures/solid-16x8-baseline.jpg");
 
-#[cfg(windows)]
-fn image_event(id: &str, content: Value) -> Value {
+/// An `m.room.message` in the room, with `content`.
+fn message_event(id: &str, content: Value) -> Value {
     json!({"type":"m.room.message","room_id":ROOM,"sender":USER,"event_id":id,"origin_server_ts":9,"content":content})
 }
 
@@ -4737,69 +4736,55 @@ fn core_with_worker(dir: &Path) -> Core {
 #[cfg(windows)]
 #[test]
 fn given_image_events_then_load_image_fetches_decrypts_and_decodes_them() {
-    use matrix_sdk_crypto::AttachmentEncryptor;
     use persephone_contracts::ImageView;
-    use std::io::Read;
 
     let server = Homeserver::signed_in();
-    let mut cursor = std::io::Cursor::new(JPEG.to_vec());
-    let mut encryptor = AttachmentEncryptor::new(&mut cursor);
-    let mut encrypted = Vec::new();
-    encryptor.read_to_end(&mut encrypted).unwrap();
-    let info = serde_json::to_value(encryptor.finish()).unwrap();
-    let mut file = info.as_object().unwrap().clone();
-    file.insert("url".into(), json!("mxc://synthetic.test/secret"));
+    let (encrypted, file) = encrypted_attachment(JPEG, "secret");
     let mut tampered = encrypted.clone();
     tampered[40] ^= 1;
     let mut tampered_file = file.clone();
-    tampered_file.insert("url".into(), json!("mxc://synthetic.test/tampered"));
-    let events = [
-        (
-            "plain",
-            image_event(
-                "$plain",
-                json!({"msgtype":"m.image","body":"cat.jpg","url":"mxc://synthetic.test/cat"}),
+    tampered_file["url"] = json!("mxc://synthetic.test/tampered");
+    serve_events(
+        &server,
+        vec![
+            (
+                "plain",
+                message_event(
+                    "$plain",
+                    json!({"msgtype":"m.image","body":"cat.jpg","url":"mxc://synthetic.test/cat"}),
+                ),
             ),
-        ),
-        (
-            "secret",
-            image_event(
-                "$secret",
-                json!({"msgtype":"m.image","body":"x","file":file}),
+            (
+                "secret",
+                message_event(
+                    "$secret",
+                    json!({"msgtype":"m.image","body":"x","file":file}),
+                ),
             ),
-        ),
-        (
-            "tampered",
-            image_event(
-                "$tampered",
-                json!({"msgtype":"m.image","body":"x","file":tampered_file}),
+            (
+                "tampered",
+                message_event(
+                    "$tampered",
+                    json!({"msgtype":"m.image","body":"x","file":tampered_file}),
+                ),
             ),
-        ),
-        (
-            "huge",
-            image_event(
-                "$huge",
-                json!({"msgtype":"m.image","body":"x","url":"mxc://synthetic.test/huge","info":{"size":21 * 1024 * 1024}}),
+            (
+                "huge",
+                message_event(
+                    "$huge",
+                    json!({"msgtype":"m.image","body":"x","url":"mxc://synthetic.test/huge","info":{"size":21 * 1024 * 1024}}),
+                ),
             ),
-        ),
-    ];
-    server.runtime.block_on(async {
-        for (name, event) in events {
-            Mock::given(method("GET"))
-                .and(path_regex(format!(
-                    r"^/_matrix/client/v3/rooms/[^/]+/event/(%24|\$){name}$"
-                )))
-                .respond_with(ResponseTemplate::new(200).set_body_json(event))
-                .mount(&server.server)
-                .await;
-        }
-        // Matrix v1.19 requires the content type and, since v1.12, the
-        // disposition: `inline` only for a type safe to show.
-        for (media, body, kind, disposition) in [
+        ],
+    );
+    serve_media(
+        &server,
+        "download",
+        vec![
             ("cat", JPEG.to_vec(), "image/jpeg", "inline"),
             (
                 "secret",
-                encrypted.clone(),
+                encrypted,
                 "application/octet-stream",
                 "attachment",
             ),
@@ -4810,40 +4795,11 @@ fn given_image_events_then_load_image_fetches_decrypts_and_decodes_them() {
                 "attachment",
             ),
             ("huge", JPEG.to_vec(), "image/jpeg", "inline"),
-        ] {
-            Mock::given(method("GET"))
-                .and(path(format!(
-                    "/_matrix/client/v1/media/download/synthetic.test/{media}"
-                )))
-                .respond_with(
-                    ResponseTemplate::new(200)
-                        .set_body_raw(body, kind)
-                        .insert_header(
-                            "Content-Disposition",
-                            format!("{disposition}; filename=\"{media}\""),
-                        ),
-                )
-                .mount(&server.server)
-                .await;
-        }
-    });
+        ],
+    );
     let dir = TempDir::new().unwrap();
     let core = core_with_worker(dir.path());
-    sign_in(&core, &server.uri());
-    wait_for("sign-in", || {
-        core.session().account_status().state == AccountState::SignedIn
-    });
-    wait_for("the room", || {
-        matches!(
-            call(
-                &core,
-                Call::Subscribe {
-                    room_id: ROOM.into()
-                }
-            ),
-            Outcome::Ok(_)
-        )
-    });
+    sign_in_and_open_room(&core, &server);
     let load = |event: &str| {
         call(
             &core,
@@ -4911,13 +4867,414 @@ fn given_image_events_then_load_image_fetches_decrypts_and_decodes_them() {
     assert_eq!(load("$plain"), Outcome::Error(ErrorCode::Locked));
 }
 
+/// A stand-in for the contained worker, for the tests of the core's own part
+/// of a media call on every platform: it keeps each input it is given and
+/// answers with a grey picture of the fixture's size, 16 x 8. The Windows
+/// tests run the real worker.
+struct RecordingWorker(std::sync::Mutex<Vec<Vec<u8>>>);
+
+impl RecordingWorker {
+    fn new() -> Arc<Self> {
+        Arc::new(Self(std::sync::Mutex::new(Vec::new())))
+    }
+
+    /// Every input so far, in order.
+    fn inputs(&self) -> Vec<Vec<u8>> {
+        self.0.lock().unwrap().clone()
+    }
+}
+
+impl persephone_core::media::ImageWorker for RecordingWorker {
+    fn decode(
+        &self,
+        encoded: &[u8],
+        budgets: &persephone_media_protocol::ResourceBudgets,
+    ) -> Result<persephone_core::media::DecodedPixels, ErrorCode> {
+        use persephone_media_protocol::{FrameHeader, FrameKind, read_frame};
+
+        self.0.lock().unwrap().push(encoded.to_vec());
+        let body = vec![128; 16 * 8 * 4];
+        let mut wire = FrameHeader {
+            kind: FrameKind::RgbaPixels,
+            length: u64::try_from(body.len()).unwrap(),
+            width: 16,
+            height: 8,
+        }
+        .encode()
+        .to_vec();
+        wire.extend_from_slice(&body);
+        let frame = read_frame(&mut std::io::Cursor::new(wire), budgets)
+            .map_err(|_| ErrorCode::Rejected)?;
+        Ok(persephone_core::media::DecodedPixels {
+            frame,
+            orientation: 1,
+        })
+    }
+
+    fn strip(
+        &self,
+        _: &[u8],
+        _: &persephone_media_protocol::ResourceBudgets,
+    ) -> Result<persephone_media_protocol::ReceivedFrame, ErrorCode> {
+        Err(ErrorCode::Unavailable)
+    }
+}
+
+/// Serves each `(name, event)` at the room's event endpoint for `$name`.
+fn serve_events(server: &Homeserver, events: Vec<(&str, Value)>) {
+    server.runtime.block_on(async {
+        for (name, event) in events {
+            Mock::given(method("GET"))
+                .and(path_regex(format!(
+                    r"^/_matrix/client/v3/rooms/[^/]+/event/(%24|\$){name}$"
+                )))
+                .respond_with(ResponseTemplate::new(200).set_body_json(event))
+                .mount(&server.server)
+                .await;
+        }
+    });
+}
+
+/// Serves each `(media, body, content type, disposition)` at the
+/// authenticated media endpoint `endpoint` (`download` or `thumbnail`).
+/// Matrix v1.19 requires the content type and, since v1.12, the
+/// disposition: `inline` only for a type safe to show.
+fn serve_media(server: &Homeserver, endpoint: &str, files: Vec<(&str, Vec<u8>, &str, &str)>) {
+    server.runtime.block_on(async {
+        for (media, body, kind, disposition) in files {
+            Mock::given(method("GET"))
+                .and(path(format!(
+                    "/_matrix/client/v1/media/{endpoint}/synthetic.test/{media}"
+                )))
+                .respond_with(
+                    ResponseTemplate::new(200)
+                        .set_body_raw(body, kind)
+                        .insert_header(
+                            "Content-Disposition",
+                            format!("{disposition}; filename=\"{media}\""),
+                        ),
+                )
+                .mount(&server.server)
+                .await;
+        }
+    });
+}
+
+/// The `Authorization` header of each request to `endpoint`, in order.
+fn authorizations(server: &Homeserver, endpoint: &str) -> Vec<Option<String>> {
+    server
+        .runtime
+        .block_on(server.server.received_requests())
+        .unwrap_or_default()
+        .iter()
+        .filter(|request| request.url.path() == endpoint)
+        .map(|request| {
+            request
+                .headers
+                .get("authorization")
+                .and_then(|value| value.to_str().ok())
+                .map(str::to_owned)
+        })
+        .collect()
+}
+
+/// Signs `core` in to `server` and waits until the room can be read.
+fn sign_in_and_open_room(core: &Core, server: &Homeserver) {
+    sign_in(core, &server.uri());
+    wait_for("sign-in", || {
+        core.session().account_status().state == AccountState::SignedIn
+    });
+    wait_for("the room", || {
+        matches!(
+            call(
+                core,
+                Call::Subscribe {
+                    room_id: ROOM.into()
+                }
+            ),
+            Outcome::Ok(_)
+        )
+    });
+}
+
+/// `plain` encrypted with the SDK's attachment encryptor: the ciphertext and
+/// the `file` object of an event, at `mxc://synthetic.test/{media}`.
+fn encrypted_attachment(plain: &[u8], media: &str) -> (Vec<u8>, Value) {
+    use matrix_sdk_crypto::AttachmentEncryptor;
+    use std::io::Read;
+
+    let mut cursor = std::io::Cursor::new(plain.to_vec());
+    let mut encryptor = AttachmentEncryptor::new(&mut cursor);
+    let mut encrypted = Vec::new();
+    encryptor.read_to_end(&mut encrypted).unwrap();
+    let mut file = serde_json::to_value(encryptor.finish()).unwrap();
+    file["url"] = json!(format!("mxc://synthetic.test/{media}"));
+    (encrypted, file)
+}
+
+/// GIVEN a signed-in account, a plain `m.image` and one encrypted with the
+/// SDK's attachment encryptor WHEN the page loads them, on every platform,
+/// THEN each file is downloaded once, through the authenticated media API
+/// with the access token; the core decrypts the encrypted one; the worker is
+/// given the plain JPEG both times; and each picture is kept under its own
+/// handle.
+#[test]
+fn given_image_events_then_load_image_downloads_them_with_the_access_token() {
+    use persephone_contracts::ImageView;
+
+    let server = Homeserver::signed_in();
+    let (encrypted, file) = encrypted_attachment(JPEG, "secret");
+    serve_events(
+        &server,
+        vec![
+            (
+                "plain",
+                message_event(
+                    "$plain",
+                    json!({"msgtype":"m.image","body":"cat.jpg","url":"mxc://synthetic.test/cat"}),
+                ),
+            ),
+            (
+                "secret",
+                message_event(
+                    "$secret",
+                    json!({"msgtype":"m.image","body":"x","file":file}),
+                ),
+            ),
+        ],
+    );
+    serve_media(
+        &server,
+        "download",
+        vec![
+            ("cat", JPEG.to_vec(), "image/jpeg", "inline"),
+            (
+                "secret",
+                encrypted,
+                "application/octet-stream",
+                "attachment",
+            ),
+        ],
+    );
+    let dir = TempDir::new().unwrap();
+    let worker = RecordingWorker::new();
+    let core = make_core(dir.path(), Fixed::new(Ok(()))).with_image_worker(worker.clone());
+    sign_in_and_open_room(&core, &server);
+
+    let load = |event: &str| {
+        call(
+            &core,
+            Call::LoadImage {
+                room_id: ROOM.into(),
+                event_id: event.into(),
+            },
+        )
+    };
+    let plain: ImageView = value(load("$plain"));
+    let secret: ImageView = value(load("$secret"));
+    assert_eq!((plain.width, plain.height), (16, 8));
+    assert_eq!((secret.width, secret.height), (16, 8));
+    assert_ne!(plain.handle, secret.handle);
+    assert_eq!(
+        worker.inputs(),
+        vec![JPEG.to_vec(), JPEG.to_vec()],
+        "the worker gets the plain file, decrypted by the core"
+    );
+    for media in ["cat", "secret"] {
+        assert_eq!(
+            authorizations(
+                &server,
+                &format!("/_matrix/client/v1/media/download/synthetic.test/{media}")
+            ),
+            vec![Some(format!("Bearer {TOKEN}"))],
+            "{media}"
+        );
+    }
+}
+
+/// GIVEN a joined room with a picture WHEN the page loads it, on every
+/// platform, THEN its thumbnail is downloaded once, through the
+/// authenticated media API with the access token, and given to the worker,
+/// and the answer carries the picture ID that the room list shows.
+#[test]
+fn given_a_room_picture_then_load_room_picture_downloads_it_with_the_access_token() {
+    use persephone_contracts::RoomPicture;
+
+    let server = Homeserver::signed_in();
+    server.runtime.block_on(async {
+        Mock::given(method("GET"))
+            .and(path("/_matrix/client/v3/sync"))
+            .respond_with(PictureRooms)
+            .with_priority(1)
+            .mount(&server.server)
+            .await;
+    });
+    serve_media(
+        &server,
+        "thumbnail",
+        vec![("avatar", JPEG.to_vec(), "image/jpeg", "inline")],
+    );
+    let dir = TempDir::new().unwrap();
+    let worker = RecordingWorker::new();
+    let core = make_core(dir.path(), Fixed::new(Ok(()))).with_image_worker(worker.clone());
+    sign_in(&core, &server.uri());
+    let shown = || {
+        let list: RoomList = value(call(&core, Call::RoomList {}));
+        list.rooms
+            .into_iter()
+            .find(|summary| summary.room_id == "!pic:synthetic.test")
+            .and_then(|summary| summary.picture_id)
+    };
+    wait_for("the room's picture", || shown().is_some());
+    let shown = shown().unwrap();
+
+    let picture: RoomPicture = value(call(
+        &core,
+        Call::LoadRoomPicture {
+            room_id: "!pic:synthetic.test".into(),
+        },
+    ));
+    assert_eq!(picture.picture_id, shown);
+    assert_eq!((picture.image.width, picture.image.height), (16, 8));
+    assert_eq!(worker.inputs(), vec![JPEG.to_vec()]);
+    assert_eq!(
+        authorizations(
+            &server,
+            "/_matrix/client/v1/media/thumbnail/synthetic.test/avatar"
+        ),
+        vec![Some(format!("Bearer {TOKEN}"))]
+    );
+}
+
+/// Answers the Save dialog in order, with a path or `None` for a cancel, and
+/// keeps each name it is offered.
+struct SaveTo {
+    answers: std::sync::Mutex<std::collections::VecDeque<Option<std::path::PathBuf>>>,
+    offered: std::sync::Mutex<Vec<String>>,
+}
+
+impl persephone_core::pick::ImagePicker for SaveTo {
+    fn pick(&self) -> Result<Option<std::path::PathBuf>, ErrorCode> {
+        Ok(None)
+    }
+
+    fn save_file(&self, suggested: &str) -> Result<Option<std::path::PathBuf>, ErrorCode> {
+        self.offered.lock().unwrap().push(suggested.to_owned());
+        Ok(self.answers.lock().unwrap().pop_front().flatten())
+    }
+}
+
+/// GIVEN a received `m.file`, plain and encrypted WHEN the user saves each
+/// THEN the file is downloaded through the authenticated media API with the
+/// access token, the core decrypts the encrypted one, the Save dialog is
+/// offered the file's name, and the chosen path holds the plain bytes; WHEN
+/// the user cancels the dialog THEN nothing is written and the answer is
+/// false.
+#[test]
+fn given_received_files_then_save_file_downloads_decrypts_and_writes_them() {
+    const NOTES: &[u8] = b"synthetic notes\n";
+    const SEALED: &[u8] = b"synthetic sealed notes\n";
+
+    let server = Homeserver::signed_in();
+    let (encrypted, file) = encrypted_attachment(SEALED, "sealed");
+    serve_events(
+        &server,
+        vec![
+            (
+                "notes",
+                message_event(
+                    "$notes",
+                    json!({"msgtype":"m.file","body":"notes.txt","url":"mxc://synthetic.test/notes"}),
+                ),
+            ),
+            (
+                "sealed",
+                message_event(
+                    "$sealed",
+                    json!({"msgtype":"m.file","body":"x","filename":"sealed.txt","file":file}),
+                ),
+            ),
+        ],
+    );
+    serve_media(
+        &server,
+        "download",
+        vec![
+            ("notes", NOTES.to_vec(), "text/plain", "attachment"),
+            (
+                "sealed",
+                encrypted,
+                "application/octet-stream",
+                "attachment",
+            ),
+        ],
+    );
+    let dir = TempDir::new().unwrap();
+    let saved = TempDir::new().unwrap();
+    let picker = Arc::new(SaveTo {
+        answers: std::sync::Mutex::new(
+            [
+                Some(saved.path().join("notes.txt")),
+                Some(saved.path().join("sealed.txt")),
+                None,
+            ]
+            .into(),
+        ),
+        offered: std::sync::Mutex::new(Vec::new()),
+    });
+    let core = make_core(dir.path(), Fixed::new(Ok(()))).with_picker(picker.clone());
+    sign_in_and_open_room(&core, &server);
+
+    let save = |event: &str| {
+        call(
+            &core,
+            Call::SaveFile {
+                room_id: ROOM.into(),
+                event_id: event.into(),
+            },
+        )
+    };
+    assert_eq!(save("$notes"), Outcome::Ok(Value::Bool(true)));
+    assert_eq!(fs::read(saved.path().join("notes.txt")).unwrap(), NOTES);
+    assert_eq!(save("$sealed"), Outcome::Ok(Value::Bool(true)));
+    assert_eq!(fs::read(saved.path().join("sealed.txt")).unwrap(), SEALED);
+    assert_eq!(
+        save("$notes"),
+        Outcome::Ok(Value::Bool(false)),
+        "a cancelled dialog"
+    );
+    assert_eq!(
+        *picker.offered.lock().unwrap(),
+        ["notes.txt", "sealed.txt", "notes.txt"]
+    );
+    assert_eq!(
+        fs::read_dir(saved.path()).unwrap().count(),
+        2,
+        "the cancel wrote nothing"
+    );
+    let bearer = Some(format!("Bearer {TOKEN}"));
+    assert_eq!(
+        authorizations(
+            &server,
+            "/_matrix/client/v1/media/download/synthetic.test/notes"
+        ),
+        vec![bearer.clone(), bearer.clone()],
+        "the download comes before the dialog"
+    );
+    assert_eq!(
+        authorizations(
+            &server,
+            "/_matrix/client/v1/media/download/synthetic.test/sealed"
+        ),
+        vec![bearer]
+    );
+}
+
 /// Classic sync with one joined room per room-picture case: `!pic` has a
 /// picture with a thumbnail, `!nothumb` one without, `!huge` one larger than
 /// the cap, `!garbage` one that is not an image, and `!none` no picture.
-#[cfg(windows)]
 struct PictureRooms;
 
-#[cfg(windows)]
 const PICTURE_ROOMS: [(&str, Option<&str>); 5] = [
     ("!pic:synthetic.test", Some("mxc://synthetic.test/avatar")),
     (
@@ -4932,7 +5289,6 @@ const PICTURE_ROOMS: [(&str, Option<&str>); 5] = [
     ("!none:synthetic.test", None),
 ];
 
-#[cfg(windows)]
 impl wiremock::Respond for PictureRooms {
     fn respond(&self, _: &wiremock::Request) -> ResponseTemplate {
         let mut rooms = json!({});

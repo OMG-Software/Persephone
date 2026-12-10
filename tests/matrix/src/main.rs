@@ -157,7 +157,7 @@ async fn main() -> Result<()> {
         ensure!(c.get_room(room.room_id()).is_some(), "room projection lost");
         results.push(json!({
             "server": profile.name, "reported_version": profile.version,
-            "sdk": "0.19.1", "native_sliding": "passed", "classic_after_sliding": "passed",
+            "sdk": "0.20.0", "native_sliding": "passed", "classic_after_sliding": "passed",
             "concurrent_history_and_key_query": "passed", "history_events": history_events,
             "account_device_and_own_keys_preserved": true,
             "limits": ["in-memory SDK store", "completed operations before switch", "no forced-cancellation/drain proof", "not encrypted-message interoperability"]
