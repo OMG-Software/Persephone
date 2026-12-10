@@ -2809,6 +2809,11 @@ fn given_sliding_sync_when_a_join_is_missed_then_the_counts_refresh_the_list() {
 /// `/members` lists them as joined WHEN the members and readers are listed
 /// again and again THEN the list shows them joined and is not asked for
 /// again while the counts stay the same.
+///
+/// The first round's member events mark the list missing (`session.rs`), and
+/// the SDK can run that handler after the room is listed. It asks for the
+/// next round only once the last is handled, so the count starts after a
+/// second round has been asked for.
 #[test]
 fn given_counts_that_trail_the_member_list_then_it_is_not_asked_for_again() {
     let server = Homeserver::start(
@@ -2825,6 +2830,9 @@ fn given_counts_that_trail_the_member_list_then_it_is_not_asked_for_again() {
     let core = make_core(dir.path(), Fixed::new(Ok(())));
     let _locked = LockOnDrop(&core);
     sign_in_to_room(&core, &server);
+    wait_for("a second sliding round", || {
+        server.requests_to("/_matrix/client/unstable/org.matrix.simplified_msc3575/sync") >= 2
+    });
     let contact = || {
         value::<RoomMembers>(call(
             &core,
