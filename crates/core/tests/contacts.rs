@@ -8,6 +8,10 @@
 //! loopback, used by these test clients only. The last tests check the
 //! receiving side: which incoming requests are shown.
 
+// Rust 1.99 needs more than the default 128 levels for matrix-sdk 0.20's sync
+// futures (E0275, or "queries overflow the depth limit"); 1.100 does not.
+#![recursion_limit = "256"]
+
 use matrix_sdk::{
     Client, SessionMeta, SessionTokens,
     authentication::matrix::MatrixSession,

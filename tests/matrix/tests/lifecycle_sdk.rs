@@ -1,5 +1,10 @@
 //! Real SDK calls at controlled barriers. All accounts/tokens/events are synthetic.
 //! Tracked completion never certifies global SDK shutdown or key erasure.
+
+// Rust 1.99 needs more than the default 128 levels for matrix-sdk 0.20's sync
+// futures (E0275, or "queries overflow the depth limit"); 1.100 does not.
+#![recursion_limit = "256"]
+
 #[path = "common/lifecycle_server.rs"]
 mod lifecycle_server;
 
