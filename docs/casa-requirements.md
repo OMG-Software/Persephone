@@ -178,8 +178,9 @@ test function or test title in that file.
 ## Gaps
 
 These gaps were recorded when this document was first written, on 21 December
-2026. Under rule 4 they come before feature work. Some need an upstream change
-or an owner decision. Each entry says what closes it. Do not delete an entry
+2026. Under rule 4 they come before feature work. The owner confirmed this on
+21 December 2026: the recorded gaps are not exempt, and they come first. Some
+need an upstream change or an owner decision. Each entry says what closes it. Do not delete an entry
 when it closes: mark it closed, with the date and the evidence.
 
 | ID | Requirements | Gap | What closes it |
@@ -304,3 +305,4 @@ adopted it; that is an owner decision.
 | Date | Change |
 | --- | --- |
 | 21 December 2026 | First version: the 48 CASA 2.1.1 requirements with statuses and evidence, four gaps (G1 to G4), the existing switches and the code-area map. |
+| 21 December 2026 | The owner confirmed that the recorded gaps come before feature work. |
