@@ -27,19 +27,23 @@ minimum: the App Defense Alliance CASA specification 2.1.1, on OWASP ASVS
 4.0.3. Its [rules for every change](docs/casa-requirements.md#rules-for-every-change)
 apply to every change, not only to changes labelled "security". In short:
 
-1. All work meets or exceeds CASA. Features, refactors, dependency updates,
-   build and CI changes and documentation can all weaken a control.
+1. All work meets or exceeds CASA: a change adds no gap and erodes nothing.
+   Features, refactors, dependency updates, build and CI changes and
+   documentation can all weaken a control.
 2. You are responsible for the pull request that you raise, also when an
    agent prepares it for you. Before you open it, check the change against
    the CASA document. In the pull request, name each requirement that the
-   change touches and say how it still holds, or say why it touches none.
+   change touches by its CASA ID, and say how it still holds, or say why it
+   touches none.
 3. Do not erode the minimum: no lower status, no weaker or removed evidence,
    no wider or untrue "Not applicable" reason, no new switch, build feature or
    environment variable that turns a control off or loosens it, and no looser
    project rule beyond CASA. If the work needs one of these, ask the owner
    before you raise the pull request.
 4. A failure against CASA blocks the change, whatever its severity. Record a
-   new gap in the CASA document and fix it before feature work.
+   new gap in the CASA document. While any gap is open, feature work waits;
+   a change that closes a gap, and any other change that is not feature work
+   and erodes nothing, can go ahead.
 
 ## Make a change
 
@@ -72,8 +76,9 @@ defence. The reviewer:
   [code-area map](docs/casa-requirements.md#code-areas-and-the-requirements-they-touch);
 * checks that the evidence named for each touched requirement still exists
   and still passes;
-* refuses any erosion that the owner has not approved; and
-* blocks the change on any failure against CASA, whatever its severity.
+* refuses any erosion that the owner has not approved;
+* blocks the change on any failure against CASA, whatever its severity; and
+* holds back feature work while a gap in the CASA document is open.
 
 The required CI checks must pass before a pull request merges
 ([ADR-0051](docs/adr/0051-tier-ci-by-event-and-run-the-full-matrix-in-the-merge-queue.md)).

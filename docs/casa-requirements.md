@@ -23,13 +23,16 @@ These rules apply to every agent and contributor and to every kind of change:
 features, fixes, refactors, dependency updates, build and CI changes, and
 documentation. A change does not need a "security" label to weaken a control.
 
-1. **All work meets or exceeds CASA.** No change may leave Persephone below
-   the minimum in this document.
+1. **All work meets or exceeds CASA.** A change meets the minimum when it
+   adds no gap and erodes nothing (rule 3). The open entries in
+   [Gaps](#gaps) record how far Persephone is below the minimum. They are
+   work to close, not room for another gap.
 2. **The author of a pull request is responsible for it.** This includes an
    agent that prepares a pull request for its human. Before opening the pull
    request, the author checks the change against this document. The pull
-   request names each requirement that the change touches and says how each
-   still holds, or says why the change touches none. A reviewer's check is a
+   request names each requirement that the change touches by its CASA ID
+   (with its ASVS reference where it has one) and says how each still holds,
+   or says why the change touches none. A reviewer's check is a
    second line of defence, not a substitute for the author's. A pull request
    that does not name its requirements is sent back.
 3. **No erosion.** A change must not:
@@ -46,7 +49,10 @@ documentation. A change does not need a "security" label to weaken a control.
    If the work cannot be done without one of these, stop and ask the owner
    before you raise the pull request.
 4. **A failure against CASA blocks the change, whatever its severity.** Record
-   a newly found gap in [Gaps](#gaps). Fix it before feature work continues.
+   a newly found gap in [Gaps](#gaps). While any gap is open, feature work
+   (a change that adds or extends what the app does) waits. A change that
+   closes a gap, and any other change that is not feature work and erodes
+   nothing, can go ahead.
 
 When a change affects a requirement, update its entry here in the same pull
 request: the evidence names, the status reason and, if it changes, the
@@ -93,7 +99,7 @@ test function or test title in that file.
 | 1.1.1 (V2.2.1) | Sign-in resists brute force. | Met | The homeserver checks the account password and applies its own limits. The only secret that Persephone checks is the optional profile passphrase (ADR-0006, ADR-0050). The core allows 5 entries per unlock, and the wait doubles after each wrong entry. `crates/core/src/passphrase.rs` `given_wrong_entries_then_the_wait_doubles`; `crates/core/tests/session.rs` `given_wrong_passphrases_at_unlock_then_the_session_is_rejected_until_a_right_one`. |
 | 1.1.2 (V2.3.1) | Initial passwords and activation codes that the system issues are random, short-lived and not permanent. | Not applicable | Persephone issues no initial passwords or activation codes. The homeserver issues registration tokens and codes. It applies if Persephone starts to generate such a code. |
 | 1.1.3 (V2.4.1) | Stored passwords resist offline attack. | Met | Persephone stores no account password. The core takes it in its own window and holds it in `Zeroizing` memory (`crates/core/src/credentials.rs`). `crates/core/tests/account.rs` `given_valid_credentials_then_rooms_and_history_come_from_the_homeserver_and_survive_a_restart` finds neither the password nor the token in any profile file. The profile passphrase is never stored: Argon2id derives the key that seals the store key. `crates/core/src/passphrase.rs` `given_a_sealed_key_then_only_its_passphrase_opens_it`, `given_parameter_sets_then_only_bounded_ones_are_accepted`. |
-| 1.2.1 (V2.5.4) | No default or shared credentials on exposed interfaces. | By design | Persephone has no built-in accounts and no listening network service. Its only listener is the one-request OAuth redirect on `127.0.0.1` (`crates/core/src/oauth_login.rs`). Harness credentials exist only in builds with the `dev-disposable-servers` feature, and only from files under `.local`: `crates/core/src/credentials.rs` `given_a_bad_profile_password_then_the_dev_source_refuses_it`. |
+| 1.2.1 (V2.5.4) | No default or shared credentials on exposed interfaces. | By design | Persephone has no built-in accounts and no listening network service. Its only listener is the one-request OAuth redirect on `127.0.0.1` (`crates/core/src/oauth_login.rs`). Harness credentials exist only in builds with the `dev-disposable-servers` feature, which release builds do not use (S1, S2). `crates/core/src/credentials.rs` `given_a_bad_profile_password_then_the_dev_source_refuses_it`, `given_a_recovery_file_outside_local_then_the_dev_source_refuses_it`. |
 | 1.3.1 (V2.7.2) | Out-of-band codes and reset links expire. | Not applicable | Persephone does not generate or check out-of-band codes. The homeserver sends and checks email and phone codes (ADR-0020); the core only passes on the code that the user types (`crates/core/tests/account_settings.rs` `given_a_phone_number_then_its_code_and_the_password_are_asked_in_the_core`). Device verification is the SDK's emoji comparison (ADR-0002), not a code that Persephone issues. It applies if Persephone starts to generate or check such a code. |
 | 1.3.2 (V2.7.3) | An out-of-band code works only once. | Not applicable | Same reason as 1.3.1. |
 | 1.3.3 (V2.7.6) | Out-of-band codes come from a secure random source. | Not applicable | Same reason as 1.3.1. |
@@ -104,9 +110,9 @@ test function or test title in that file.
 | CASA (ASVS) | Requirement | Status | How Persephone meets it, and evidence |
 | --- | --- | --- | --- |
 | 2.1.1 (V3.1.1) | Passwords and session tokens are never put in URLs. | Gap | Met for the homeserver: the SDK sends the access token in the `Authorization` header, and passwords go only in request bodies. Not met for calls: the LiveKit signalling protocol puts the SFU token in the WebSocket URL query. See [G2](#gaps). The OAuth redirect carries an authorization code in its query, as RFC 8252 requires; that code is single-use with PKCE and is not a session token. |
-| 2.2.1 (V3.3.1) | Users can sign out, and sign-out ends the session at the server. | Met | Sign out asks the homeserver to revoke the session, deletes the store key and wipes the profile. If revocation fails, the profile is still wiped and the user is warned. `crates/core/tests/account.rs` `given_sign_out_then_the_session_is_revoked_and_the_profile_is_wiped`, `given_the_server_cannot_revoke_then_sign_out_still_wipes_and_warns`; `crates/core/tests/store.rs` `given_an_interrupted_or_unrevoked_sign_out_then_opening_wipes_and_reports_it`. Live runs: [sign-out evidence](evidence/sign-out.md). |
+| 2.2.1 (V3.3.1) | Users can sign out, and sign-out ends the session at the server. | Met | Sign out asks the homeserver to revoke the session and deletes the store key at once, so the encrypted stores can no longer be read. The store files themselves are deleted at the next start. If revocation fails, the profile is still wiped and the user is warned. `crates/core/tests/account.rs` `given_sign_out_then_the_session_is_revoked_and_the_profile_is_wiped`, `given_the_server_cannot_revoke_then_sign_out_still_wipes_and_warns`; `crates/core/tests/store.rs` `given_an_interrupted_or_unrevoked_sign_out_then_opening_wipes_and_reports_it`. Live runs: [sign-out evidence](evidence/sign-out.md). |
 | 2.2.2 (V3.3.3) | After a password change, the user can end other sessions. | Met | The password change offers to sign out the account's other sessions, and the homeserver does it. `crates/core/tests/account_settings.rs` `given_the_passwords_then_the_password_changes_and_other_sessions_stay`, `given_a_mismatch_then_the_core_asks_again_and_signs_out_others`. Persephone has no password-reset flow. |
-| 2.2.3 (V3.3.4 as cited) | Stateless tokens that cannot be revoked expire within 24 hours. | Not applicable | Persephone issues no tokens. The homeserver and the OAuth provider issue and expire them. It applies if Persephone issues a token. The test guide cites V3.3.4, which covers viewing active sessions; the citation does not match. |
+| 2.2.3 (none; guide cites V3.3.4) | Stateless tokens that cannot be revoked expire within 24 hours. | Not applicable | Persephone issues no tokens. The homeserver and the OAuth provider issue and expire them. It applies if Persephone issues a token. The test guide cites V3.3.4, but V3.3.4 is about viewing and ending active sessions, and no ASVS 4.0.3 requirement matches this one. Check a change against the CASA requirement itself. |
 | 2.3.1 (V3.4.1) | Session cookies have the `Secure` attribute. | Not applicable | Persephone uses no cookies. The core's HTTP client has no cookie store (`reqwest` without its cookie feature, `crates/core/Cargo.toml`), and the page holds no token (ADR-0004). It applies if a cookie store is turned on or a session reaches the page. |
 | 2.3.2 (V3.4.2) | Session cookies have the `HttpOnly` attribute. | Not applicable | Same reason as 2.3.1. |
 | 2.3.3 (V3.5.2) | Per-sign-in session tokens, not static API keys. | By design | Each sign-in creates a new Matrix device session and token. Call tokens come from the homeserver for each call (ADR-0056). No source file or build holds a static API key. |
@@ -144,7 +150,7 @@ test function or test title in that file.
 | 5.1.2 (V5.1.5) | Redirects go only to allowlisted places, or the user is warned. | Met | The HTTP client follows no redirects (`crates/core/src/homeserver.rs`). A link opens only after the core's own window shows its plain address, and only `http` and `https` links without credentials are accepted (ADR-0024). `crates/core/src/links.rs` `given_each_answer_then_a_link_opens_only_after_yes`, `given_links_then_only_plain_web_links_are_accepted`, `given_disguised_links_then_the_question_shows_their_plain_form`. The user can turn the question off; see [S3](#switches-that-loosen-a-control). |
 | 5.1.3 (V5.2.4) | No `eval()` or dynamic code execution. | Met | The CSP has no `unsafe-eval` or `unsafe-inline`. `src-tauri/tests/ipc.rs` `given_shell_config_then_security_settings_are_restrictive`. The only other code that runs is the bundled decoder module, inside the WebAssembly sandbox with an import allowlist: `crates/media-sandbox/tests/sandbox.rs` `given_wasi_or_unknown_imports_then_module_is_refused_before_instantiation`. |
 | 5.1.4 (V5.2.5) | No template injection. | By design | Svelte compiles its templates at build time, and received data is bound only as text. Markdown becomes a bounded tree, never HTML (ADR-0075). `crates/core/src/markdown.rs` `given_html_then_it_stays_text`; `frontend/tests/bridge.test.mjs` 'no source uses raw HTML insertion'. |
-| 5.1.5 (V5.2.6) | No server-side request forgery. | Met | The core connects only to the homeserver and to addresses that it advertises, after checks: discovery accepts only `https` homeservers, and SFU addresses must be `wss://` and bounded. Message content never starts a request, and there are no link previews. `crates/core/src/discovery.rs` `given_well_known_bodies_then_only_valid_https_homeservers_are_named`; `crates/core/src/calls/sfu.rs` `given_unsafe_sfu_url_then_refused`, `given_http_service_then_refused_without_request`. |
+| 5.1.5 (V5.2.6) | No server-side request forgery. | Met | The core connects to the homeserver and to addresses that it advertises, after checks: discovery accepts only `https` homeservers, and SFU addresses must be `wss://` and bounded. One destination comes from other users: a call member's `foci_preferred` can name another SFU service that the homeserver did not advertise (ADR-0054). The core posts a call-token request to it only after the user agrees in the core's own window, which names the host. The URL must be `https://`, the host must be a public-looking DNS name (no IP literal, `localhost`, single label, `.local`, `.home.arpa` or `.internal`), no redirect is followed, and at most 3 such services are used for each call. A public name that resolves to a private address is not stopped (recorded in ADR-0054). Message content never starts a request, and there are no link previews. `crates/core/src/discovery.rs` `given_well_known_bodies_then_only_valid_https_homeservers_are_named`; `crates/core/src/calls/sfu.rs` `given_unsafe_sfu_url_then_refused`, `given_http_service_then_refused_without_request`; `crates/core/src/calls/other_sfu.rs` `given_ip_literal_hosts_then_they_are_never_another_sfu`, `given_local_host_names_then_they_are_never_another_sfu`, `given_hosts_then_each_is_asked_once_and_the_answer_decides`. |
 | 5.1.6 (V5.3.10) | Safe XML handling. | Not applicable | Persephone parses no XML. No Persephone crate depends on an XML parser, and the decoder accepts only PNG and JPEG. It applies if Persephone parses XML or SVG from any source. |
 | 5.1.7 (V5.3.3) | Context-aware output encoding prevents cross-site scripting. | Met | Received content is shown as inert text; no source inserts raw HTML; the CSP blocks inline scripts. `frontend/tests/render.test.mjs` 'hostile sender names and message bodies render as inert text'; `frontend/tests/bridge.test.mjs` 'no source uses raw HTML insertion'; `crates/core/src/markdown.rs` `given_html_images_and_bad_links_then_none_reach_the_formatted_body`; `src-tauri/tests/ipc.rs` `given_shell_config_then_security_settings_are_restrictive`. |
 | 5.1.8 (V5.3.4) | No database injection. | By design | Persephone writes no SQL. The SDK's SQLite stores use bound parameters, and Persephone's own records go through the SDK's key-value API (`crates/core/src/personal.rs`). Evidence is a source search: no SQL text in `crates/core/src`. |
@@ -161,7 +167,7 @@ test function or test title in that file.
 | 6.3.1 (V14.5.2) | The Origin header is not used for authentication or access decisions. | By design | The core decides from the request alone and treats every UI frame as untrusted. Tauri's origin check is an extra filter of the web view runtime, not a header from a remote client. Persephone has no CORS policy. `crates/core-protocol/src/lib.rs` `given_unknown_command_field_or_kind_then_receive_refuses`. |
 | 6.4.1 (V10.3.3) | No subdomain takeover. | Owner | The app has no domain. The project page is on `omg-software.github.io` with no custom domain (no `CNAME` in `site/` or `.github/workflows/pages.yml`). The owner keeps the GitHub organisation name and any future DNS records. |
 | 6.5.1 (V7.1.1) | Logs hold no credentials or payment data. | Gap | The diagnostic log is off at every start and needs the user's confirmation (ADR-0058). Persephone's own records hold metadata only, and every line passes a secret filter. The filter is best-effort for free text from libraries, so it is not shown that no credential can reach the file. `crates/core/src/diagnostics.rs` `given_new_log_then_it_is_off`, `given_secrets_when_recorded_then_file_has_none`; `crates/core/src/diagnostics/redact.rs` `given_credentials_in_text_then_replaced`. See [G4](#gaps). |
-| 6.6.1 (V8.2.3) | Sign-out clears confidential data from client storage. | Met | Sign out deletes the store key first and then the profile files. The page keeps nothing in web storage. `crates/core/tests/account.rs` `given_sign_out_then_the_session_is_revoked_and_the_profile_is_wiped`; `crates/core/tests/store.rs` `given_a_signed_out_profile_then_opening_wipes_it_and_starts_fresh`. See [E5](#evidence-to-strengthen). |
+| 6.6.1 (V8.2.3) | Sign-out clears confidential data from client storage. | Met | Sign out deletes the store key at once, so the encrypted stores can no longer be read; the next start deletes the store files. The page keeps nothing in web storage. `crates/core/tests/account.rs` `given_sign_out_then_the_session_is_revoked_and_the_profile_is_wiped`; `crates/core/tests/store.rs` `given_a_signed_out_profile_then_opening_wipes_it_and_starts_fresh`. See [E5](#evidence-to-strengthen). |
 | 6.7.1 (V6.4.1) | Tokens, keys and other secrets are stored securely. | Met | Tokens and keys are in the SDK's encrypted stores. The OS vault (DPAPI, Keychain or Secret Service) wraps the store key, and the optional passphrase seals it again. The page holds no secret (ADR-0004). `crates/core/tests/store.rs` `given_dpapi_then_no_profile_file_holds_the_raw_key_or_the_marker`; `tests/storage/tests/encrypted_stores.rs` `encrypted_olm_account_pickle_is_absent_from_database_and_sidecars`. Release signing secrets are in the `release` environment only: `tests/tools/test_workflows.py` `test_a_secret_next_to_dependency_code`. |
 
 ### Summary
@@ -179,7 +185,8 @@ test function or test title in that file.
 
 These gaps were recorded when this document was first written, on 21 December
 2026. Under rule 4 they come before feature work. The owner confirmed this on
-21 December 2026: the recorded gaps are not exempt, and they come first. Some
+21 December 2026: the recorded gaps are not exempt, and feature work waits
+until they are closed. Other changes that erode nothing can go ahead. Some
 need an upstream change or an owner decision. Each entry says what closes it. Do not delete an entry
 when it closes: mark it closed, with the date and the evidence.
 
@@ -192,9 +199,9 @@ when it closes: mark it closed, with the date and the evidence.
 
 ## Evidence to strengthen
 
-These requirements are met, but their evidence is weaker than it should be.
-They are not gaps. Do not make them weaker; add the missing test when you work
-in the area.
+These entries name evidence that is weaker than it should be. They do not
+change any status; the requirement tables give each status. Do not make this
+evidence weaker, and add the missing test when you work in the area.
 
 | ID | Requirements | Missing evidence |
 | --- | --- | --- |
@@ -215,7 +222,7 @@ looser. Add any that you find.
 | ID | Switch | What it loosens | Limit |
 | --- | --- | --- | --- |
 | S1 | Cargo feature `dev-disposable-servers` (`crates/core`, `crates/call-worker`, `crates/call-protocol`; it turns on `dev-private-network` in `crates/media-broker`) | Accepts plain `http` and `ws` on loopback addresses for disposable servers, and enables S2. | Off by default. Release builds use no features. Never ship or distribute a build with it ([development guide](development.md#signing-the-app-in-to-a-disposable-server)). |
-| S2 | `PERSEPHONE_DEV_PROFILE`, `PERSEPHONE_DEV_RECOVERY_FILE`, `PERSEPHONE_DEV_PASSPHRASE_FILE`, `PERSEPHONE_DEV_IDENTITY_ANSWER_FILE`, `PERSEPHONE_DEV_PICK_FILE` | Answer the core's native prompts from files. | Read only in S1 builds; the files must be under `.local`. The core prints `DEVELOPMENT BUILD`. |
+| S2 | `PERSEPHONE_DEV_PROFILE`, `PERSEPHONE_DEV_RECOVERY_FILE`, `PERSEPHONE_DEV_PASSPHRASE_FILE`, `PERSEPHONE_DEV_IDENTITY_ANSWER_FILE`, `PERSEPHONE_DEV_PICK_FILE` | Answer the core's native prompts from files. | Read only in S1 builds. The recovery, passphrase, identity-answer and pick files must be under `.local`. The harness profile named by `PERSEPHONE_DEV_PROFILE` can be at any path; its size is bounded, and its entries answer only for the matching homeserver host. The core prints `DEVELOPMENT BUILD`. |
 | S3 | User setting: ask before opening a link | Off means links open without the core's question (ADR-0024). | On by default. Links still pass the same checks and open at most once a second (`crates/core/src/links.rs` `given_the_question_off_then_links_open_at_most_once_a_second`). |
 | S4 | User setting: capture protection (Windows) | Off lets screen capture include the main window (ADR-0045). | On by default, per account. |
 | S5 | User setting: names in desktop notifications | Shows sender and room names in the OS notification (ADR-0022). | Off by default. Message text is never shown. |
@@ -294,7 +301,8 @@ endorsed them. Those summaries are available under CC BY-SA 4.0.
 The ASVS references are to
 [OWASP ASVS 4.0.3](https://github.com/OWASP/ASVS/tree/v4.0.3), © The OWASP
 Foundation, licensed under CC BY-SA 3.0. CASA 3.2.1, 3.2.2, 4.1.3 and 6.1.1
-cite no ASVS requirement.
+cite no ASVS requirement. The test guide cites V3.3.4 for CASA 2.2.3, which
+does not match it.
 
 The sources were checked on 21 December 2026. The working group also
 publishes a desktop profile (DASA, from release 2.2.0). This project has not
@@ -307,3 +315,4 @@ adopted it; that is an owner decision.
 | 21 December 2026 | First version: the 48 CASA 2.1.1 requirements with statuses and evidence, four gaps (G1 to G4), the existing switches and the code-area map. |
 | 21 December 2026 | The owner confirmed that the recorded gaps come before feature work. |
 | 21 December 2026 | 6.1.1 and G3 record the open critical Vite advisory that Dependabot reports. |
+| 21 December 2026 | Review fixes: rules 1 and 4 state the baseline (no new gap; feature work waits while gaps are open); 2.2.3's ASVS mismatch; sign-out deletes the store files at the next start; 5.1.5 covers member-named SFU services; the harness profile path in 1.2.1 and S2; the evidence-section introduction. |
