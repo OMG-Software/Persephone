@@ -1,6 +1,6 @@
 # Security policy
 
-Last updated: 1 November 2026
+Last updated: 21 December 2026
 
 Persephone is in early development. Its security gates are still open, and it
 is not ready for high-risk use. We still want to hear about every security
@@ -26,6 +26,13 @@ local-search disclosure, ignored-user filtering, room preferences, and the
 navigation and inspection tools are part of the app's security scope. See
 [Room tools](docs/room-tools.md) for their data boundaries and current
 verification status. These features do not close the production security gates.
+
+## Security minimum
+
+Every change to Persephone must meet or exceed the App Defense Alliance CASA
+specification 2.1.1. [CASA security minimum](docs/casa-requirements.md)
+lists each requirement, how Persephone meets it, and the open gaps. Meeting
+CASA does not close the production security gates.
 
 ## What to include
 

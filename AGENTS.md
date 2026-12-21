@@ -17,6 +17,13 @@
 - Use UTF-8, LF, and a final newline. Follow `.editorconfig`. Keep generated files separate from their source.
 - Use clear, short sentences, active voice, and consistent technical terms. Follow ASD-STE100 principles without changing technical meaning. End user-facing answers with a confidence score from 0 to 100%.
 
+## Security minimum (CASA)
+
+- `docs/casa-requirements.md` sets the security minimum: the App Defense Alliance CASA specification 2.1.1, on OWASP ASVS 4.0.3. All work meets or exceeds it. This applies to every agent and contributor and to every kind of change: features, fixes, refactors, dependency updates, build and CI changes, and documentation. Meeting CASA does not close the project's security gates.
+- The author of a pull request is responsible for its CASA check, also when an agent prepares the pull request for its human. Before you open it, check the change against the CASA document. In the pull request, name each requirement that the change touches and say how it still holds, or say why it touches none. A reviewer's check is a second line of defence, not a substitute. A pull request that does not name its requirements is sent back.
+- Do not erode the minimum. Do not lower a requirement's status, remove or weaken the code or test named as its evidence, widen a "Not applicable" reason or add a surface that makes it untrue, add a switch, build feature or environment variable that turns a control off or loosens it, or loosen a rule in this file or a child `AGENTS.md` that goes beyond CASA. If the work cannot be done without one of these, stop and ask the owner before you raise the pull request.
+- A failure against CASA blocks the change, whatever its severity. Record a newly found gap in the CASA document's gap list, and fix it before feature work. When a change affects a requirement, update its entry in the same pull request.
+
 ## Architecture and security constraints
 
 - Keep sessions, SDK clients, keys, tokens, stores, and media-broker authority in `crates/core`. Keep `src-tauri` and the web view keyless, as required by ADR-0004.
@@ -70,21 +77,22 @@ Run these commands from the repository root. Use the committed root `Cargo.lock`
 
 - Delegate well-bounded or repetitive reading, tracing, implementation, and checks when useful. Use the least expensive capable worker available. Parallelize independent work only.
 - Give each worker a clear scope, current baseline, authoritative requirements, edit ownership, expected output, and required verification. Preserve meaningful progress where supported.
-- Keep requirements, architecture, security, privacy, concurrency, compatibility, migrations, and data-integrity decisions with the lead agent.
+- Keep requirements, architecture, security, privacy, concurrency, compatibility, migrations, and data-integrity decisions with the lead agent. The lead agent does the CASA check for delegated work; a worker report does not replace it.
 - Treat worker reports as claims. Inspect material results, verify important assumptions, confirm checks completed, and review high-risk changes directly. Check parallel edits for conflicts.
 - Prefer authoritative requirements, direct result inspection, completed command results, reports, targeted tests, then worker summaries. Resolve disagreements between requirements, tests, and implementation.
 
 ## Pull requests
 
-Keep descriptions brief. Explain the problem, resulting behavior, reason, and actual validation. Use these headings:
+Keep descriptions brief. Explain the problem, resulting behavior, reason, CASA requirements touched, and actual validation. Use `.github/pull_request_template.md`, which has these headings and the author's CASA checkbox:
 
 ```markdown
 ## Summary
 ## What changed
 ## Why it changed
+## CASA requirements this touches
 ## Tests
 ### Updated
 ### New
 ```
 
-Use `None` where no tests changed. Distinguish changed tests from checks actually run. Do not claim completion until the requested work and relevant verification are complete.
+Use `None` where no tests changed. Tick the author's checkbox only after the CASA check is done. Distinguish changed tests from checks actually run. Do not claim completion until the requested work and relevant verification are complete.
