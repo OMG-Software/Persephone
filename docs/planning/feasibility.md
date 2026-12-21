@@ -62,10 +62,12 @@ Minimum supported OS/CPU versions remain undecided until packaged tests exist.
   feature selection. SDK defaults include automatic room-key forwarding; the
   Matrix integration test disables defaults. Product key-sharing policy remains a reviewed
   decision rather than an inherited feature default.
-* Continue evaluating **Svelte 5.57.2 / Vite 8.3.4 / TypeScript 6.0.3**. The newest
+* Continue evaluating **Svelte 5.57.2 / Vite 8.3.7 / TypeScript 6.0.3**. The newest
   TypeScript 7 was excluded because the checked `svelte-check` peer range accepts
   TypeScript 5/6. Locks record exact dependencies; no frontend security approval
-  follows from SSR escaping alone.
+  follows from SSR escaping alone. Vite moved from 8.3.4 to 8.3.7 on
+  21 December 2026 to fix CVE-2026-140097 (a development-server flaw); the
+  [frontend evidence](../evidence/frontend.md) records the earlier 8.3.4 probe.
 * Keep worker pixels in bounded binary frames and reserve bytes before body
   allocation. Prototype payload ceilings total 200 MiB within a 256 MiB
   admission ceiling, leaving 56 MiB unadmitted headroom.
