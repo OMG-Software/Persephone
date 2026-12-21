@@ -192,6 +192,8 @@ for prerequisites, output paths and the component layout.
 - [Documentation index](docs/README.md): plans, decisions, evidence and research
 - [Architecture decision records](docs/adr/index.md)
 - [Security policy](SECURITY.md) and [privacy notice](PRIVACY.md)
+- [CASA security minimum](docs/casa-requirements.md): the minimum that every change meets
+- [Contributing](CONTRIBUTING.md): how to make a change, raise a pull request and review one
 
 ## License
 
