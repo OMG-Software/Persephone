@@ -54,6 +54,9 @@ SAVE_GUARD = re.compile(r"github\.ref == 'refs/heads/main' && steps\.[A-Za-z0-9_
 NOT_TAG = "${{ !(github.event_name == 'push' && github.ref_type == 'tag') }}"
 # The whole `if` of a SONAR_TOKEN job: every event but a fork pull request.
 FORK_GUARD = "github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository"
+# Runs that Dependabot starts get only Dependabot secrets, so a SONAR_TOKEN job
+# skips them as well as fork pull requests.
+SONAR_GUARD = f"github.actor != 'dependabot[bot]' && ({FORK_GUARD})"
 PINNED = re.compile(r"[^@\s]+@[0-9a-f]{40}")
 # Commands that run dependency code (build scripts, package scripts) or fetch
 # packages. None may run in a job that holds a secret.
@@ -208,7 +211,8 @@ def cache_problems(name, workflow):
 def secret_problems(name, workflow):
     """A job that holds a secret runs no dependency code and restores no
     cache, because any step can read the job's secrets from the runner's
-    memory. A SONAR_TOKEN job skips fork pull requests. Every action is
+    memory. A SONAR_TOKEN job skips fork pull requests and runs that
+    Dependabot starts. Every action is
     pinned to a full commit SHA."""
     problems = []
     # A job inherits the workflow's env, and any secret in it.
@@ -228,8 +232,8 @@ def secret_problems(name, workflow):
                 problems.append(f"{label} runs a build or package command")
             if step.get("uses", "").startswith(CACHE_ACTIONS):
                 problems.append(f"{label} restores a cache")
-        if "SONAR_TOKEN" in secrets and job.get("if") != FORK_GUARD:
-            problems.append(f"{name}: job {job_id} holds SONAR_TOKEN without the fork guard")
+        if "SONAR_TOKEN" in secrets and job.get("if") != SONAR_GUARD:
+            problems.append(f"{name}: job {job_id} holds SONAR_TOKEN without the fork and Dependabot guard")
     return problems
 
 
@@ -446,7 +450,7 @@ class RulesReject(unittest.TestCase):
         THEN it reports the build, although the job itself names no secret."""
         workflow = self.workflow(
             env={"SONAR_TOKEN": "${{ secrets.SONAR_TOKEN }}"},
-            jobs={"coverage": {"if": FORK_GUARD, "steps": [{"name": "build", "run": "cargo build"}]}},
+            jobs={"coverage": {"if": SONAR_GUARD, "steps": [{"name": "build", "run": "cargo build"}]}},
         )
         problems = secret_problems("sonar.yml", workflow)
         self.assertEqual(len(problems), 1, problems)
@@ -455,11 +459,19 @@ class RulesReject(unittest.TestCase):
     def test_an_inverted_fork_guard(self):
         """GIVEN a SONAR_TOKEN job whose `if` contains the repository test but admits every pull request
         WHEN the secret rule runs
-        THEN it reports the missing fork guard."""
+        THEN it reports the missing guard."""
         guard = "github.event_name == 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository"
         job = {"if": guard, "steps": [{"name": "scan", "env": {"SONAR_TOKEN": "${{ secrets.SONAR_TOKEN }}"}}]}
         problems = secret_problems("sonar.yml", self.workflow(jobs={"sonarqube": job}))
-        self.assertEqual(problems, ["sonar.yml: job sonarqube holds SONAR_TOKEN without the fork guard"])
+        self.assertEqual(problems, ["sonar.yml: job sonarqube holds SONAR_TOKEN without the fork and Dependabot guard"])
+
+    def test_a_fork_guard_that_admits_dependabot(self):
+        """GIVEN a SONAR_TOKEN job whose `if` is the fork guard alone
+        WHEN the secret rule runs
+        THEN it reports the missing guard, because a run that Dependabot starts gets no SONAR_TOKEN."""
+        job = {"if": FORK_GUARD, "steps": [{"name": "scan", "env": {"SONAR_TOKEN": "${{ secrets.SONAR_TOKEN }}"}}]}
+        problems = secret_problems("sonar.yml", self.workflow(jobs={"sonarqube": job}))
+        self.assertEqual(problems, ["sonar.yml: job sonarqube holds SONAR_TOKEN without the fork and Dependabot guard"])
 
 
 if __name__ == "__main__":
