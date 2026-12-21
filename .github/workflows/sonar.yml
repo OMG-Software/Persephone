@@ -15,7 +15,13 @@
 #   any step can read the job's secrets from the runner's memory.
 # The analysis settings are in sonar-project.properties at the repository
 # root. Pull requests from forks get no SONAR_TOKEN, so both jobs are skipped
-# for them. The project must use CI-based analysis: Automatic Analysis is
+# for them. Runs that Dependabot starts get only Dependabot secrets, which do
+# not include SONAR_TOKEN, so the sonarqube job is skipped for them too.
+# coverage holds no secret and still runs, so those pull requests keep the
+# Linux live test results. A re-run keeps the first run's actor and secrets,
+# so re-running does not help; a push to the branch by a maintainer makes that
+# maintainer the actor, and the scan runs.
+# The project must use CI-based analysis: Automatic Analysis is
 # turned off in SonarQube Cloud. Actions are pinned to full commit SHAs; the
 # tag each was taken from is noted alongside.
 name: SonarQube
@@ -157,7 +163,7 @@ jobs:
   sonarqube:
     name: SonarQube
     needs: coverage
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    if: github.actor != 'dependabot[bot]' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
