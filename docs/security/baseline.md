@@ -174,10 +174,10 @@ results are in [binary checks](../evidence/binary-checks.md).
 
 | ID | Component | Requirement | Status | Evidence | How to verify | Affected by |
 | --- | --- | --- | --- | --- | --- | --- |
-| DASA-2.1.1 | Windows programs | ASLR and DEP. | PASS | Artifact check of the MSI: `DYNAMICBASE` and `NXCOMPAT` in all five programs. | Artifact check; it runs in the `windows-build` job. | Linker flags, `Cargo.toml` profiles, Rust version, new programs |
+| DASA-2.1.1 | Windows programs | ASLR and DEP. | UNKNOWN | Missing: an inspection of the NSIS installer's programs. Found so far: Artifact check of the MSI: `DYNAMICBASE` and `NXCOMPAT` in all five programs. | Artifact check; it runs in the `windows-build` job. | Linker flags, `Cargo.toml` profiles, Rust version, new programs |
 | DASA-2.1.2 | Windows programs | Control Flow Guard. | FAIL | Artifact check: no program has the `GUARD_CF` flag or a guard function table. The toolchain is Rust's MSVC target with Microsoft's linker, which supports it; nothing sets `-C control-flow-guard` ([G7](#gaps)). Other limits on injected code are listed in DASA-1.5.2. | Artifact check. | As DASA-2.1.1; `third_party/`, libwebrtc |
-| DASA-2.1.3 | Windows programs | High-entropy ASLR. | PASS | Artifact check: `HIGHENTROPYVA` in all five programs. | Artifact check. | As DASA-2.1.1 |
-| DASA-2.1.4 | Windows programs | SafeSEH, or 64-bit only. | PASS | Artifact check: all five programs are x64. | Artifact check. | A 32-bit target |
+| DASA-2.1.3 | Windows programs | High-entropy ASLR. | UNKNOWN | Missing: an inspection of the NSIS installer's programs. Found so far: Artifact check: `HIGHENTROPYVA` in all five programs. | Artifact check. | As DASA-2.1.1 |
+| DASA-2.1.4 | Windows programs | SafeSEH, or 64-bit only. | UNKNOWN | Missing: an inspection of the NSIS installer's programs. Found so far: Artifact check: all five programs are x64. | Artifact check. | A 32-bit target |
 | DASA-2.2.1 | Windows programs | Valid Authenticode signature from a trusted root, with a timestamp. | FAIL | The certificate table is empty in all five published programs. A tag run would sign them, but the workflow also accepts a self-signed certificate ([G6](#gaps)). | `signtool verify /pa /v`; the `windows-verify` job. | `.github/workflows/release.yml`, `tools/sign_windows.ps1`, the certificate |
 | DASA-2.3.1 | Core, media broker | Windows IPC objects have explicit access rules. | UNKNOWN | The pipes are private to the core and its children. The code gives some no explicit security descriptor (`crates/media-broker/src/windows.rs`), and Rust's standard library makes the others. Missing: the access rules of each pipe object in the running app. | List the pipes of the running app and read their rules with AccessChk. | `crates/media-broker/src/windows.rs`, `crates/core/src/ui_host.rs`, `platform/windows/` |
 
@@ -185,17 +185,17 @@ results are in [binary checks](../evidence/binary-checks.md).
 
 | ID | Component | Requirement | Status | Evidence | How to verify | Affected by |
 | --- | --- | --- | --- | --- | --- | --- |
-| DASA-3.1.1 | macOS programs | PIE, and ARC for Objective-C and Swift. | PASS | Artifact check: PIE in all four programs, both architectures. Persephone's own code is Rust, so ARC does not apply to it. | Artifact check; it runs in the `macos-build` job. | Linker flags, Objective-C or Swift source, new programs |
+| DASA-3.1.1 | macOS programs | PIE, and ARC for Objective-C and Swift. | UNKNOWN | Missing: an inspection of the `.dmg`'s programs. Found so far: Artifact check: PIE in all four programs, both architectures. Persephone's own code is Rust, so ARC does not apply to it. | Artifact check; it runs in the `macos-build` job. | Linker flags, Objective-C or Swift source, new programs |
 | DASA-3.1.2 | macOS programs | Stack canaries. | FAIL | Artifact check: `persephone-media-worker` has none in either architecture; the other three have them ([G7](#gaps)). | Artifact check. | Compiler flags, `Cargo.toml` profiles, Rust version |
 | DASA-3.2.1 | macOS app | Developer ID signature and notarization. | FAIL | The published app has only the linker's ad-hoc signature, on arm64, and no Developer ID ([G6](#gaps)). | `spctl -a -t exec -vv`; `stapler validate -v`; the `macos-sign` job. | `.github/workflows/release.yml`, Apple certificate |
 | DASA-3.3.1 | macOS app | Hardened Runtime. | FAIL | The published programs' code directory flags are `0x20002` (ad-hoc, linker-signed), without the `runtime` flag. A tag run signs with it and checks it ([G6](#gaps)). | `codesign -dv --verbose=4`. | As DASA-3.2.1; `src-tauri/tauri.conf.json` |
-| DASA-3.3.2 | macOS app | No dangerous entitlements. | PASS | The published programs hold no entitlements. `src-tauri/entitlements/call-worker.plist` gives the call worker only the microphone and the camera, and `macos-sign` fails on any other key. | `codesign -d --entitlements :-` on each program. | `src-tauri/entitlements/`, `.github/workflows/release.yml` |
+| DASA-3.3.2 | macOS app | No dangerous entitlements. | UNKNOWN | Missing: an inspection of the `.dmg`'s programs. Found so far: The published programs hold no entitlements. `src-tauri/entitlements/call-worker.plist` gives the call worker only the microphone and the camera, and `macos-sign` fails on any other key. | `codesign -d --entitlements :-` on each program. | `src-tauri/entitlements/`, `.github/workflows/release.yml` |
 
 ### 4 Linux annex
 
 | ID | Component | Requirement | Status | Evidence | How to verify | Affected by |
 | --- | --- | --- | --- | --- | --- | --- |
-| DASA-4.1.1 | Linux programs | PIE and a non-executable stack. | PASS | Artifact check: both in all four programs, x64 and arm64. | Artifact check; it runs in the `linux` jobs. | Linker flags, `Cargo.toml` profiles, Rust version, new programs |
+| DASA-4.1.1 | Linux programs | PIE and a non-executable stack. | UNKNOWN | Missing: an inspection of the programs of both `.rpm`, `.pkg.tar.zst` and the arm64 AppImage. Found so far: Artifact check: both in all four programs, x64 and arm64. | Artifact check; it runs in the `linux` jobs. | Linker flags, `Cargo.toml` profiles, Rust version, new programs |
 | DASA-4.1.2 | Linux programs | Full RELRO and stack canaries. | FAIL | Artifact check: full RELRO in all four. No stack canary in `persephone-ui` and `persephone-media-worker` ([G7](#gaps)). | Artifact check. | As DASA-4.1.1 |
 | DASA-4.1.3 | Linux programs | `FORTIFY_SOURCE`. | FAIL | Artifact check: no fortified function in `persephone-ui` and `persephone-media-worker`; the other two have them from their C and C++ parts ([G7](#gaps)). | Artifact check. | As DASA-4.1.1; C and C++ dependencies |
 | DASA-4.2.1 | Linux packages | A channel with a signature that the user can check. | FAIL | `SHA256SUMS` of the only published files is unsigned, and there is no signed repository or AppImage signature. A tag run would sign it with GPG and cosign ([G6](#gaps)). | Verify `SHA256SUMS.asc` of a published release. | `.github/workflows/release.yml`, GPG key, packaging |
@@ -293,7 +293,7 @@ These are Persephone's own rows. They are not part of DASA or CASA.
 
 | Standard | PASS | FAIL | UNKNOWN | N/A | Total |
 | --- | --- | --- | --- | --- | --- |
-| DASA | 13 | 14 | 14 | 0 | 41 |
+| DASA | 7 | 14 | 20 | 0 | 41 |
 | CASA (selected) | 8 | 1 | 6 | 0 | 15 |
 | LOCAL | 8 | 0 | 1 | 0 | 9 |
 
@@ -372,7 +372,6 @@ evidence weaker, and add the missing test when you work in the area.
 | E4 | DASA-1.8.2 | Closed on 22 December 2026: `tests/tools/test_workflows.py` `test_release_builds_use_no_cargo_features`. The published programs of commit `4f74c07` hold no text of a development build. |
 | E5 | CASA-6.6.1 | That the page keeps nothing in web storage is shown by a source search (no `localStorage`, `sessionStorage`, `indexedDB` or `document.cookie` in `frontend/src`), not by a test. The web view's data folder was not inspected after a sign-out. |
 | E6 | CASA-5.1.8 | That Persephone writes no SQL is shown by a source search only. |
-| E7 | DASA-2.1.1, DASA-2.1.3, DASA-2.1.4, DASA-3.1.1, DASA-3.3.2, DASA-4.1.1 | The programs were inspected in one or two package types for each system: MSI, `.app.zip`, `.deb` and the x64 AppImage. The same jobs put the same programs in the other packages, but nobody compared them ([binary checks](../evidence/binary-checks.md)). |
 
 ## Switches that loosen a control
 
