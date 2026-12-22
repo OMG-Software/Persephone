@@ -5,7 +5,7 @@ import struct
 import tempfile
 import unittest
 
-from tools import check_binaries
+from tools import check_baseline, check_binaries
 
 
 def elf(pie=True, stack=6, relro=True, now=True, names=("__stack_chk_fail", "__memcpy_chk"), runpath=None):
@@ -76,11 +76,19 @@ class Programs(unittest.TestCase):
             with self.subTest(change=change):
                 self.assertEqual(failing(check_binaries.elf(elf(**change))), {requirement})
 
-    def test_a_bundled_library_folder_is_allowed(self):
-        """GIVEN a search path inside the bundle
-        WHEN the program is checked
-        THEN it is no problem."""
+    def test_only_library_folders_of_the_bundle_or_the_system_are_allowed(self):
+        """GIVEN search paths inside and outside the bundle
+        WHEN they are checked
+        THEN a path that leaves the bundle or only looks like a system folder
+        is a problem."""
+        for path in ("$ORIGIN", "$ORIGIN/../lib", "${ORIGIN}/lib/../../lib", "@executable_path/../Frameworks", "@loader_path/", "/usr/lib/persephone", "/lib64"):
+            with self.subTest(path=path):
+                self.assertFalse(check_binaries.unsafe_library_path(path))
+        for path in ("", "lib", "$ORIGIN/../../tmp", "$ORIGIN/../lib/../../tmp", "@executable_path/../../..", "$ORIGINAL/lib", "/usr/lib/../../tmp", "/usr/library", "/tmp"):
+            with self.subTest(path=path):
+                self.assertTrue(check_binaries.unsafe_library_path(path))
         self.assertEqual(failing(check_binaries.elf(elf(runpath="$ORIGIN/../lib"))), set())
+        self.assertEqual(failing(check_binaries.elf(elf(runpath="$ORIGIN/../../tmp"))), {"DASA-1.5.2"})
 
     def test_pe_mitigations(self):
         """GIVEN PE programs that each lack one mitigation
@@ -146,9 +154,22 @@ class Folder(unittest.TestCase):
         WHEN they are compared with the known gaps
         THEN only the unlisted one is a regression."""
         result = {"DASA-2.1.2": ["persephone.exe: no guard", "persephone-ui.exe: no guard"]}
-        lines, regressions = check_binaries.verdict(result, {"DASA-2.1.2": {"persephone", "persephone-gone"}})
-        self.assertEqual(regressions, ["DASA-2.1.2 (persephone-ui)"])
+        lines, regressions = check_binaries.verdict(result, {("DASA-2.1.2", "no guard"): {"persephone", "persephone-gone"}})
+        self.assertEqual(regressions, ["DASA-2.1.2 (persephone-ui: no guard)"])
         self.assertTrue(any(line.startswith("note") and "persephone-gone" in line for line in lines))
+
+    def test_a_known_gap_does_not_hide_another_missing_mitigation(self):
+        """GIVEN the repository's baseline, where the UI lacks only canaries
+        WHEN the UI also loses RELRO, or a macOS program lacks its canary in
+        one architecture
+        THEN the lost RELRO is a regression and the known canary gap is not."""
+        known = check_baseline.known_gaps(check_baseline.BASELINE.read_text(encoding="utf-8"))
+        result = {
+            "DASA-4.1.2": ["persephone-ui: no stack canary", "persephone-ui: no RELRO"],
+            "DASA-3.1.2": ["persephone-media-worker: arm64: no stack canary"],
+        }
+        _, regressions = check_binaries.verdict(result, known)
+        self.assertEqual(regressions, ["DASA-4.1.2 (persephone-ui: no RELRO)"])
 
 
 if __name__ == "__main__":

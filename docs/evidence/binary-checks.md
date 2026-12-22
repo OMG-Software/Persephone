@@ -1,7 +1,8 @@
 # Checks of the published programs
 
-Checked 22 December 2026 on Fedora 45 x64 with Python 3.15.3, binutils
-`readelf`, LLVM (`llvm-readobj`, `llvm-otool`, `llvm-nm`) and gitleaks 8.30.1.
+Checked 22 December 2026 on Fedora 45 x64 with Python 3.15.3, GNU `readelf`
+2.47, LLVM 23.1.8 (`llvm-readobj`, `llvm-otool`, `llvm-nm`), 7-Zip 26.06 and
+gitleaks 8.30.1. The programs are release builds.
 This is a static inspection for the [security baseline](../security/baseline.md).
 **Nothing was installed or started, so it shows nothing about behaviour at run
 time.**
@@ -26,8 +27,8 @@ but that was not checked here.
 
 ## Results
 
-`python tools/check_binaries.py --platform <platform> <folder>` ran on each
-extracted folder and exited with 0. The results agree with `readelf` and LLVM.
+`tools/check_binaries.py` ran on each extracted folder and exited with 0 (see
+[Commands](#commands)). The results agree with `readelf` and LLVM.
 
 | Check | Windows x64 | macOS (x64 and arm64) | Linux x64 and arm64 |
 | --- | --- | --- | --- |
@@ -59,3 +60,29 @@ programs and macOS app. `gitleaks git` over the history of `4f74c07` found four
 values. All are synthetic test data (a made-up `syt_` token and sender keys in
 `crates/core/src/diagnostics.rs` and `crates/core/tests/account.rs`), and
 `.gitleaksignore` lists them by commit.
+
+## Commands
+
+The mitigation and history steps exited with 0, and `sha256sum` reported each
+file as OK. The exit status of the other steps was not recorded; their output
+was read. The files were in a temporary folder, called `$A` here. Neither the
+folder nor the raw output is kept. `$f` is each program.
+
+| Step | Command |
+| --- | --- |
+| Files | `gh release download latest`, then `sha256sum --ignore-missing -c SHA256SUMS` |
+| Unpack `.deb` | `ar x`, then `tar -xf data.tar.* -C r`, to `$A/deb-amd64/r` and `$A/deb-arm64/r` |
+| Unpack the others | `7z x` for the MSI (`$A/msi`) and AppImage (`$A/appimg`); `unzip` for the app (`$A/mac`) |
+| Linux programs | `readelf -hW`, `-lW`, `-dW`, `-SW` and `--dyn-syms -W` on `$f` |
+| Windows programs | `llvm-readobj --file-headers --coff-load-config $f` (also the certificate table) and `--coff-imports` on the core and the UI |
+| macOS programs | `llvm-otool -arch <arch> -hv $f`, `-l $f`, and `llvm-nm --arch=<arch> -u $f` |
+| macOS signature and entitlements | A short script that finds the code directory (`fade0c02`), entitlements (`fade7171`) and CMS (`fade0b01`) blobs in `$f` and prints the flags. `codesign` needs macOS and was not run. |
+| Mitigations | `python3 tools/check_binaries.py --platform linux` on `deb-amd64/r`, `deb-arm64/r` and `appimg/usr/bin`; `--platform macos` on `mac`; `--platform windows` on a copy of the MSI programs with their installed names |
+| Secrets in the files | `gitleaks dir --no-banner --redact` on each unpacked folder |
+| Secrets in the history | `gitleaks git --no-banner --redact --log-opts=HEAD .` |
+
+The programs come from commit `4f74c07`. The checker and the baseline were
+working copies on top of that commit, first committed in `f977a15`. The checker
+then changed after review: it now compares each missing mitigation, not each
+requirement. The rerun with that version on the same folders, also on
+22 December 2026, exited with 0 for all five.
