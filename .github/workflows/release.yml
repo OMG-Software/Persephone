@@ -672,7 +672,7 @@ jobs:
       - name: Install Tauri prerequisites
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev build-essential pkg-config file librsvg2-dev libayatana-appindicator3-dev libpipewire-0.3-dev libclang-dev
+          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev build-essential pkg-config file librsvg2-dev libayatana-appindicator3-dev libpipewire-0.3-dev libclang-dev rpm2cpio cpio
 
       # Ubuntu 22.04's PipeWire 0.3.48 headers are older than the pipewire
       # crates need. The script unpacks hash-pinned PipeWire 1.0.5 headers and
@@ -783,11 +783,21 @@ jobs:
           cargo tauri bundle --target "$TRIPLE" --bundles appimage,deb,rpm --config ../.local/release/tauri.release.json
 
       # The programs' mitigations against the security baseline's known gaps.
-      # From the .deb, whose files the Arch package also uses.
+      # Each package is checked, because bundling can change a program: the
+      # AppImage's have another library search path. The Arch package holds the
+      # .deb's files. The AppImage unpacks itself, without FUSE.
       - name: Check the programs' mitigations
         run: |
-          dpkg-deb -x ".local/build/rust/$TRIPLE/release/bundle/deb/"*.deb "$RUNNER_TEMP/deb"
-          python tools/check_binaries.py --platform linux "$RUNNER_TEMP/deb/usr/bin"
+          bundle="$PWD/.local/build/rust/$TRIPLE/release/bundle"
+          mkdir -p "$RUNNER_TEMP/check/deb" "$RUNNER_TEMP/check/rpm" "$RUNNER_TEMP/check/appimage"
+          dpkg-deb -x "$bundle"/deb/*.deb "$RUNNER_TEMP/check/deb"
+          rpm2cpio "$bundle"/rpm/*.rpm > "$RUNNER_TEMP/check/rpm.cpio"
+          (cd "$RUNNER_TEMP/check/rpm" && cpio -idm --quiet < ../rpm.cpio)
+          (cd "$RUNNER_TEMP/check/appimage" && "$bundle"/appimage/*.AppImage --appimage-extract > /dev/null)
+          for programs in deb/usr/bin rpm/usr/bin appimage/squashfs-root/usr/bin; do
+            echo "== $programs"
+            python tools/check_binaries.py --platform linux "$RUNNER_TEMP/check/$programs"
+          done
 
       - name: Collect the bundles
         run: |

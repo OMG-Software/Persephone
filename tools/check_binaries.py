@@ -6,8 +6,8 @@ and reports, for each DASA requirement, the programs that do not meet it. It
 runs nothing from the folder and needs only the standard library.
 
 The baseline (docs/security/baseline.md, "Known program gaps") decides the exit
-status. A program that fails a requirement and is not listed for it there is a
-regression, and the run fails. A listed program is a known gap: it is printed
+status. A program that lacks a mitigation and is not listed for that mitigation
+there is a regression, and the run fails. A listed program is a known gap: it is printed
 and does not fail the run. A listed program that passes is printed too, so that
 the list can be made shorter.
 
@@ -18,6 +18,8 @@ from __future__ import annotations
 
 import argparse
 from pathlib import Path
+import posixpath
+import re
 import struct
 import sys
 
@@ -68,12 +70,12 @@ def c_string(data: bytes, offset: int) -> str:
 def unsafe_library_path(path: str) -> bool:
     """A search path is safe when it is a system folder, or a folder inside
     the bundle named from the program's own place."""
-    if path.startswith(("/usr/lib", "/lib", "/System/Library")):
-        return "/../" in f"{path}/"
-    for origin in ("$ORIGIN", "${ORIGIN}", "@executable_path", "@loader_path"):
-        if path == origin or path.startswith(f"{origin}/"):
-            return False
-    return True
+    origin, _, rest = path.partition("/")
+    if origin in ("$ORIGIN", "${ORIGIN}", "@executable_path", "@loader_path"):
+        # Each program is one folder below its bundle's root (usr/bin,
+        # Contents/MacOS), so a path may go up once and no more.
+        return posixpath.normpath(rest).startswith("../..")
+    return re.match(r"/(usr/)?lib(32|64)?(/|$)|/System/Library(/|$)", posixpath.normpath(path)) is None
 
 
 def elf(data: bytes) -> dict[str, list[str]]:
@@ -226,23 +228,27 @@ def check(folder: Path, platform: str) -> dict[str, list[str]]:
     return result
 
 
-def verdict(result: dict[str, list[str]], known: dict[str, set[str]]) -> tuple[list[str], list[str]]:
+def verdict(result: dict[str, list[str]], known: dict[tuple[str, str], set[str]]) -> tuple[list[str], list[str]]:
     """The report lines, and the regressions: problems of programs that the
-    baseline does not list for that requirement."""
+    baseline does not list for that requirement and that mitigation."""
     lines, regressions = [], []
+    failing: dict[tuple[str, str], set[str]] = {}
     for requirement, problems in result.items():
-        allowed = known.get(requirement, set())
-        failing = set()
         for problem in problems:
-            program = problem.split(":", 1)[0].removesuffix(".exe")
-            failing.add(program)
-            lines.append(f"{'known' if program in allowed else 'ERROR'} {requirement} {problem}")
-            if program not in allowed:
-                regressions.append(f"{requirement} ({program})")
+            # "<program>: [<architecture>: ]<what is missing>"
+            program = problem.split(": ")[0].removesuffix(".exe")
+            gap = (requirement, problem.split(": ")[-1])
+            failing.setdefault(gap, set()).add(program)
+            accepted = program in known.get(gap, set())
+            lines.append(f"{'known' if accepted else 'ERROR'} {requirement} {problem}")
+            if not accepted:
+                regressions.append(f"{requirement} ({program}: {gap[1]})")
         if not problems:
             lines.append(f"ok    {requirement}")
-        for program in sorted(allowed - failing):
-            lines.append(f"note  {requirement} {program} is not failing here; its known gap may be closed")
+    for (requirement, missing), programs in known.items():
+        if requirement in result:
+            for program in sorted(programs - failing.get((requirement, missing), set())):
+                lines.append(f"note  {requirement} {program} no longer has '{missing}'; its known gap may be closed")
     return lines, regressions
 
 

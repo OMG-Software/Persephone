@@ -95,7 +95,7 @@ class ValidatorRejects(unittest.TestCase):
         """GIVEN a known program gap for a requirement with the status PASS
         WHEN it is checked
         THEN it is reported: the list cannot hide a regression."""
-        self.assertProblem(changed("| DASA-3.1.2 | persephone-media-worker |", "| DASA-3.1.1 | persephone-media-worker |"), "DASA-3.1.1 has known program gaps")
+        self.assertProblem(changed("| DASA-3.1.2 | no stack canary |", "| DASA-3.1.1 | no stack canary |"), "DASA-3.1.1 has known program gaps")
 
 
 class AdvisoryAssessment(unittest.TestCase):
@@ -110,18 +110,26 @@ class AdvisoryAssessment(unittest.TestCase):
         WHEN the audit compares them with the baseline
         THEN only the new one is reported."""
         self.assertEqual(
-            audit_dependencies.unassessed(self.REPORT, {"RUSTSEC-2026-0001"}),
+            audit_dependencies.unassessed(self.REPORT, {("RUSTSEC-2026-0001", "a", "1.0.0")}),
             ["RUSTSEC-2026-0002 (a 1.0.0)"],
         )
+
+    def test_an_assessment_does_not_cover_another_version(self):
+        """GIVEN an assessment of another version of the package
+        WHEN the audit compares the report with the baseline
+        THEN the advisory is reported."""
+        known = {("RUSTSEC-2026-0001", "a", "0.9.0"), ("RUSTSEC-2026-0002", "a", "1.0.0")}
+        self.assertEqual(audit_dependencies.unassessed(self.REPORT, known), ["RUSTSEC-2026-0001 (a 1.0.0)"])
 
     def test_an_advisory_without_an_assessment_is_not_known(self):
         """GIVEN an advisory row with an empty assessment
         WHEN the known advisories are read
         THEN it is not one of them."""
         known = check_baseline.known_advisories(TEXT)
-        self.assertIn("RUSTSEC-2024-0388", known)
+        row = ("RUSTSEC-2024-0388", "derivative", "2.2.0")
+        self.assertIn(row, known)
         text = changed("| RUSTSEC-2024-0388 | `derivative` 2.2.0 | Unmaintained; no known fault. |", "| RUSTSEC-2024-0388 | `derivative` 2.2.0 | |")
-        self.assertEqual(known - check_baseline.known_advisories(text), {"RUSTSEC-2024-0388"})
+        self.assertEqual(known - check_baseline.known_advisories(text), {row})
 
 
 if __name__ == "__main__":

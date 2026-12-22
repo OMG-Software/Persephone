@@ -171,14 +171,15 @@ def run(root: Path) -> dict[str, Any]:
     return report
 
 
-def unassessed(report: dict[str, Any], known: set[str]) -> list[str]:
-    """The advisories of the report that the baseline does not assess.
+def unassessed(report: dict[str, Any], known: set[tuple[str, str, str]]) -> list[str]:
+    """The advisories of the report that the baseline does not assess for
+    this package and version.
     A withdrawn advisory needs no assessment."""
     return sorted({
         f"{advisory['id']} ({package['name']} {package['version']})"
         for package in report["packages"]
         for advisory in package["advisories"]
-        if advisory["id"] not in known and not advisory.get("withdrawn")
+        if (advisory["id"], package["name"], package["version"]) not in known and not advisory.get("withdrawn")
     })
 
 

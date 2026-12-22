@@ -91,16 +91,21 @@ def read(text: str) -> tuple[list[Row], list[str]]:
     return rows, others
 
 
-def known_gaps(text: str) -> dict[str, set[str]]:
-    """The programs that are known to miss each requirement."""
+def known_gaps(text: str) -> dict[tuple[str, str], set[str]]:
+    """The programs that are known to lack each mitigation of a requirement."""
     rows = (cells(line) for line in sections(text).get("Known program gaps", []))
-    return {row[0]: set(row[1].split(", ")) for row in rows if len(row) == 2 and ID.fullmatch(row[0])}
+    return {(row[0], row[1]): set(row[2].split(", ")) for row in rows if len(row) == 3 and ID.fullmatch(row[0])}
 
 
-def known_advisories(text: str) -> set[str]:
-    """The advisories that the baseline assesses."""
-    rows = (cells(line) for line in sections(text).get("Known advisories", []))
-    return {row[0] for row in rows if len(row) == 3 and all(row) and re.fullmatch(r"(?:RUSTSEC|GHSA|CVE)-[\w-]+", row[0])}
+def known_advisories(text: str) -> set[tuple[str, str, str]]:
+    """The advisory, component and version of each assessment. An assessment
+    says nothing about another version."""
+    found = set()
+    for row in (cells(line) for line in sections(text).get("Known advisories", [])):
+        component = re.fullmatch(r"`([^`]+)` (\S+)", row[1]) if len(row) == 3 and row[2] else None
+        if component and re.fullmatch(r"(?:RUSTSEC|GHSA|CVE)-[\w-]+", row[0]):
+            found.add((row[0], component[1], component[2]))
+    return found
 
 
 def id_problems(rows: list[Row], others: list[str]) -> list[str]:
@@ -131,7 +136,7 @@ def known_gap_problems(text: str, rows: list[Row]) -> list[str]:
     status = {row.id: row.status for row in rows}
     return [
         f"{name} has known program gaps but the status {status.get(name)}, not FAIL"
-        for name in known_gaps(text)
+        for name, _ in known_gaps(text)
         if status.get(name) != "FAIL"
     ]
 

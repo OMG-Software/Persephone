@@ -45,6 +45,7 @@
 
 Run records and supporting artifacts are grouped under [evidence](evidence). The [verification ledger](evidence/verification.json) records the checks, statuses, and source hashes. Historical evidence preserves original command lines and paths as provenance; use the Development guide for current commands and locations.
 
+- [Checks of the published programs](evidence/binary-checks.md): exploit mitigations, signatures and a secret scan of the unsigned `latest` files on 22 December 2026; static inspection only, nothing was run.
 - [Room tools](evidence/room-tools.md): coordinated checks passed on 1 November 2026; source hashes, behavior coverage, and remaining live/native acceptance work.
 - [Room navigation and media health](evidence/room-navigation-media-health.md): automated checks and remaining native UI/live-server acceptance.
 - [Room navigation review fixes](evidence/room-navigation-review-fixes.md): pin edits and time limits, visible date targets, UI corrections and reproducible documentation checks for PR 47.

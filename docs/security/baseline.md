@@ -315,21 +315,21 @@ it closes: mark it closed, with the date and the evidence.
 
 ## Known program gaps
 
-The artifact check reads this table. It fails when a program that is not
-listed here lacks the mitigation, so a FAIL cannot get worse unseen. Remove a
+The artifact check reads this table. It fails when a program lacks a mitigation
+that is not listed here for it, so a FAIL cannot get worse unseen. Remove a
 program when it passes. Do not add one.
 
-| Requirement | Programs |
-| --- | --- |
-| DASA-2.1.2 | persephone, persephone-ui, persephone-media-worker, persephone-call-worker, persephone-screen-helper |
-| DASA-3.1.2 | persephone-media-worker |
-| DASA-4.1.2 | persephone-ui, persephone-media-worker |
-| DASA-4.1.3 | persephone-ui, persephone-media-worker |
+| Requirement | Missing | Programs |
+| --- | --- | --- |
+| DASA-2.1.2 | no Control Flow Guard | persephone, persephone-ui, persephone-media-worker, persephone-call-worker, persephone-screen-helper |
+| DASA-3.1.2 | no stack canary | persephone-media-worker |
+| DASA-4.1.2 | no stack canary | persephone-ui, persephone-media-worker |
+| DASA-4.1.3 | no fortified function | persephone-ui, persephone-media-worker |
 
 ## Known advisories
 
 The `Dependency scan` job fails on any Rust advisory that is not in this
-table. Add a row only with an assessment. A row does not accept the fault.
+table for the locked version. Add a row only with an assessment. A row does not accept the fault.
 
 | Advisory | Component | Assessment |
 | --- | --- | --- |
