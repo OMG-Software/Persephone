@@ -188,8 +188,18 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, default=default_root, help="repository root containing the P0 lockfiles listed in LOCKFILES")
     parser.add_argument("--output", type=Path, default=default_root / "docs/evidence/rust-advisories.json")
-    parser.add_argument("--require-assessed", action="store_true", help="exit 1 for an advisory that is not under 'Known advisories' in docs/security/baseline.md")
+    parser.add_argument("--require-assessed", action="store_true", help="exit 1 for an advisory that is not under 'Known advisories' in the root's docs/security/baseline.md")
     args = parser.parse_args()
+
+    known = None
+    if args.require_assessed:
+        # The audited checkout's own baseline, not the one beside this script.
+        baseline = args.root.resolve() / check_baseline.BASELINE.relative_to(check_baseline.ROOT)
+        try:
+            known = check_baseline.known_advisories(baseline.read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError) as error:
+            print(f"The security baseline cannot be read: {error}", file=sys.stderr)
+            return 2
 
     try:
         report = run(args.root.resolve())
@@ -203,11 +213,9 @@ def main() -> int:
     print(f"Report: {args.output}")
     if report["status"] != "complete":
         return 2
-    if args.require_assessed:
-        known = check_baseline.known_advisories(check_baseline.BASELINE.read_text(encoding="utf-8"))
-        if new := unassessed(report, known):
-            print(f"Advisories without an assessment in the security baseline: {', '.join(new)}", file=sys.stderr)
-            return 1
+    if known is not None and (new := unassessed(report, known)):
+        print(f"Advisories without an assessment in the security baseline: {', '.join(new)}", file=sys.stderr)
+        return 1
     return 0
 
 

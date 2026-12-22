@@ -2,7 +2,12 @@
 `python tools/dev.py check` runs these tests, so the required checks fail when
 the document loses a requirement or names evidence that does not exist."""
 
+import contextlib
+import io
+from pathlib import Path
+import tempfile
 import unittest
+from unittest import mock
 
 from tools import audit_dependencies, check_baseline
 
@@ -120,6 +125,29 @@ class AdvisoryAssessment(unittest.TestCase):
         THEN the advisory is reported."""
         known = {("RUSTSEC-2026-0001", "a", "0.9.0"), ("RUSTSEC-2026-0002", "a", "1.0.0")}
         self.assertEqual(audit_dependencies.unassessed(self.REPORT, known), ["RUSTSEC-2026-0001 (a 1.0.0)"])
+
+    def test_the_audited_root_supplies_the_assessments(self):
+        """GIVEN another checkout with one assessment, all of them, or no
+        baseline
+        WHEN the audit of that checkout requires assessments
+        THEN that checkout's baseline decides, and a missing one is an error."""
+        report = {**self.REPORT, "status": "complete", "queried_package_versions": 1, "advisory_count": 3,
+                  "query_batches": 1, "scope": {"registry_package_versions": 1}}
+        first, second = (f"| RUSTSEC-2026-000{number} | `a` 1.0.0 | Assessed. |\n" for number in (1, 2))
+        for rows, expected in ((first, 1), (first + second, 0), (None, 2)):
+            with self.subTest(expected=expected), tempfile.TemporaryDirectory() as name:
+                root = Path(name)
+                if rows is not None:
+                    (root / "docs/security").mkdir(parents=True)
+                    (root / "docs/security/baseline.md").write_text(f"## Known advisories\n\n{rows}", encoding="utf-8")
+                arguments = ["audit", "--root", name, "--output", str(root / "out.json"), "--require-assessed"]
+                with (
+                    mock.patch("sys.argv", arguments),
+                    mock.patch.object(audit_dependencies, "run", return_value=report),
+                    contextlib.redirect_stdout(io.StringIO()),
+                    contextlib.redirect_stderr(io.StringIO()),
+                ):
+                    self.assertEqual(audit_dependencies.main(), expected)
 
     def test_an_advisory_without_an_assessment_is_not_known(self):
         """GIVEN an advisory row with an empty assessment

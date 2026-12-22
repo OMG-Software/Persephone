@@ -76,13 +76,34 @@ folder nor the raw output is kept. `$f` is each program.
 | Linux programs | `readelf -hW`, `-lW`, `-dW`, `-SW` and `--dyn-syms -W` on `$f` |
 | Windows programs | `llvm-readobj --file-headers --coff-load-config $f` (also the certificate table) and `--coff-imports` on the core and the UI |
 | macOS programs | `llvm-otool -arch <arch> -hv $f`, `-l $f`, and `llvm-nm --arch=<arch> -u $f` |
-| macOS signature and entitlements | A short script that finds the code directory (`fade0c02`), entitlements (`fade7171`) and CMS (`fade0b01`) blobs in `$f` and prints the flags. `codesign` needs macOS and was not run. |
+| macOS signature and entitlements | `python3 -I macsig.py` on the four programs: the [script below](#macos-signature-script). `codesign` needs macOS and was not run. |
 | Mitigations | `python3 tools/check_binaries.py --platform linux` on `deb-amd64/r`, `deb-arm64/r` and `appimg/usr/bin`; `--platform macos` on `mac`; `--platform windows` on a copy of the MSI programs with their installed names |
 | Secrets in the files | `gitleaks dir --no-banner --redact` on each unpacked folder |
 | Secrets in the history | `gitleaks git --no-banner --redact --log-opts=HEAD .` |
 
-The programs come from commit `4f74c07`. The checker and the baseline were
-working copies on top of that commit, first committed in `f977a15`. The checker
-then changed after review: it now compares each missing mitigation, not each
-requirement. The rerun with that version on the same folders, also on
-22 December 2026, exited with 0 for all five.
+The programs come from commit `4f74c07` and its `Cargo.lock`. The mitigation
+check ran three times on 22 December 2026, each time over the same five folders
+and each time with exit status 0. Each run used a working copy just before its
+commit:
+
+| Run | Checker and baseline committed in | Change |
+| --- | --- | --- |
+| First | `f977a15` | |
+| Rerun | `912e5a8` | Compares each missing mitigation, not each requirement; refuses library paths outside the bundle |
+| Rerun | `56c9b95` (checker), `912e5a8` (baseline) | Refuses such paths also after a doubled slash |
+
+## macOS signature script
+
+The original script, without one trailing space. It finds the code directory (`fade0c02`),
+entitlements (`fade7171`) and CMS (`fade0b01`) blobs and prints the flags.
+
+```python
+import struct,sys
+for p in sys.argv[1:]:
+    d=open(p,'rb').read(); i=0; out=[]
+    while (i:=d.find(b'\xfa\xde\x0c\x02',i))>=0:
+        ln,ver,fl=struct.unpack('>III',d[i+4:i+16]);
+        if ver>>16==2: out.append((hex(fl)))
+        i+=4
+    print(p.rsplit('/',1)[1],'codedirectory flags',out,'entitlement blobs',d.count(b'\xfa\xde\x71\x71'),'cms',d.count(b'\xfa\xde\x0b\x01'))
+```
