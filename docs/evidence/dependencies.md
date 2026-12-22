@@ -241,6 +241,25 @@ Commands (Cargo 1.99.1, Cargo home `.local/cache/cargo`): `cargo update -p vodoz
 * The fixed `Ed25519PublicKey::from_base64` and `Ed25519SecretKey::from_base64` in `vodozemac 0.11.2` check the decoded length before `copy_from_slice` and return `InvalidKeyLength` (read in the cached source).
 * `python tools/dev.py audit` (exit 0; `generated_at_utc` `2026-11-17T23:51:24+00:00`) queried 757 of 757 pairs in 8 batches without failures and found 12 advisory entries: the 17 above without the three `vodozemac` entries, `rustls-webpki` and `ctutils`. The 12 keep the dispositions in the table.
 
+## matrix-sdk 0.20.1, 22 December 2026
+
+`matrix-sdk` and its six sibling crates go from 0.20.0 to 0.20.1 (17 December 2026), a security release. 0.21.0 was not taken: 0.20.1 is the smallest fixed version.
+
+| Advisory | Fault in 0.20.0 | Where Persephone meets it |
+| --- | --- | --- |
+| [RUSTSEC-2026-0699](https://rustsec.org/advisories/RUSTSEC-2026-0699.html) | A cross-signing key object with an extra key is accepted. | Emoji verification (`crates/core/src/verification.rs`) |
+| [RUSTSEC-2026-0700](https://rustsec.org/advisories/RUSTSEC-2026-0700.html) | A started emoji comparison can be replaced. | The same |
+| [RUSTSEC-2026-0701](https://rustsec.org/advisories/RUSTSEC-2026-0701.html) | A server key is trusted in QR verification of own devices. | Not compiled: the SDK's `qrcode` feature is off, and `matrix-sdk-qrcode` is not in the lockfile. |
+| [RUSTSEC-2026-0702](https://rustsec.org/advisories/RUSTSEC-2026-0702.html) | The recovery key can mark a server's identity as verified. | `recover` in `crates/core/src/security.rs`. The status page reads the SDK's `is_verified`, so a recovery that imports no private keys now shows "unverified". |
+| [RUSTSEC-2026-0703](https://rustsec.org/advisories/RUSTSEC-2026-0703.html) (rated critical by the SDK's authors) | A verification invite can share an encrypted room's history. | `request_contact` in `crates/core/src/verification.rs`. An invitation that the user makes still shares history. |
+| [RUSTSEC-2026-0704](https://rustsec.org/advisories/RUSTSEC-2026-0704.html) | A new encrypted room can count as unencrypted. | `create_room` and `start` in `crates/core/src/conversations.rs` |
+
+* **Source review.** The difference between the published 0.20.0 and 0.20.1 crates was read. Outside tests, the code changes only fix these faults. The SDK also refuses to start or continue a verification when this device's private keys do not match the account's public identity; the core then starts no comparison.
+* **Lock change.** `cargo update` also moved unrelated edges (`windows-sys`, `syn`, `getrandom`). They were not kept: only the version and checksum of the seven SDK crates change, and `cargo metadata --locked` accepts the result. Lock SHA-256 before: `26717033…0856`; after: `62ed2c27…6f37`.
+* **New test.** `crates/core/tests/conversations.rs` `given_a_server_that_hides_the_encryption_event_then_a_new_room_is_still_encrypted` covers RUSTSEC-2026-0704. It fails with 0.20.0 (`encryption_state()` is not `Encrypted`) and passes with 0.20.1. The other faults have no test here; the SDK's authors test them.
+* **Audit.** `python tools/dev.py audit` queried 806 of 806 pairs and found 8 advisory entries, none of these six.
+* **Not run.** No live homeserver, and no run against a hostile one.
+
 ## Historical per-package inventory
 
 Before the repository restructure, five separate Rust lockfiles were audited: matrix (412 registry entries), storage (260), resources (0), Windows sandbox (2), and contracts (20), for 418 distinct crate/version pairs after deduplication. Those counts and package-specific notes describe that earlier workspace shape. They are not the scope of the current single-lockfile result above, and the current JSON must not be interpreted as five separate lockfile reports.

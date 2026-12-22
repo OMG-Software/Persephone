@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "generated_at_utc": "2026-12-22T01:00:41+00:00",
+  "generated_at_utc": "2026-12-22T01:50:01+00:00",
   "source": {
     "service": "OSV",
     "endpoint": "https://api.osv.dev/v1/querybatch",
@@ -16,9 +16,9 @@
   },
   "status": "complete",
   "query_batches": 9,
-  "advisory_detail_queries": 14,
+  "advisory_detail_queries": 8,
   "query_failures": [],
-  "advisory_count": 14,
+  "advisory_count": 8,
   "packages": [
     {
       "name": "accessory",
@@ -725,10 +725,10 @@
                 "affected_functions": null
               },
               "database_specific": {
-                "categories": [],
-                "cvss": null,
                 "informational": "unmaintained",
-                "source": "https://github.com/rustsec/advisory-db/blob/osv/crates/RUSTSEC-2026-0543.json"
+                "source": "https://github.com/rustsec/advisory-db/blob/osv/crates/RUSTSEC-2026-0543.json",
+                "categories": [],
+                "cvss": null
               }
             }
           ]
@@ -1282,9 +1282,9 @@
               "ecosystem_specific": {
                 "affected_functions": null,
                 "affects": {
-                  "arch": [],
                   "functions": [],
-                  "os": []
+                  "os": [],
+                  "arch": []
                 }
               },
               "database_specific": {
@@ -1977,11 +1977,11 @@
             "https://rustsec.org/advisories/RUSTSEC-2024-0429.html"
           ],
           "database_specific": {
+            "nvd_published_at": null,
             "cwe_ids": [],
             "severity": "MODERATE",
             "github_reviewed": true,
-            "github_reviewed_at": "2024-12-23T20:19:24Z",
-            "nvd_published_at": null
+            "github_reviewed_at": "2024-12-23T20:19:24Z"
           },
           "affected": [
             {
@@ -3058,133 +3058,15 @@
     },
     {
       "name": "matrix-sdk",
-      "version": "0.20.0",
+      "version": "0.20.1",
       "lockfiles": [
         "Cargo.lock"
       ],
-      "advisories": [
-        {
-          "id": "RUSTSEC-2026-0703",
-          "aliases": [
-            "GHSA-5wm5-prvm-whmh"
-          ],
-          "summary": "Malicious homeservers can exploit in-room verification invites to access encrypted room history",
-          "details": "Requesting verification of another user may cause matrix-sdk to automatically\ncreate a room and invite that user to it. In versions before 0.20.1, a\nmalicious homeserver could trick the SDK into inviting that user to an existing\nroom instead. In combination with MSC4268: Sharing room keys for past messages,\nthis could disclose the history of an encrypted room to the malicious\nhomeserver.\n\nClients are affected if history sharing on invite is enabled, which is the\ndefault since 0.17.0 and opt-in since 0.12.0, and the user requests a\nverification with another user. History sharing on invite can be disabled with\n`ClientBuilder::with_enable_share_history_on_invite(false)`, which also\ndisables history sharing for explicit invites.",
-          "published": "2026-12-17T12:00:00Z",
-          "modified": "2026-12-21T16:45:11.224144212Z",
-          "withdrawn": null,
-          "references": [
-            "https://crates.io/crates/matrix-sdk",
-            "https://rustsec.org/advisories/RUSTSEC-2026-0703.html",
-            "https://github.com/matrix-org/matrix-rust-sdk/commit/a9279366ad278dcce35424bf5770a253874ccbc1",
-            "https://github.com/matrix-org/matrix-spec-proposals/pull/4268"
-          ],
-          "database_specific": {
-            "license": "CC0-1.0"
-          },
-          "affected": [
-            {
-              "package": {
-                "name": "matrix-sdk",
-                "ecosystem": "crates.io",
-                "purl": "pkg:cargo/matrix-sdk"
-              },
-              "ranges": [
-                {
-                  "type": "SEMVER",
-                  "events": [
-                    {
-                      "introduced": "0.12.0"
-                    },
-                    {
-                      "fixed": "0.20.1"
-                    }
-                  ]
-                }
-              ],
-              "ecosystem_specific": {
-                "affected_functions": null,
-                "affects": {
-                  "arch": [],
-                  "os": [],
-                  "functions": []
-                }
-              },
-              "database_specific": {
-                "cvss": null,
-                "informational": null,
-                "categories": [
-                  "crypto-failure"
-                ],
-                "source": "https://github.com/rustsec/advisory-db/blob/osv/crates/RUSTSEC-2026-0703.json"
-              }
-            }
-          ]
-        },
-        {
-          "id": "RUSTSEC-2026-0704",
-          "aliases": [
-            "GHSA-pmx6-3xfv-mh87"
-          ],
-          "summary": "Messages can be sent unencrypted in a newly created encrypted room",
-          "details": "When creating a room using `Client::create_room()` with the `m.room.encryption`\nevent in the room's initial state, matrix-sdk before 0.20.1 did not record the\nfact that the room is encrypted locally and instead relied on the homeserver's\nreport of the room's state. If the server then withheld the\n`m.room.encryption` event, the SDK would consider the room to be unencrypted.",
-          "published": "2026-12-17T12:00:00Z",
-          "modified": "2026-12-21T16:45:11.329988131Z",
-          "withdrawn": null,
-          "references": [
-            "https://crates.io/crates/matrix-sdk",
-            "https://rustsec.org/advisories/RUSTSEC-2026-0704.html",
-            "https://github.com/matrix-org/matrix-rust-sdk/commit/fe35ad5c8d4cccb0e36cdd69b547e120b21aad4d"
-          ],
-          "database_specific": {
-            "license": "CC0-1.0"
-          },
-          "affected": [
-            {
-              "package": {
-                "name": "matrix-sdk",
-                "ecosystem": "crates.io",
-                "purl": "pkg:cargo/matrix-sdk"
-              },
-              "ranges": [
-                {
-                  "type": "SEMVER",
-                  "events": [
-                    {
-                      "introduced": "0.0.0-0"
-                    },
-                    {
-                      "fixed": "0.20.1"
-                    }
-                  ]
-                }
-              ],
-              "ecosystem_specific": {
-                "affects": {
-                  "os": [],
-                  "functions": [
-                    "matrix_sdk::Client::create_room"
-                  ],
-                  "arch": []
-                },
-                "affected_functions": null
-              },
-              "database_specific": {
-                "cvss": null,
-                "informational": null,
-                "source": "https://github.com/rustsec/advisory-db/blob/osv/crates/RUSTSEC-2026-0704.json",
-                "categories": [
-                  "crypto-failure"
-                ]
-              }
-            }
-          ]
-        }
-      ]
+      "advisories": []
     },
     {
       "name": "matrix-sdk-base",
-      "version": "0.20.0",
+      "version": "0.20.1",
       "lockfiles": [
         "Cargo.lock"
       ],
@@ -3192,7 +3074,7 @@
     },
     {
       "name": "matrix-sdk-common",
-      "version": "0.20.0",
+      "version": "0.20.1",
       "lockfiles": [
         "Cargo.lock"
       ],
@@ -3200,249 +3082,15 @@
     },
     {
       "name": "matrix-sdk-crypto",
-      "version": "0.20.0",
+      "version": "0.20.1",
       "lockfiles": [
         "Cargo.lock"
       ],
-      "advisories": [
-        {
-          "id": "RUSTSEC-2026-0699",
-          "aliases": [
-            "GHSA-88h7-52fr-r3r8"
-          ],
-          "summary": "Additional unverified keys are allowed in a user identity to act as a master-signing key",
-          "details": "matrix-sdk-crypto before 0.20.1 insufficiently validated cross-signing keys\nduring emoji verification, allowing a malicious homeserver to inject an\nadditional master signing key (MSK) into the user's identity, confusing the\ncrate into trusting the injected MSK. This can be exploited by the homeserver\nto steal E2EE secrets and access message history in encrypted rooms.",
-          "published": "2026-12-17T12:00:00Z",
-          "modified": "2026-12-21T16:45:11.124207161Z",
-          "withdrawn": null,
-          "references": [
-            "https://crates.io/crates/matrix-sdk-crypto",
-            "https://rustsec.org/advisories/RUSTSEC-2026-0699.html",
-            "https://github.com/matrix-org/matrix-rust-sdk/commit/11771510a1ccfe81dd40c3f507eb55a8f7772420"
-          ],
-          "database_specific": {
-            "license": "CC0-1.0"
-          },
-          "affected": [
-            {
-              "package": {
-                "name": "matrix-sdk-crypto",
-                "ecosystem": "crates.io",
-                "purl": "pkg:cargo/matrix-sdk-crypto"
-              },
-              "ranges": [
-                {
-                  "type": "SEMVER",
-                  "events": [
-                    {
-                      "introduced": "0.0.0-0"
-                    },
-                    {
-                      "fixed": "0.20.1"
-                    }
-                  ]
-                }
-              ],
-              "ecosystem_specific": {
-                "affects": {
-                  "functions": [],
-                  "arch": [],
-                  "os": []
-                },
-                "affected_functions": null
-              },
-              "database_specific": {
-                "cvss": null,
-                "source": "https://github.com/rustsec/advisory-db/blob/osv/crates/RUSTSEC-2026-0699.json",
-                "informational": null,
-                "categories": [
-                  "crypto-failure"
-                ]
-              }
-            }
-          ]
-        },
-        {
-          "id": "RUSTSEC-2026-0700",
-          "aliases": [
-            "GHSA-45gv-27rj-p9hg"
-          ],
-          "summary": "An in-progress emoji (SAS) verification can be replaced with a different one",
-          "details": "In matrix-sdk-crypto before 0.20.1, a malicious homeserver can send crafted\nmessages to confuse the crate into replacing an already started emoji (SAS)\nverification with a different one. This can in certain circumstances be\nexploited by the homeserver to steal E2EE secrets and access message history\nin encrypted rooms.",
-          "published": "2026-12-17T12:00:00Z",
-          "modified": "2026-12-21T16:45:11.124196179Z",
-          "withdrawn": null,
-          "references": [
-            "https://crates.io/crates/matrix-sdk-crypto",
-            "https://rustsec.org/advisories/RUSTSEC-2026-0700.html",
-            "https://github.com/matrix-org/matrix-rust-sdk/commit/e5726c9bed1edcf0f11223383653abf0cf018b86"
-          ],
-          "database_specific": {
-            "license": "CC0-1.0"
-          },
-          "affected": [
-            {
-              "package": {
-                "name": "matrix-sdk-crypto",
-                "ecosystem": "crates.io",
-                "purl": "pkg:cargo/matrix-sdk-crypto"
-              },
-              "ranges": [
-                {
-                  "type": "SEMVER",
-                  "events": [
-                    {
-                      "introduced": "0.0.0-0"
-                    },
-                    {
-                      "fixed": "0.20.1"
-                    }
-                  ]
-                }
-              ],
-              "ecosystem_specific": {
-                "affects": {
-                  "arch": [],
-                  "os": [],
-                  "functions": []
-                },
-                "affected_functions": null
-              },
-              "database_specific": {
-                "source": "https://github.com/rustsec/advisory-db/blob/osv/crates/RUSTSEC-2026-0700.json",
-                "categories": [
-                  "crypto-failure"
-                ],
-                "cvss": null,
-                "informational": null
-              }
-            }
-          ]
-        },
-        {
-          "id": "RUSTSEC-2026-0701",
-          "aliases": [
-            "GHSA-847h-2gmw-xp5h"
-          ],
-          "summary": "A malicious homeserver can inject its own master signing key during QR verification of own devices",
-          "details": "In matrix-sdk-crypto before 0.20.1, a malicious homeserver is able to inject\nits own master signing key (MSK) during QR verification of own devices and\nconvince the crate to trust it as if it was supplied by the user's existing\ntrusted device. This can be exploited by the homeserver to steal E2EE secrets\nand access message history in encrypted rooms.",
-          "published": "2026-12-17T12:00:00Z",
-          "modified": "2026-12-21T16:45:11.323297230Z",
-          "withdrawn": null,
-          "references": [
-            "https://crates.io/crates/matrix-sdk-crypto",
-            "https://rustsec.org/advisories/RUSTSEC-2026-0701.html",
-            "https://github.com/matrix-org/matrix-rust-sdk/commit/1927ee1acfa746c3e82422c92d3f2d65e34c00ec",
-            "https://github.com/matrix-org/matrix-rust-sdk/commit/7ef5dfcd4c85753d8d0805af0114ef819525ffce",
-            "https://github.com/matrix-org/matrix-rust-sdk/commit/922e9ea6dc03ebcdbf00c857f616f0ea0a621740"
-          ],
-          "database_specific": {
-            "license": "CC0-1.0"
-          },
-          "affected": [
-            {
-              "package": {
-                "name": "matrix-sdk-crypto",
-                "ecosystem": "crates.io",
-                "purl": "pkg:cargo/matrix-sdk-crypto"
-              },
-              "ranges": [
-                {
-                  "type": "SEMVER",
-                  "events": [
-                    {
-                      "introduced": "0.0.0-0"
-                    },
-                    {
-                      "fixed": "0.20.1"
-                    }
-                  ]
-                }
-              ],
-              "ecosystem_specific": {
-                "affects": {
-                  "functions": [],
-                  "arch": [],
-                  "os": []
-                },
-                "affected_functions": null
-              },
-              "database_specific": {
-                "cvss": null,
-                "informational": null,
-                "categories": [
-                  "crypto-failure"
-                ],
-                "source": "https://github.com/rustsec/advisory-db/blob/osv/crates/RUSTSEC-2026-0701.json"
-              }
-            }
-          ]
-        },
-        {
-          "id": "RUSTSEC-2026-0702",
-          "aliases": [
-            "GHSA-f7mj-mq4w-h54w"
-          ],
-          "summary": "Entering the recovery key may mark a homeserver-supplied cross-signing identity as verified",
-          "details": "In matrix-sdk-crypto before 0.20.1, when a user enters their recovery key, the\nserver-supplied cryptographic user identity for that user is marked as\nverified, even if no private cross-signing keys were successfully imported from\nsecret storage.\n\nA malicious homeserver can convince the crate to import a server-controlled\ncryptographic user identity as its own when recovering using a recovery key.",
-          "published": "2026-12-17T12:00:00Z",
-          "modified": "2026-12-21T16:45:11.225731558Z",
-          "withdrawn": null,
-          "references": [
-            "https://crates.io/crates/matrix-sdk-crypto",
-            "https://rustsec.org/advisories/RUSTSEC-2026-0702.html",
-            "https://github.com/matrix-org/matrix-rust-sdk/commit/812abd9d4d23f953fe92bd6a148299980e50a8c9"
-          ],
-          "database_specific": {
-            "license": "CC0-1.0"
-          },
-          "affected": [
-            {
-              "package": {
-                "name": "matrix-sdk-crypto",
-                "ecosystem": "crates.io",
-                "purl": "pkg:cargo/matrix-sdk-crypto"
-              },
-              "ranges": [
-                {
-                  "type": "SEMVER",
-                  "events": [
-                    {
-                      "introduced": "0.0.0-0"
-                    },
-                    {
-                      "fixed": "0.20.1"
-                    }
-                  ]
-                }
-              ],
-              "ecosystem_specific": {
-                "affects": {
-                  "functions": [
-                    "matrix_sdk_crypto::OlmMachine::import_cross_signing_keys",
-                    "matrix_sdk_crypto::store::Store::import_cross_signing_keys"
-                  ],
-                  "arch": [],
-                  "os": []
-                },
-                "affected_functions": null
-              },
-              "database_specific": {
-                "categories": [
-                  "crypto-failure"
-                ],
-                "cvss": null,
-                "informational": null,
-                "source": "https://github.com/rustsec/advisory-db/blob/osv/crates/RUSTSEC-2026-0702.json"
-              }
-            }
-          ]
-        }
-      ]
+      "advisories": []
     },
     {
       "name": "matrix-sdk-indexeddb",
-      "version": "0.20.0",
+      "version": "0.20.1",
       "lockfiles": [
         "Cargo.lock"
       ],
@@ -3450,7 +3098,7 @@
     },
     {
       "name": "matrix-sdk-sqlite",
-      "version": "0.20.0",
+      "version": "0.20.1",
       "lockfiles": [
         "Cargo.lock"
       ],
@@ -3458,7 +3106,7 @@
     },
     {
       "name": "matrix-sdk-store-encryption",
-      "version": "0.20.0",
+      "version": "0.20.1",
       "lockfiles": [
         "Cargo.lock"
       ],
@@ -4385,10 +4033,10 @@
                 "affected_functions": null
               },
               "database_specific": {
-                "informational": "unmaintained",
                 "source": "https://github.com/rustsec/advisory-db/blob/osv/crates/RUSTSEC-2024-0370.json",
                 "categories": [],
-                "cvss": null
+                "cvss": null,
+                "informational": "unmaintained"
               }
             }
           ]
@@ -6980,10 +6628,10 @@
                 }
               },
               "database_specific": {
-                "cvss": null,
-                "informational": "unmaintained",
                 "source": "https://github.com/rustsec/advisory-db/blob/osv/crates/RUSTSEC-2026-0371.json",
-                "categories": []
+                "categories": [],
+                "cvss": null,
+                "informational": "unmaintained"
               }
             }
           ]
@@ -7159,10 +6807,10 @@
                 }
               },
               "database_specific": {
+                "source": "https://github.com/rustsec/advisory-db/blob/osv/crates/RUSTSEC-2026-0370.json",
                 "cvss": null,
                 "informational": "unmaintained",
-                "categories": [],
-                "source": "https://github.com/rustsec/advisory-db/blob/osv/crates/RUSTSEC-2026-0370.json"
+                "categories": []
               }
             }
           ]
@@ -7210,18 +6858,18 @@
                 }
               ],
               "ecosystem_specific": {
+                "affected_functions": null,
                 "affects": {
                   "functions": [],
                   "arch": [],
                   "os": []
-                },
-                "affected_functions": null
+                }
               },
               "database_specific": {
+                "source": "https://github.com/rustsec/advisory-db/blob/osv/crates/RUSTSEC-2026-0372.json",
                 "informational": "unmaintained",
                 "categories": [],
-                "cvss": null,
-                "source": "https://github.com/rustsec/advisory-db/blob/osv/crates/RUSTSEC-2026-0372.json"
+                "cvss": null
               }
             }
           ]

@@ -157,7 +157,7 @@ async fn main() -> Result<()> {
         ensure!(c.get_room(room.room_id()).is_some(), "room projection lost");
         results.push(json!({
             "server": profile.name, "reported_version": profile.version,
-            "sdk": "0.20.0", "native_sliding": "passed", "classic_after_sliding": "passed",
+            "sdk": sdk_version(), "native_sliding": "passed", "classic_after_sliding": "passed",
             "concurrent_history_and_key_query": "passed", "history_events": history_events,
             "account_device_and_own_keys_preserved": true,
             "limits": ["in-memory SDK store", "completed operations before switch", "no forced-cancellation/drain proof", "not encrypted-message interoperability"]
@@ -172,3 +172,28 @@ async fn main() -> Result<()> {
 }
 
 use std::future::IntoFuture;
+
+/// The SDK version for the report, from this package's exact pin, so that an
+/// SDK update cannot leave it stale.
+fn sdk_version() -> &'static str {
+    include_str!("../Cargo.toml")
+        .split_once("matrix-sdk = { version = \"=")
+        .and_then(|(_, rest)| rest.split_once('"'))
+        .expect("the manifest pins matrix-sdk exactly")
+        .0
+}
+
+#[cfg(test)]
+mod tests {
+    /// GIVEN the locked matrix-sdk WHEN a report names the SDK version THEN it
+    /// is the locked one, which this program is built with.
+    #[test]
+    fn given_the_lockfile_then_the_reported_sdk_version_is_the_locked_one() {
+        let locked = format!(
+            "name = \"matrix-sdk\"\nversion = \"{}\"\n",
+            super::sdk_version()
+        );
+        let lock = include_str!("../../../Cargo.lock").replace("\r\n", "\n");
+        assert!(lock.contains(&locked));
+    }
+}
