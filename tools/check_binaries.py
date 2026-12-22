@@ -6,10 +6,12 @@ and reports, for each DASA requirement, the programs that do not meet it. It
 runs nothing from the folder and needs only the standard library.
 
 The baseline (docs/security/baseline.md, "Known program gaps") decides the exit
-status. A program that lacks a mitigation and is not listed for that mitigation
-there is a regression, and the run fails. A listed program is a known gap: it is printed
-and does not fail the run. A listed program that passes is printed too, so that
-the list can be made shorter.
+status. A program that lacks a mitigation and is not listed there for that
+mitigation and that build is a regression, and the run fails. A build is a
+package type and an architecture, such as "deb arm64"; the architecture comes
+from the program itself. A listed program is a known gap: it is printed and does
+not fail the run. A listed program that passes is printed too, so that the list
+can be made shorter.
 
 Exit status: 0 no regression, 1 regression, 2 the check could not run.
 """
@@ -41,6 +43,10 @@ PROGRAMS = {
     ),
 }
 
+# The package types that are checked on each platform. On Windows and macOS the
+# programs are checked once, before they are signed and packed.
+PACKAGES = {"linux": ("deb", "rpm", "appimage"), "macos": ("app",), "windows": ("exe",)}
+
 # The requirements this tool measures on each platform. Library paths
 # (DASA-1.5.2) are one part of that requirement on Linux and macOS.
 MEASURED = {
@@ -48,6 +54,10 @@ MEASURED = {
     "macos": ("DASA-1.5.2", "DASA-3.1.1", "DASA-3.1.2"),
     "windows": ("DASA-2.1.1", "DASA-2.1.2", "DASA-2.1.3", "DASA-2.1.4"),
 }
+
+
+# For each architecture in a program: each requirement and what is missing.
+Problems = dict[str, dict[str, list[str]]]
 
 
 class Malformed(Exception):
@@ -80,11 +90,11 @@ def unsafe_library_path(path: str) -> bool:
     return re.match(r"/(usr/)?lib(32|64)?(/|$)|/System/Library(/|$)", posixpath.normpath(path)) is None
 
 
-def elf(data: bytes) -> dict[str, list[str]]:
-    """The problems of one 64-bit little-endian ELF program, by requirement."""
+def elf(data: bytes) -> Problems:
+    """The problems of one 64-bit little-endian ELF program."""
     if data[:6] != b"\x7fELF\x02\x01":
         raise Malformed("not a 64-bit little-endian ELF file")
-    kind, = unpack("<H", data, 16)
+    kind, machine = unpack("<HH", data, 16)
     table, = unpack("<Q", data, 32)
     size, count = unpack("<HH", data, 54)
     segments = [unpack("<IIQQQQQQ", data, table + index * size) for index in range(count)]
@@ -129,11 +139,11 @@ def elf(data: bytes) -> dict[str, list[str]]:
             for path in c_string(data, strings + value).split(":"):
                 if unsafe_library_path(path):
                     problems["DASA-1.5.2"].append(f"library search path {path!r}")
-    return problems
+    return {{62: "x64", 183: "arm64"}.get(machine, hex(machine)): problems}
 
 
-def pe(data: bytes) -> dict[str, list[str]]:
-    """The problems of one PE program, by requirement."""
+def pe(data: bytes) -> Problems:
+    """The problems of one PE program."""
     header, = unpack("<I", data, 60)
     if data[:2] != b"MZ" or data[header : header + 4] != b"PE\0\0":
         raise Malformed("not a PE file")
@@ -142,10 +152,11 @@ def pe(data: bytes) -> dict[str, list[str]]:
     optional = header + 24
     magic, = unpack("<H", data, optional)
     flags, = unpack("<H", data, optional + 70)
+    arch = {0x8664: "x64", 0xAA64: "arm64"}.get(machine, hex(machine))
     problems: dict[str, list[str]] = {name: [] for name in MEASURED["windows"]}
     if magic != 0x20B or machine not in (0x8664, 0xAA64):
         problems["DASA-2.1.4"].append("not a 64-bit program")
-        return problems
+        return {arch: problems}
     if not flags & 0x40:
         problems["DASA-2.1.1"].append("no DYNAMICBASE (ASLR)")
     if not flags & 0x100:
@@ -168,12 +179,12 @@ def pe(data: bytes) -> dict[str, list[str]]:
                     guard, = unpack("<I", data, config + 144)
     if not flags & 0x4000 or guard & 0x500 != 0x500:
         problems["DASA-2.1.2"].append("no Control Flow Guard")
-    return problems
+    return {arch: problems}
 
 
-def macho(data: bytes) -> dict[str, list[str]]:
+def macho(data: bytes) -> Problems:
     """The problems of every architecture in one Mach-O program."""
-    problems: dict[str, list[str]] = {name: [] for name in MEASURED["macos"]}
+    result: Problems = {}
     if data[:4] == b"\xca\xfe\xba\xbe":
         count, = unpack(">I", data, 4)
         slices = []
@@ -188,9 +199,10 @@ def macho(data: bytes) -> dict[str, list[str]]:
         magic, cpu, _, kind, commands, _, flags, _ = unpack("<IiiIIIII", part, 0)
         if magic != 0xFEEDFACF:
             raise Malformed("not a 64-bit Mach-O program")
-        arch = {0x01000007: "x86_64", 0x0100000C: "arm64"}.get(cpu, hex(cpu))
+        problems: dict[str, list[str]] = {name: [] for name in MEASURED["macos"]}
+        result[{0x01000007: "x64", 0x0100000C: "arm64"}.get(cpu, hex(cpu))] = problems
         if kind != 2 or not flags & 0x200000:
-            problems["DASA-3.1.1"].append(f"{arch}: not a position-independent executable")
+            problems["DASA-3.1.1"].append("not a position-independent executable")
         names: set[bytes] = set()
         at = 32
         for _ in range(commands):
@@ -203,65 +215,77 @@ def macho(data: bytes) -> dict[str, list[str]]:
             elif command == 0x8000001C:  # LC_RPATH
                 path = c_string(part, at + unpack("<I", part, at + 8)[0])
                 if unsafe_library_path(path):
-                    problems["DASA-1.5.2"].append(f"{arch}: library search path {path!r}")
+                    problems["DASA-1.5.2"].append(f"library search path {path!r}")
             at += size
         if b"___stack_chk_fail" not in names:
-            problems["DASA-3.1.2"].append(f"{arch}: no stack canary")
-    return problems
+            problems["DASA-3.1.2"].append("no stack canary")
+    return result
 
 
 READERS = {"linux": elf, "macos": macho, "windows": pe}
 
 
-def check(folder: Path, platform: str) -> dict[str, list[str]]:
-    """Each measured requirement and the problems of the programs under
-    `folder`. Every first-party program must be there exactly once."""
-    result: dict[str, list[str]] = {name: [] for name in MEASURED[platform]}
+def check(folder: Path, platform: str, package: str) -> Problems:
+    """For each build, each measured requirement and the problems of the
+    programs under `folder`. Every first-party program must be there exactly
+    once, with the same architectures as the others."""
+    result: Problems = {}
     for program in PROGRAMS[platform]:
         found = [path for path in folder.rglob(program) if path.is_file() and not path.is_symlink()]
         if len(found) != 1:
             raise Malformed(f"{program} found {len(found)} times under {folder}")
         try:
-            problems = READERS[platform](found[0].read_bytes())
+            measured = READERS[platform](found[0].read_bytes())
         except Malformed as error:
             raise Malformed(f"{program}: {error}") from error
-        for requirement, texts in problems.items():
-            result[requirement] += [f"{program}: {text}" for text in texts]
+        builds = {f"{package} {arch}": problems for arch, problems in measured.items()}
+        if not result:
+            result = {build: {name: [] for name in MEASURED[platform]} for build in builds}
+        if set(builds) != set(result):
+            raise Malformed(f"{program} is for {sorted(builds)}, not {sorted(result)}")
+        for build, problems in builds.items():
+            for requirement, texts in problems.items():
+                result[build][requirement] += [f"{program}: {text}" for text in texts]
     return result
 
 
-def verdict(result: dict[str, list[str]], known: dict[tuple[str, str], set[str]]) -> tuple[list[str], list[str]]:
+def verdict(result: Problems, known: dict[tuple[str, str], set[tuple[str, str]]]) -> tuple[list[str], list[str]]:
     """The report lines, and the regressions: problems of programs that the
-    baseline does not list for that requirement and that mitigation."""
+    baseline does not list for that requirement, mitigation and build."""
     lines, regressions = [], []
-    failing: dict[tuple[str, str], set[str]] = {}
-    for requirement, problems in result.items():
-        for problem in problems:
-            # "<program>: [<architecture>: ]<what is missing>"
-            program = problem.split(": ")[0].removesuffix(".exe")
-            gap = (requirement, problem.split(": ")[-1])
-            failing.setdefault(gap, set()).add(program)
-            accepted = program in known.get(gap, set())
-            lines.append(f"{'known' if accepted else 'ERROR'} {requirement} {problem}")
-            if not accepted:
-                regressions.append(f"{requirement} ({program}: {gap[1]})")
-        if not problems:
-            lines.append(f"ok    {requirement}")
-    for (requirement, missing), programs in known.items():
-        if requirement in result:
-            for program in sorted(programs - failing.get((requirement, missing), set())):
-                lines.append(f"note  {requirement} {program} no longer has '{missing}'; its known gap may be closed")
+    for build, requirements in result.items():
+        for requirement, problems in requirements.items():
+            failing = set()
+            for problem in problems:
+                name, _, missing = problem.partition(": ")
+                program = name.removesuffix(".exe")
+                failing.add((program, missing))
+                accepted = (program, build) in known.get((requirement, missing), set())
+                lines.append(f"{'known' if accepted else 'ERROR'} {requirement} {build}: {problem}")
+                if not accepted:
+                    regressions.append(f"{requirement} ({build}, {program}: {missing})")
+            if not problems:
+                lines.append(f"ok    {requirement} {build}")
+            for (listed, missing), programs in known.items():
+                for program, listed_build in sorted(programs):
+                    if (listed, listed_build) == (requirement, build) and (program, missing) not in failing:
+                        lines.append(f"note  {requirement} {build}: {program} no longer has '{missing}'; remove this known gap")
     return lines, regressions
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--platform", choices=sorted(PROGRAMS), required=True)
+    parser.add_argument("--package", choices=[package for packages in PACKAGES.values() for package in packages], help="package type the programs come from; needed on Linux")
     parser.add_argument("folder", type=Path, help="folder that holds the first-party programs")
     args = parser.parse_args()
+    packages = PACKAGES[args.platform]
+    package = args.package or (packages[0] if len(packages) == 1 else None)
+    if package not in packages:
+        parser.error(f"--platform {args.platform} needs --package {' or '.join(packages)}")
     try:
         known = check_baseline.known_gaps(check_baseline.BASELINE.read_text(encoding="utf-8"))
-        result = check(args.folder, args.platform)
+        result = check(args.folder, args.platform, package)
     except (OSError, Malformed) as error:
         print(f"The binary check could not run: {error}", file=sys.stderr)
         return 2

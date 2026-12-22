@@ -93,7 +93,7 @@ python tools/dev.py audit
 python tools/dev.py sandbox --offline
 python tools/dev.py webrtc
 python tools/check_baseline.py
-python tools/check_binaries.py --platform linux <folder>
+python tools/check_binaries.py --platform linux --package deb <folder>
 ```
 
 `webrtc` downloads the pinned libwebrtc archive from `tools/webrtc.json`, verifies its size and SHA-256, and extracts it into `.local/cache/webrtc` for the call worker (ADR-0043). It prints the directory for `LK_CUSTOM_WEBRTC`. It needs network access unless the verified archive is already cached. With `--offline` it fails if nothing is cached.

@@ -796,7 +796,7 @@ jobs:
           (cd "$RUNNER_TEMP/check/appimage" && "$bundle"/appimage/*.AppImage --appimage-extract > /dev/null)
           for programs in deb/usr/bin rpm/usr/bin appimage/squashfs-root/usr/bin; do
             echo "== $programs"
-            python tools/check_binaries.py --platform linux "$RUNNER_TEMP/check/$programs"
+            python tools/check_binaries.py --platform linux --package "${programs%%/*}" "$RUNNER_TEMP/check/$programs"
           done
 
       - name: Collect the bundles

@@ -8,7 +8,7 @@ import unittest
 from tools import check_baseline, check_binaries
 
 
-def elf(pie=True, stack=6, relro=True, now=True, names=("__stack_chk_fail", "__memcpy_chk"), runpath=None):
+def elf(pie=True, stack=6, relro=True, now=True, names=("__stack_chk_fail", "__memcpy_chk"), runpath=None, machine=62):
     """A 64-bit ELF header with program headers, a dynamic table and strings."""
     strings = b"\0" + b"".join(name.encode() + b"\0" for name in names)
     path_at = len(strings)
@@ -22,7 +22,7 @@ def elf(pie=True, stack=6, relro=True, now=True, names=("__stack_chk_fail", "__m
     segments = [(1, 5, 0, 0, 0, size, size, 1), (2, 6, 0x300, 0x300, 0, len(table), len(table), 8), (0x6474E551, stack, 0, 0, 0, 0, 0, 1)]
     segments += [(3, 4, 0, 0, 0, 0, 0, 1)] if pie else []
     segments += [(0x6474E552, 4, 0, 0, 0, 0, 0, 1)] if relro else []
-    header = b"\x7fELF\x02\x01" + bytes(10) + struct.pack("<HHIQQQIHHHHHH", 3 if pie else 2, 62, 1, 0, 64, 0, 0, 64, 56, len(segments), 0, 0, 0)
+    header = b"\x7fELF\x02\x01" + bytes(10) + struct.pack("<HHIQQQIHHHHHH", 3 if pie else 2, machine, 1, 0, 64, 0, 0, 64, 56, len(segments), 0, 0, 0)
     body = header + b"".join(struct.pack("<IIQQQQQQ", *segment) for segment in segments)
     return body.ljust(0x300, b"\0") + table.ljust(0x100, b"\0") + strings
 
@@ -54,7 +54,7 @@ def macho(pie=True, names=("___stack_chk_fail",), rpath=None):
 
 
 def failing(problems):
-    return {name for name, texts in problems.items() if texts}
+    return {name for build in problems.values() for name, texts in build.items() if texts}
 
 
 class Programs(unittest.TestCase):
@@ -143,22 +143,46 @@ class Folder(unittest.TestCase):
             for program in check_binaries.PROGRAMS["linux"][1:]:
                 (folder / program).write_bytes(elf())
             with self.assertRaises(check_binaries.Malformed):
-                check_binaries.check(folder, "linux")
+                check_binaries.check(folder, "linux", "deb")
             (folder / "persephone").write_bytes(elf())
-            self.assertEqual(failing(check_binaries.check(folder, "linux")), set())
+            self.assertEqual(failing(check_binaries.check(folder, "linux", "deb")), set())
             (folder / "copy").mkdir()
             (folder / "copy/persephone").write_bytes(elf())
             with self.assertRaises(check_binaries.Malformed):
-                check_binaries.check(folder, "linux")
+                check_binaries.check(folder, "linux", "deb")
+
+    def test_a_program_for_other_architectures_stops_the_check(self):
+        """GIVEN a folder where one program is for another architecture
+        WHEN it is checked
+        THEN the check does not run: a build cannot be left out unseen."""
+        with tempfile.TemporaryDirectory() as name:
+            folder = Path(name)
+            for program in check_binaries.PROGRAMS["linux"]:
+                (folder / program).write_bytes(elf())
+            self.assertEqual(set(check_binaries.check(folder, "linux", "rpm")), {"rpm x64"})
+            (folder / "persephone-ui").write_bytes(elf(machine=183))
+            with self.assertRaises(check_binaries.Malformed):
+                check_binaries.check(folder, "linux", "rpm")
 
     def test_only_a_listed_program_is_a_known_gap(self):
         """GIVEN one listed and one unlisted program without a mitigation
         WHEN they are compared with the known gaps
         THEN only the unlisted one is a regression."""
-        result = {"DASA-2.1.2": ["persephone.exe: no guard", "persephone-ui.exe: no guard"]}
-        lines, regressions = check_binaries.verdict(result, {("DASA-2.1.2", "no guard"): {"persephone", "persephone-gone"}})
-        self.assertEqual(regressions, ["DASA-2.1.2 (persephone-ui: no guard)"])
-        self.assertTrue(any(line.startswith("note") and "persephone-gone" in line for line in lines))
+        result = {"exe x64": {"DASA-2.1.2": ["persephone.exe: no guard", "persephone-ui.exe: no guard"]}}
+        known = {("DASA-2.1.2", "no guard"): {("persephone", "exe x64"), ("persephone-gone", "exe x64")}}
+        lines, regressions = check_binaries.verdict(result, known)
+        self.assertEqual(regressions, ["DASA-2.1.2 (exe x64, persephone-ui: no guard)"])
+        self.assertEqual([line for line in lines if line.startswith("note") and "persephone-gone" in line], lines[-1:])
+
+    def test_a_known_gap_covers_only_its_own_build(self):
+        """GIVEN a program that is listed for one package and architecture
+        WHEN it lacks the mitigation in another package or architecture
+        THEN that is a regression: a build that was fixed cannot lose it."""
+        known = {("DASA-4.1.2", "no stack canary"): {("persephone-ui", "deb x64")}}
+        for build, expected in (("deb x64", 0), ("deb arm64", 1), ("rpm x64", 1)):
+            with self.subTest(build=build):
+                _, regressions = check_binaries.verdict({build: {"DASA-4.1.2": ["persephone-ui: no stack canary"]}}, known)
+                self.assertEqual(len(regressions), expected)
 
     def test_a_known_gap_does_not_hide_another_missing_mitigation(self):
         """GIVEN the repository's baseline, where the UI lacks only canaries
@@ -167,11 +191,20 @@ class Folder(unittest.TestCase):
         THEN the lost RELRO is a regression and the known canary gap is not."""
         known = check_baseline.known_gaps(check_baseline.BASELINE.read_text(encoding="utf-8"))
         result = {
-            "DASA-4.1.2": ["persephone-ui: no stack canary", "persephone-ui: no RELRO"],
-            "DASA-3.1.2": ["persephone-media-worker: arm64: no stack canary"],
+            "deb x64": {"DASA-4.1.2": ["persephone-ui: no stack canary", "persephone-ui: no RELRO"]},
+            "app arm64": {"DASA-3.1.2": ["persephone-media-worker: no stack canary"]},
         }
         _, regressions = check_binaries.verdict(result, known)
-        self.assertEqual(regressions, ["DASA-4.1.2 (persephone-ui: no RELRO)"])
+        self.assertEqual(regressions, ["DASA-4.1.2 (deb x64, persephone-ui: no RELRO)"])
+
+    def test_the_baseline_names_only_builds_that_exist(self):
+        """GIVEN the repository's known program gaps
+        WHEN their builds are read
+        THEN each is a package type and an architecture that this tool knows."""
+        builds = {f"{package} {arch}" for packages in check_binaries.PACKAGES.values() for package in packages for arch in ("x64", "arm64")}
+        known = check_baseline.known_gaps(check_baseline.BASELINE.read_text(encoding="utf-8"))
+        self.assertEqual(len(known), 4)
+        self.assertLessEqual({build for programs in known.values() for _, build in programs}, builds)
 
 
 if __name__ == "__main__":

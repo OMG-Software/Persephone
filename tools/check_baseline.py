@@ -13,6 +13,7 @@ from __future__ import annotations
 
 from collections import Counter
 from dataclasses import dataclass
+from itertools import product
 from pathlib import Path
 import re
 import sys
@@ -91,10 +92,14 @@ def read(text: str) -> tuple[list[Row], list[str]]:
     return rows, others
 
 
-def known_gaps(text: str) -> dict[tuple[str, str], set[str]]:
-    """The programs that are known to lack each mitigation of a requirement."""
-    rows = (cells(line) for line in sections(text).get("Known program gaps", []))
-    return {(row[0], row[1]): set(row[2].split(", ")) for row in rows if len(row) == 3 and ID.fullmatch(row[0])}
+def known_gaps(text: str) -> dict[tuple[str, str], set[tuple[str, str]]]:
+    """The programs, each with a build such as "deb arm64", that are known to
+    lack each mitigation of a requirement."""
+    gaps: dict[tuple[str, str], set[tuple[str, str]]] = {}
+    for row in (cells(line) for line in sections(text).get("Known program gaps", [])):
+        if len(row) == 4 and ID.fullmatch(row[0]):
+            gaps.setdefault((row[0], row[1]), set()).update(product(row[2].split(", "), row[3].split(", ")))
+    return gaps
 
 
 def known_advisories(text: str) -> set[tuple[str, str, str]]:
