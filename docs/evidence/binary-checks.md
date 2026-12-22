@@ -61,6 +61,11 @@ values. All are synthetic test data (a made-up `syt_` token and sender keys in
 `crates/core/src/diagnostics.rs` and `crates/core/tests/account.rs`), and
 `.gitleaksignore` lists them by commit.
 
+That first history scan had no patch for merge commits. A rerun on 22 December 2026
+with `--remerge-diff`, which adds them, found the same four values and no others,
+both at `4f74c07` and at `bf93ce8`. With `.gitleaksignore`, the scan of
+`bf93ce8` found nothing.
+
 ## Commands
 
 The mitigation and history steps exited with 0, and `sha256sum` reported each
@@ -76,10 +81,11 @@ folder nor the raw output is kept. `$f` is each program.
 | Linux programs | `readelf -hW`, `-lW`, `-dW`, `-SW` and `--dyn-syms -W` on `$f` |
 | Windows programs | `llvm-readobj --file-headers --coff-load-config $f` (also the certificate table) and `--coff-imports` on the core and the UI |
 | macOS programs | `llvm-otool -arch <arch> -hv $f`, `-l $f`, and `llvm-nm --arch=<arch> -u $f` |
-| macOS signature and entitlements | `python3 -I macsig.py` on the four programs: the [script below](#macos-signature-script). `codesign` needs macOS and was not run. |
+| macOS signature and entitlements | `python3 -I macsig.py $A/mac/Persephone.app/Contents/MacOS/*`. The script is [below](#macos-signature-script), with the command that writes it to a file. `codesign` needs macOS and was not run. |
 | Mitigations | `python3 tools/check_binaries.py --platform linux` on `deb-amd64/r`, `deb-arm64/r` and `appimg/usr/bin`; `--platform macos` on `mac`; `--platform windows` on a copy of the MSI programs with their installed names |
 | Secrets in the files | `gitleaks dir --no-banner --redact` on each unpacked folder |
-| Secrets in the history | `gitleaks git --no-banner --redact --log-opts=HEAD .` |
+| Secrets in the history, first scan | `gitleaks git --no-banner --redact --log-opts=HEAD .` (no merge patches) |
+| Secrets in the history, rerun | `gitleaks git --no-banner --redact --log-opts="--remerge-diff <commit>" <bare clone>`, run in an empty folder so that no `.gitleaksignore` applies: exit status 1, four findings. The command of `security.yml`, `gitleaks git --no-banner --redact --log-opts="--remerge-diff HEAD" .`, in the checkout: exit status 0. |
 
 The programs come from commit `4f74c07` and its `Cargo.lock`. The mitigation
 check ran three times on 22 December 2026, each time over the same five folders
@@ -94,8 +100,17 @@ commit:
 
 ## macOS signature script
 
-The original script, without one trailing space. It finds the code directory (`fade0c02`),
-entitlements (`fade7171`) and CMS (`fade0b01`) blobs and prints the flags.
+The original script, without one trailing space. It finds the code directory
+(`fade0c02`), entitlements (`fade7171`) and CMS (`fade0b01`) blobs and prints the
+flags. It is not a file of the repository. To write it to `macsig.py`, run this
+from the repository root:
+
+```bash
+sed -n '/^```python$/,/^```$/p' docs/evidence/binary-checks.md | sed '1d;$d' > macsig.py
+```
+
+A rerun on 22 December 2026 with the script extracted this way gave the same result
+for the four programs.
 
 ```python
 import struct,sys
