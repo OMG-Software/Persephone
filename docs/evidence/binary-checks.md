@@ -21,9 +21,9 @@ files matched its `SHA256SUMS`, which is itself unsigned:
 | `Persephone_0.4.1_universal-unsigned.app.zip` | `40271b4e157724c73412df72a9216fb0f2f001d3375e01d1de452693f88365f9` |
 | `Persephone_0.4.1_x64_en-US-unsigned.msi` | `dddeb8fa2a37b614f33049ac9a990e1e149c805300ba75465c27a47dc8e70dbd` |
 
-Not inspected: the arm64 AppImage, both `.rpm` files, the `.pkg.tar.zst`, the
-`.dmg` and the NSIS installer. The same jobs make them from the same programs,
-but that was not checked here.
+The other six release files were inspected later:
+[The other six release files](#the-other-six-release-files). The sections up to
+there are about the five files above.
 
 ## Results
 
@@ -133,6 +133,57 @@ the listings below, run this from the repository root:
 sed -n '/^## macOS signature script$/,/^```$/p' docs/evidence/binary-checks.md | sed '1,/^```python$/d;$d' > macsig.py
 sed -n '/^## Text extraction script$/,/^```$/p' docs/evidence/binary-checks.md | sed '1,/^```python$/d;$d' > texts.py
 ```
+
+## The other six release files
+
+Inspected on 22 December 2026, after the five files above and with the same
+tools, plus GNU `cpio` and `rpm2cpio`. They come from the same `latest`
+pre-release and commit `4f74c07`; its `SHA256SUMS` had not changed. The checker
+and the baseline are those of commit `467599e7f681e63e76d0805e5ec45999c70ed4ca`.
+
+| File | SHA-256 |
+| --- | --- |
+| `Persephone-0.4.1-1.aarch64-unsigned.rpm` | `24557809b517ad7e82db8cc8d3fd226194a4bc2b8692a20dd6a6479734f15fb2` |
+| `persephone-0.4.1-1-x86_64-unsigned.pkg.tar.zst` | `4c276ab56f20e59a58beda9365ba6f07ebf48589d3e0eb2ef356c7590539ccaa` |
+| `Persephone-0.4.1-1.x86_64-unsigned.rpm` | `78e88e8d8ba720f92dc685e93ad3d67ace3d8ebf89e2133e4650e837d620e45a` |
+| `Persephone_0.4.1_aarch64-unsigned.AppImage` | `c4ea5f703d125518c82715c9f6640acfcc17d47208e9409b9b6f5ec22aab6bf0` |
+| `Persephone_0.4.1_universal-unsigned.dmg` | `9fab695eed369f2655caa3c23de070e6b372a98c25a91efbc9baf302a97c1fd4` |
+| `Persephone_0.4.1_x64-setup-unsigned.exe` | `c446da39d881eeaf3aae397081ffc9c52f90dec062f3ef6530a479885fb16c53` |
+
+| Unpacked file | Programs, compared with the first five files | Mitigation check | Files scanned for secrets | Findings |
+| --- | --- | --- | --- | --- |
+| `.rpm` x64 | the `.deb` x64 programs; the UI differs in 3 bytes | 0, known gaps only | 11 | none |
+| `.rpm` arm64 | the `.deb` arm64 programs; the UI differs in 3 bytes | 0, known gaps only | 11 | none |
+| `.pkg.tar.zst` x64 | identical to the `.deb` x64 programs | 0, known gaps only | 14 | none |
+| AppImage arm64 | four different files | 0, known gaps only | 376 | the same 10 GnuTLS keys as in the x64 AppImage |
+| `.dmg` | identical to the `.app.zip` programs | 0, known gaps only | 8 | none |
+| NSIS installer | identical to the MSI programs | 0, known gaps only | 14, and the installer itself | none |
+
+- The 3 bytes of the x64 UI are Tauri's name of the package type (`DEB` or `RPM`).
+- As in the x64 AppImage, the arm64 AppImage's programs use only the library
+  search path `$ORIGIN/../lib`. The `.rpm` and Arch programs use none.
+- The `.dmg` programs have no entitlements, in XML or DER form, and the same
+  signature flags as the `.app.zip` programs.
+- Control: a made-up token added to a copy of the NSIS package's UI and of the
+  arm64 `.rpm`'s UI was reported in both.
+
+The NSIS package also has programs that Persephone does not build: the installer,
+`uninstall.exe`, which stays on the computer, and five plug-in libraries. All
+seven are 32-bit and unsigned. All have `DYNAMICBASE`, `NXCOMPAT` and `NO_SEH`.
+`NO_SEH` says that the program uses no structured exception handler, so there is
+no SafeSEH table. High-entropy ASLR does not apply to 32-bit programs.
+
+| Step | Command | Exit status |
+| --- | --- | --- |
+| Checksums | `sha256sum --strict -c six.sha256`, with only the lines of the six files | 0, six files OK |
+| Unpack each `.rpm` | `rpm2cpio <file> \| cpio -idm --quiet --no-absolute-filenames`, with `pipefail` | 0, 0 |
+| Unpack the Arch package | `tar --zstd -xf <file>` | 0 |
+| Unpack the AppImage, `.dmg` and NSIS installer | `7z x -y` | 0, 0, 0 |
+| Mitigations | `python3 tools/check_binaries.py --platform linux --package rpm` on both `.rpm`, `--package deb` on the Arch package, `--package appimage` on `usr/bin` of the AppImage; `--platform macos` on the `.dmg`; `--platform windows` on the NSIS files | 0 for all six |
+| Linux programs | `readelf`, as in [Commands](#commands) | 0 for all |
+| macOS signature and entitlements | `python3 -I macsig.py` on the four `.dmg` programs | 0 |
+| Installer, uninstaller and plug-ins | `llvm-readobj --file-headers --coff-load-config` | 0 for all |
+| Secrets | `texts.py`, then `gitleaks dir --no-banner --redact` on its output, run in an empty folder | 1 for the AppImage and both controls, 0 for the others |
 
 ## macOS signature script
 
