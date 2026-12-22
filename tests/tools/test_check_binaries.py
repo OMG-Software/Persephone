@@ -42,15 +42,24 @@ def pe(flags=0x40 | 0x20 | 0x100 | 0x4000, guard=0x500, machine=0x8664, magic=0x
     return (head + bytes(optional) + section).ljust(0x200, b"\0") + bytes(config)
 
 
-def macho(pie=True, names=("___stack_chk_fail",), rpath=None):
+def macho(pie=True, names=("___stack_chk_fail",), rpath=None, cpu=0x0100000C):
     strings = b"\0" + b"".join(name.encode() + b"\0" for name in names)
     commands = [struct.pack("<IIIIII", 2, 24, 0, 0, 0x200, len(strings))]
     if rpath is not None:
         text = (rpath.encode() + b"\0").ljust(52, b"\0")
         commands.append(struct.pack("<III", 0x8000001C, 64, 12) + text)
     body = b"".join(commands)
-    header = struct.pack("<IiiIIIII", 0xFEEDFACF, 0x0100000C, 0, 2, len(commands), len(body), 0x200000 if pie else 0, 0)
+    header = struct.pack("<IiiIIIII", 0xFEEDFACF, cpu, 0, 2, len(commands), len(body), 0x200000 if pie else 0, 0)
     return (header + body).ljust(0x200, b"\0") + strings
+
+
+def universal(*slices):
+    """A universal file: for each slice its CPU type, CPU subtype and program."""
+    head, body = struct.pack(">II", 0xCAFEBABE, len(slices)), b""
+    for cpu, subtype, data in slices:
+        head += struct.pack(">IIIII", cpu, subtype, 0x200 + len(body), len(data), 0)
+        body += data
+    return head.ljust(0x200, b"\0") + body
 
 
 def failing(problems):
@@ -122,6 +131,16 @@ class Programs(unittest.TestCase):
         ):
             with self.subTest(change=change):
                 self.assertEqual(failing(check_binaries.macho(macho(**change))), {requirement})
+
+    def test_each_architecture_of_a_universal_file_is_reported(self):
+        """GIVEN a universal file
+        WHEN it has two architectures, or two programs for one
+        THEN each architecture keeps its own problems, and the second file is
+        refused: its good program could hide the bad one."""
+        both = check_binaries.macho(universal((0x01000007, 3, macho(cpu=0x01000007)), (0x0100000C, 0, macho(names=()))))
+        self.assertEqual({arch: failing({arch: problems}) for arch, problems in both.items()}, {"x64": set(), "arm64": {"DASA-3.1.2"}})
+        with self.assertRaises(check_binaries.Malformed):
+            check_binaries.macho(universal((0x0100000C, 0, macho(pie=False)), (0x0100000C, 2, macho())))
 
     def test_a_file_that_is_no_program_is_refused(self):
         """GIVEN empty, cut and foreign files

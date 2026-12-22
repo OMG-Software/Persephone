@@ -672,7 +672,7 @@ jobs:
       - name: Install Tauri prerequisites
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev build-essential pkg-config file librsvg2-dev libayatana-appindicator3-dev libpipewire-0.3-dev libclang-dev rpm2cpio cpio
+          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev build-essential pkg-config file librsvg2-dev libayatana-appindicator3-dev libpipewire-0.3-dev libclang-dev rpm2cpio cpio squashfs-tools
 
       # Ubuntu 22.04's PipeWire 0.3.48 headers are older than the pipewire
       # crates need. The script unpacks hash-pinned PipeWire 1.0.5 headers and
@@ -785,7 +785,8 @@ jobs:
       # The programs' mitigations against the security baseline's known gaps.
       # Each package is checked, because bundling can change a program: the
       # AppImage's have another library search path. The Arch package holds the
-      # .deb's files. The AppImage unpacks itself, without FUSE.
+      # .deb's files. No package is run here: the AppImage's file system starts
+      # where its ELF runtime ends, after the section headers.
       - name: Check the programs' mitigations
         run: |
           bundle="$PWD/.local/build/rust/$TRIPLE/release/bundle"
@@ -793,7 +794,8 @@ jobs:
           dpkg-deb -x "$bundle"/deb/*.deb "$RUNNER_TEMP/check/deb"
           rpm2cpio "$bundle"/rpm/*.rpm > "$RUNNER_TEMP/check/rpm.cpio"
           (cd "$RUNNER_TEMP/check/rpm" && cpio -idm --quiet < ../rpm.cpio)
-          (cd "$RUNNER_TEMP/check/appimage" && "$bundle"/appimage/*.AppImage --appimage-extract > /dev/null)
+          offset=$(LC_ALL=C readelf -hW "$bundle"/appimage/*.AppImage | awk -F: '/Start of section headers/ {start = $2 + 0} /Size of section headers/ {size = $2 + 0} /Number of section headers/ {count = $2 + 0} END {print start + size * count}')
+          unsquashfs -no-progress -offset "$offset" -dest "$RUNNER_TEMP/check/appimage/squashfs-root" "$bundle"/appimage/*.AppImage usr/bin > /dev/null
           for programs in deb/usr/bin rpm/usr/bin appimage/squashfs-root/usr/bin; do
             echo "== $programs"
             python tools/check_binaries.py --platform linux --package "${programs%%/*}" "$RUNNER_TEMP/check/$programs"
