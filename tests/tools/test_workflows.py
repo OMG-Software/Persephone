@@ -403,6 +403,9 @@ class RepositoryWorkflows(unittest.TestCase):
                 self.assertEqual("--package" in check[0]["run"], platform == "linux")
                 self.assertNotIn("if", check[0])
                 self.assertNotIn("continue-on-error", check[0])
+                # A package that runs could choose the files that are checked.
+                self.assertNotIn("--appimage-extract", check[0]["run"])
+                self.assertEqual("unsquashfs" in check[0]["run"], platform == "linux")
 
 
 MINIMAL = """

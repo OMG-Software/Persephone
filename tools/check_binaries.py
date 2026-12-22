@@ -200,7 +200,11 @@ def macho(data: bytes) -> Problems:
         if magic != 0xFEEDFACF:
             raise Malformed("not a 64-bit Mach-O program")
         problems: dict[str, list[str]] = {name: [] for name in MEASURED["macos"]}
-        result[{0x01000007: "x64", 0x0100000C: "arm64"}.get(cpu, hex(cpu))] = problems
+        arch = {0x01000007: "x64", 0x0100000C: "arm64"}.get(cpu, hex(cpu))
+        if arch in result:
+            # Two subtypes of one architecture: the second would hide the first.
+            raise Malformed(f"more than one {arch} program in a universal file")
+        result[arch] = problems
         if kind != 2 or not flags & 0x200000:
             problems["DASA-3.1.1"].append("not a position-independent executable")
         names: set[bytes] = set()
