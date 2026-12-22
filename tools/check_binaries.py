@@ -74,7 +74,9 @@ def unsafe_library_path(path: str) -> bool:
     if origin in ("$ORIGIN", "${ORIGIN}", "@executable_path", "@loader_path"):
         # Each program is one folder below its bundle's root (usr/bin,
         # Contents/MacOS), so a path may go up once and no more.
-        return posixpath.normpath(rest).startswith("../..")
+        # "./" keeps a rest that starts with a slash relative: normpath would
+        # drop the ".." of an absolute path.
+        return posixpath.normpath(f"./{rest}").split("/")[:2] == ["..", ".."]
     return re.match(r"/(usr/)?lib(32|64)?(/|$)|/System/Library(/|$)", posixpath.normpath(path)) is None
 
 

@@ -81,14 +81,16 @@ class Programs(unittest.TestCase):
         WHEN they are checked
         THEN a path that leaves the bundle or only looks like a system folder
         is a problem."""
-        for path in ("$ORIGIN", "$ORIGIN/../lib", "${ORIGIN}/lib/../../lib", "@executable_path/../Frameworks", "@loader_path/", "/usr/lib/persephone", "/lib64"):
+        for path in ("$ORIGIN", "$ORIGIN/../lib", "${ORIGIN}/lib/../../lib", "@executable_path/../Frameworks", "@loader_path/", "$ORIGIN//../lib", "$ORIGIN/../..cache", "/usr/lib/persephone", "/lib64"):
             with self.subTest(path=path):
                 self.assertFalse(check_binaries.unsafe_library_path(path))
-        for path in ("", "lib", "$ORIGIN/../../tmp", "$ORIGIN/../lib/../../tmp", "@executable_path/../../..", "$ORIGINAL/lib", "/usr/lib/../../tmp", "/usr/library", "/tmp"):
+        for path in ("", "lib", "$ORIGIN/../../tmp", "$ORIGIN/../lib/../../tmp", "$ORIGIN//../../tmp", "@executable_path//../../tmp", "$ORIGIN/.//..//../tmp", "@executable_path/../../..", "$ORIGINAL/lib", "/usr/lib/../../tmp", "/usr/library", "/tmp"):
             with self.subTest(path=path):
                 self.assertTrue(check_binaries.unsafe_library_path(path))
         self.assertEqual(failing(check_binaries.elf(elf(runpath="$ORIGIN/../lib"))), set())
-        self.assertEqual(failing(check_binaries.elf(elf(runpath="$ORIGIN/../../tmp"))), {"DASA-1.5.2"})
+        for path in ("$ORIGIN/../../tmp", "$ORIGIN//../../tmp"):
+            self.assertEqual(failing(check_binaries.elf(elf(runpath=path))), {"DASA-1.5.2"})
+        self.assertEqual(failing(check_binaries.macho(macho(rpath="@executable_path//../../tmp"))), {"DASA-1.5.2"})
 
     def test_pe_mitigations(self):
         """GIVEN PE programs that each lack one mitigation
