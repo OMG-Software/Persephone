@@ -15,6 +15,9 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from tools import check_baseline  # noqa: E402
+
 
 LOCKFILES = ("Cargo.lock",)
 OSV_URL = "https://api.osv.dev/v1/querybatch"
@@ -168,11 +171,23 @@ def run(root: Path) -> dict[str, Any]:
     return report
 
 
+def unassessed(report: dict[str, Any], known: set[str]) -> list[str]:
+    """The advisories of the report that the baseline does not assess.
+    A withdrawn advisory needs no assessment."""
+    return sorted({
+        f"{advisory['id']} ({package['name']} {package['version']})"
+        for package in report["packages"]
+        for advisory in package["advisories"]
+        if advisory["id"] not in known and not advisory.get("withdrawn")
+    })
+
+
 def main() -> int:
     default_root = Path(__file__).resolve().parents[1]
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, default=default_root, help="repository root containing the P0 lockfiles listed in LOCKFILES")
     parser.add_argument("--output", type=Path, default=default_root / "docs/evidence/rust-advisories.json")
+    parser.add_argument("--require-assessed", action="store_true", help="exit 1 for an advisory that is not under 'Known advisories' in docs/security/baseline.md")
     args = parser.parse_args()
 
     try:
@@ -185,7 +200,14 @@ def main() -> int:
 
     print(f"OSV audit status={report['status']} queried={report['queried_package_versions']}/{report['scope']['registry_package_versions']} advisories={report['advisory_count']} batches={report['query_batches']}")
     print(f"Report: {args.output}")
-    return 0 if report["status"] == "complete" else 2
+    if report["status"] != "complete":
+        return 2
+    if args.require_assessed:
+        known = check_baseline.known_advisories(check_baseline.BASELINE.read_text(encoding="utf-8"))
+        if new := unassessed(report, known):
+            print(f"Advisories without an assessment in the security baseline: {', '.join(new)}", file=sys.stderr)
+            return 1
+    return 0
 
 
 if __name__ == "__main__":

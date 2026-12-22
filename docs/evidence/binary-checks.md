@@ -1,0 +1,61 @@
+# Checks of the published programs
+
+Checked 22 December 2026 on Fedora 45 x64 with Python 3.15.3, binutils
+`readelf`, LLVM (`llvm-readobj`, `llvm-otool`, `llvm-nm`) and gitleaks 8.30.1.
+This is a static inspection for the [security baseline](../security/baseline.md).
+**Nothing was installed or started, so it shows nothing about behaviour at run
+time.**
+
+## Files
+
+The unsigned `latest` pre-release of version 0.4.1, built by `release.yml` run
+50858396703 from commit `4f74c07b0f8843b8fa4b2aac2167fa40e58afd3b`. These five
+files matched its `SHA256SUMS`, which is itself unsigned:
+
+| File | SHA-256 |
+| --- | --- |
+| `Persephone_0.4.1_amd64-unsigned.AppImage` | `dc2f3f4a4e7211e787a6b35738f7a05fe283f443388960fa71a380548f1a7a88` |
+| `Persephone_0.4.1_amd64-unsigned.deb` | `5c2f0b47dad7f06d4816985603d894584004ffa7d6268f23846b52f6fd245b06` |
+| `Persephone_0.4.1_arm64-unsigned.deb` | `41af78f069c0979fad42ed7401b932e75181f19e023c59ce45093f59ad511522` |
+| `Persephone_0.4.1_universal-unsigned.app.zip` | `40271b4e157724c73412df72a9216fb0f2f001d3375e01d1de452693f88365f9` |
+| `Persephone_0.4.1_x64_en-US-unsigned.msi` | `dddeb8fa2a37b614f33049ac9a990e1e149c805300ba75465c27a47dc8e70dbd` |
+
+Not inspected: the arm64 AppImage, both `.rpm` files, the `.pkg.tar.zst`, the
+`.dmg` and the NSIS installer. The same jobs make them from the same programs,
+but that was not checked here.
+
+## Results
+
+`python tools/check_binaries.py --platform <platform> <folder>` ran on each
+extracted folder and exited with 0. The results agree with `readelf` and LLVM.
+
+| Check | Windows x64 | macOS (x64 and arm64) | Linux x64 and arm64 |
+| --- | --- | --- | --- |
+| Position-independent, ASLR | all 5 programs | all 4 | all 4 |
+| Non-executable stack, DEP | all 5 | not checked | all 4 |
+| High-entropy ASLR | all 5 | does not apply | does not apply |
+| Control Flow Guard | **none** | does not apply | does not apply |
+| Full RELRO | does not apply | does not apply | all 4 |
+| Stack canary symbol | not checked | missing in `persephone-media-worker` | missing in `persephone-ui` and `persephone-media-worker` |
+| Fortified functions | does not apply | does not apply | missing in `persephone-ui` and `persephone-media-worker` |
+| Library search paths | see below | none | none in the `.deb` files; `$ORIGIN/../lib` in the AppImage |
+| Signature | none (empty certificate table) | ad-hoc linker signature on arm64 only, flags `0x20002`, no Hardened Runtime | none |
+| Entitlements | does not apply | none | does not apply |
+
+- A canary or fortify symbol shows that at least one part of the program uses
+  the mitigation. It does not show that every function does. In the core and
+  the call worker the symbols come from C and C++ libraries.
+- `persephone.exe` imports `VCRUNTIME140.dll`, `credui.dll`, `wintrust.dll`,
+  `userenv.dll` and others when it loads, before its own hardening starts.
+- `persephone-ui.exe` asks for `asInvoker`. The other four Windows programs
+  carry no execution level.
+- No program contains `PERSEPHONE_DEV_` or `DEVELOPMENT BUILD`. The Linux
+  programs have a symbol table and no debug sections.
+
+## Secret scan
+
+`gitleaks dir` found nothing in the extracted `.deb` files, MSI, AppImage
+programs and macOS app. `gitleaks git` over the history of `4f74c07` found four
+values. All are synthetic test data (a made-up `syt_` token and sender keys in
+`crates/core/src/diagnostics.rs` and `crates/core/tests/account.rs`), and
+`.gitleaksignore` lists them by commit.

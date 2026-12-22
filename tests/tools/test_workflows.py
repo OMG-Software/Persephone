@@ -309,6 +309,35 @@ class RepositoryWorkflows(unittest.TestCase):
         self.assertEqual(downloads, ["${{ env.WORK }}/in"])
 
 
+    def test_release_builds_use_no_cargo_features(self):
+        """GIVEN release.yml
+        WHEN its jobs build the programs
+        THEN no build turns on a Cargo feature, so `dev-disposable-servers`
+        cannot reach a release (DASA-1.8.2). Tools installed with
+        `cargo install` may use features."""
+        builds = 0
+        for job_id, job in jobs(load(WORKFLOWS / "release.yml")):
+            for step in steps(job):
+                run = str(step.get("run", "")).replace("\\\n", " ")
+                for line in run.splitlines():
+                    if re.search(r"\bcargo (tauri )?build\b", line):
+                        builds += 1
+                        self.assertNotRegex(line, r"--(all-)?features|\s-F", f"job {job_id}")
+        self.assertGreaterEqual(builds, 6)
+
+    def test_each_release_build_checks_the_programs_mitigations(self):
+        """GIVEN release.yml
+        WHEN a job builds the programs of a platform
+        THEN it compares their mitigations with the security baseline."""
+        release_jobs = load(WORKFLOWS / "release.yml")["jobs"]
+        for job_id, platform in (("windows-build", "windows"), ("linux", "linux"), ("macos-build", "macos")):
+            with self.subTest(job=job_id):
+                check = [step for step in steps(release_jobs[job_id]) if f"check_binaries.py --platform {platform}" in str(step.get("run", ""))]
+                self.assertEqual(len(check), 1)
+                self.assertNotIn("if", check[0])
+                self.assertNotIn("continue-on-error", check[0])
+
+
 MINIMAL = """
 on:
   push: {branches: [main]}

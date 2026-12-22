@@ -9,7 +9,7 @@
 - [SDK lifecycle completion contract](architecture/sdk-lifecycle.md): required stop-and-join ownership before lock, logout or store handoff can be approved.
 - [Image messaging design](architecture/image-messaging.md): P5 design for sending and receiving images, pixel transport and limits; built on Windows.
 - [Security design](architecture/security-design.md): proposed threat boundaries, controls, and release gates, and why the web view is the more secure design.
-- [CASA security minimum](casa-requirements.md): the 48 CASA 2.1.1 requirements (OWASP ASVS 4.0.3) that every change must keep, with status, evidence, open gaps and the rules for every pull request.
+- [Security baseline](security/baseline.md): the DASA requirements, the selected CASA requirements and our own web view controls that every change must keep, with status, evidence, open gaps and rules.
 - [Development guide](development.md): workspace commands, toolchain requirements, and local data layout.
 - [Release guide](release.md): signing secrets, cutting a draft release, and verifying downloads.
 - [Room tools](room-tools.md): drafts, partial local message search, ignore/report disclosures, room organisation, date navigation, pins, attachment browsing, search filters and connection health; implemented, with automated checks recorded and native UI/live-server acceptance open.

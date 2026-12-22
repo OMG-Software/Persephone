@@ -1,0 +1,155 @@
+"""The program checker (tools/check_binaries.py), on small made-up headers."""
+
+from pathlib import Path
+import struct
+import tempfile
+import unittest
+
+from tools import check_binaries
+
+
+def elf(pie=True, stack=6, relro=True, now=True, names=("__stack_chk_fail", "__memcpy_chk"), runpath=None):
+    """A 64-bit ELF header with program headers, a dynamic table and strings."""
+    strings = b"\0" + b"".join(name.encode() + b"\0" for name in names)
+    path_at = len(strings)
+    if runpath is not None:
+        strings += runpath.encode() + b"\0"
+    dynamic = [(5, 0x400), (10, len(strings))]
+    dynamic += [(30, 8)] if now else []
+    dynamic += [(29, path_at)] if runpath is not None else []
+    table = b"".join(struct.pack("<qQ", *entry) for entry in [*dynamic, (0, 0)])
+    size = 0x400 + len(strings)
+    segments = [(1, 5, 0, 0, 0, size, size, 1), (2, 6, 0x300, 0x300, 0, len(table), len(table), 8), (0x6474E551, stack, 0, 0, 0, 0, 0, 1)]
+    segments += [(3, 4, 0, 0, 0, 0, 0, 1)] if pie else []
+    segments += [(0x6474E552, 4, 0, 0, 0, 0, 0, 1)] if relro else []
+    header = b"\x7fELF\x02\x01" + bytes(10) + struct.pack("<HHIQQQIHHHHHH", 3 if pie else 2, 62, 1, 0, 64, 0, 0, 64, 56, len(segments), 0, 0, 0)
+    body = header + b"".join(struct.pack("<IIQQQQQQ", *segment) for segment in segments)
+    return body.ljust(0x300, b"\0") + table.ljust(0x100, b"\0") + strings
+
+
+def pe(flags=0x40 | 0x20 | 0x100 | 0x4000, guard=0x500, machine=0x8664, magic=0x20B):
+    """A PE header with one section that holds the load configuration."""
+    optional = bytearray(240)
+    struct.pack_into("<H", optional, 0, magic)
+    struct.pack_into("<H", optional, 70, flags)
+    struct.pack_into("<I", optional, 108, 16)
+    struct.pack_into("<II", optional, 112 + 80, 0x1000, 320)
+    config = bytearray(320)
+    struct.pack_into("<I", config, 0, 320)
+    struct.pack_into("<I", config, 144, guard)
+    section = b".rdata\0\0" + struct.pack("<IIII", 320, 0x1000, 320, 0x200) + bytes(16)
+    head = b"MZ" + bytes(58) + struct.pack("<I", 64) + b"PE\0\0" + struct.pack("<HHIIIHH", machine, 1, 0, 0, 0, 240, 2)
+    return (head + bytes(optional) + section).ljust(0x200, b"\0") + bytes(config)
+
+
+def macho(pie=True, names=("___stack_chk_fail",), rpath=None):
+    strings = b"\0" + b"".join(name.encode() + b"\0" for name in names)
+    commands = [struct.pack("<IIIIII", 2, 24, 0, 0, 0x200, len(strings))]
+    if rpath is not None:
+        text = (rpath.encode() + b"\0").ljust(52, b"\0")
+        commands.append(struct.pack("<III", 0x8000001C, 64, 12) + text)
+    body = b"".join(commands)
+    header = struct.pack("<IiiIIIII", 0xFEEDFACF, 0x0100000C, 0, 2, len(commands), len(body), 0x200000 if pie else 0, 0)
+    return (header + body).ljust(0x200, b"\0") + strings
+
+
+def failing(problems):
+    return {name for name, texts in problems.items() if texts}
+
+
+class Programs(unittest.TestCase):
+    def test_elf_mitigations(self):
+        """GIVEN ELF programs that each lack one mitigation
+        WHEN they are checked
+        THEN only the requirement for that mitigation fails."""
+        self.assertEqual(failing(check_binaries.elf(elf())), set())
+        for change, requirement in (
+            ({"pie": False}, "DASA-4.1.1"),
+            ({"stack": 7}, "DASA-4.1.1"),
+            ({"relro": False}, "DASA-4.1.2"),
+            ({"now": False}, "DASA-4.1.2"),
+            ({"names": ("__memcpy_chk",)}, "DASA-4.1.2"),
+            ({"names": ("__stack_chk_fail",)}, "DASA-4.1.3"),
+            ({"runpath": "/tmp/lib"}, "DASA-1.5.2"),
+            ({"runpath": "$ORIGIN/../lib:"}, "DASA-1.5.2"),
+        ):
+            with self.subTest(change=change):
+                self.assertEqual(failing(check_binaries.elf(elf(**change))), {requirement})
+
+    def test_a_bundled_library_folder_is_allowed(self):
+        """GIVEN a search path inside the bundle
+        WHEN the program is checked
+        THEN it is no problem."""
+        self.assertEqual(failing(check_binaries.elf(elf(runpath="$ORIGIN/../lib"))), set())
+
+    def test_pe_mitigations(self):
+        """GIVEN PE programs that each lack one mitigation
+        WHEN they are checked
+        THEN only the requirement for that mitigation fails. The guard flag
+        without a guard table is not enough."""
+        self.assertEqual(failing(check_binaries.pe(pe())), set())
+        full = 0x40 | 0x20 | 0x100 | 0x4000
+        for change, requirement in (
+            ({"flags": full & ~0x40}, "DASA-2.1.1"),
+            ({"flags": full & ~0x100}, "DASA-2.1.1"),
+            ({"flags": full & ~0x20}, "DASA-2.1.3"),
+            ({"flags": full & ~0x4000}, "DASA-2.1.2"),
+            ({"guard": 0x100}, "DASA-2.1.2"),
+            ({"machine": 0x14C, "magic": 0x10B}, "DASA-2.1.4"),
+        ):
+            with self.subTest(change=change):
+                self.assertEqual(failing(check_binaries.pe(pe(**change))), {requirement})
+
+    def test_macho_mitigations(self):
+        """GIVEN Mach-O programs that each lack one mitigation
+        WHEN they are checked
+        THEN only the requirement for that mitigation fails."""
+        self.assertEqual(failing(check_binaries.macho(macho(rpath="@executable_path/../Frameworks"))), set())
+        for change, requirement in (
+            ({"pie": False}, "DASA-3.1.1"),
+            ({"names": ()}, "DASA-3.1.2"),
+            ({"rpath": "/Users/build/lib"}, "DASA-1.5.2"),
+        ):
+            with self.subTest(change=change):
+                self.assertEqual(failing(check_binaries.macho(macho(**change))), {requirement})
+
+    def test_a_file_that_is_no_program_is_refused(self):
+        """GIVEN empty, cut and foreign files
+        WHEN they are read
+        THEN each reader refuses them instead of passing them."""
+        for reader, good in ((check_binaries.elf, elf()), (check_binaries.pe, pe()), (check_binaries.macho, macho())):
+            for data in (b"", good[:40], b"#!/bin/sh\n" + bytes(100)):
+                with self.subTest(reader=reader.__name__, size=len(data)), self.assertRaises(check_binaries.Malformed):
+                    reader(data)
+
+
+class Folder(unittest.TestCase):
+    def test_a_missing_or_repeated_program_stops_the_check(self):
+        """GIVEN a folder without one program, or with one twice
+        WHEN it is checked
+        THEN the check does not run, so it cannot pass."""
+        with tempfile.TemporaryDirectory() as name:
+            folder = Path(name)
+            for program in check_binaries.PROGRAMS["linux"][1:]:
+                (folder / program).write_bytes(elf())
+            with self.assertRaises(check_binaries.Malformed):
+                check_binaries.check(folder, "linux")
+            (folder / "persephone").write_bytes(elf())
+            self.assertEqual(failing(check_binaries.check(folder, "linux")), set())
+            (folder / "copy").mkdir()
+            (folder / "copy/persephone").write_bytes(elf())
+            with self.assertRaises(check_binaries.Malformed):
+                check_binaries.check(folder, "linux")
+
+    def test_only_a_listed_program_is_a_known_gap(self):
+        """GIVEN one listed and one unlisted program without a mitigation
+        WHEN they are compared with the known gaps
+        THEN only the unlisted one is a regression."""
+        result = {"DASA-2.1.2": ["persephone.exe: no guard", "persephone-ui.exe: no guard"]}
+        lines, regressions = check_binaries.verdict(result, {"DASA-2.1.2": {"persephone", "persephone-gone"}})
+        self.assertEqual(regressions, ["DASA-2.1.2 (persephone-ui)"])
+        self.assertTrue(any(line.startswith("note") and "persephone-gone" in line for line in lines))
+
+
+if __name__ == "__main__":
+    unittest.main()

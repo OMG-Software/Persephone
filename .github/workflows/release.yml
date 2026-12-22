@@ -332,6 +332,10 @@ jobs:
           cp "$RUNNER_TEMP/tools/bin/cargo-tauri.exe" "$RUNNER_TEMP/stage/tauri-cli/cargo-tauri.exe"
           ls -l "$RUNNER_TEMP/stage/exes" "$RUNNER_TEMP/stage/tauri-cli"
 
+      # The programs' mitigations against the security baseline's known gaps.
+      - name: Check the programs' mitigations
+        run: python tools/check_binaries.py --platform windows "$RUNNER_TEMP/stage/exes"
+
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: stage-windows-exes-unsigned
@@ -778,6 +782,13 @@ jobs:
           cargo tauri build --target "$TRIPLE" --no-bundle --config ../.local/release/tauri.release.json -- --locked
           cargo tauri bundle --target "$TRIPLE" --bundles appimage,deb,rpm --config ../.local/release/tauri.release.json
 
+      # The programs' mitigations against the security baseline's known gaps.
+      # From the .deb, whose files the Arch package also uses.
+      - name: Check the programs' mitigations
+        run: |
+          dpkg-deb -x ".local/build/rust/$TRIPLE/release/bundle/deb/"*.deb "$RUNNER_TEMP/deb"
+          python tools/check_binaries.py --platform linux "$RUNNER_TEMP/deb/usr/bin"
+
       - name: Collect the bundles
         run: |
           mkdir -p .local/release/out
@@ -1035,6 +1046,10 @@ jobs:
       - name: Bundle the app without signing
         working-directory: src-tauri
         run: cargo tauri bundle --target "$TRIPLE" --bundles app --no-sign --config ../.local/release/tauri.release.json
+
+      # The programs' mitigations against the security baseline's known gaps.
+      - name: Check the programs' mitigations
+        run: python tools/check_binaries.py --platform macos ".local/build/rust/$TRIPLE/release/bundle/macos/Persephone.app"
 
       - name: Pack the unsigned app
         run: |

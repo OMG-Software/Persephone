@@ -20,36 +20,34 @@ how to make a change and how changes are reviewed.
 * Use synthetic accounts and data only. Keep secrets, real chat data and
   unredacted logs out of commits; use the ignored `.local/` folder for them.
 
-## Security minimum
+## Security baseline
 
-[docs/casa-requirements.md](docs/casa-requirements.md) sets the security
-minimum: the App Defense Alliance CASA specification 2.1.1, on OWASP ASVS
-4.0.3. Its [rules for every change](docs/casa-requirements.md#rules-for-every-change)
-apply to every change, not only to changes labelled "security". In short:
+[docs/security/baseline.md](docs/security/baseline.md) sets the security
+minimum: the App Defense Alliance's DASA requirements for desktop
+applications, the CASA requirements that apply to Persephone, and our own
+`LOCAL-*` controls. Its [rules](docs/security/baseline.md#rules-for-every-change)
+apply to every change, not only to changes labelled "security". The steps are
+the [security baseline gate](AGENTS.md#security-baseline-gate). In short:
 
-1. All work meets or exceeds CASA: a change adds no gap and erodes nothing.
-   Features, refactors, dependency updates, build and CI changes and
-   documentation can all weaken a control.
+1. A change is blocked if a PASS becomes FAIL or UNKNOWN, if a FAIL gets
+   worse, or if new functionality does not meet a requirement that applies.
+   Severity does not matter.
 2. You are responsible for the pull request that you raise, also when an
-   agent prepares it for you. Before you open it, check the change against
-   the CASA document. In the pull request, name each requirement that the
-   change touches by its CASA ID, and say how it still holds, or say why it
-   touches none.
-3. Do not erode the minimum: no lower status, no weaker or removed evidence,
-   no wider or untrue "Not applicable" reason, no new switch, build feature or
-   environment variable that turns a control off or loosens it, and no looser
-   project rule beyond CASA. If the work needs one of these, ask the owner
-   before you raise the pull request.
-4. A failure against CASA blocks the change, whatever its severity. Record a
-   new gap in the CASA document. While any gap is open, feature work waits;
-   a change that closes a gap, and any other change that is not feature work
-   and erodes nothing, can go ahead.
+   agent prepares it for you. Do the gate before you open it, and put its
+   report in the pull request.
+3. Do not erode the baseline: no lower status, no weaker or removed evidence
+   or CI check, no wider or untrue "N/A" or "not selected" reason, no new
+   switch, build feature or environment variable that turns a control off or
+   loosens it, and no looser project rule. If the work needs one of these, ask
+   the owner before you raise the pull request.
+4. Record a new gap in the baseline. While G1, G2, G3 or G4 is open, feature
+   work waits. The other gaps must not get worse, but do not hold features.
 
 ## Make a change
 
 * Start from `main`. Keep unrelated changes out of the branch.
 * Do not change dependency versions or features as a side effect. A
-  dependency update is a change of its own, with its own CASA check (6.1.1 at
+  dependency update is a change of its own, with its own gate (DASA-1.5.1 at
   least).
 * Add behaviour tests for changed contracts, including rejection and failure
   paths.
@@ -60,29 +58,31 @@ apply to every change, not only to changes labelled "security". In short:
 ## Raise a pull request
 
 Use the [pull request template](.github/pull_request_template.md). It has the
-headings that [AGENTS.md](AGENTS.md#pull-requests) requires, a "CASA
-requirements this touches" section, and the author's checkbox. Tick the box
+headings that [AGENTS.md](AGENTS.md#pull-requests) requires, a "Security
+baseline" section for the gate's report, and the author's checkbox. Tick the box
 only when you checked the change before you raised it, it erodes nothing, and
-you updated the entry of each affected requirement in the CASA document.
+you updated the row of each affected requirement in the baseline.
 
 ## Review
 
 The author's check comes first. The reviewer's check is a second line of
 defence. The reviewer:
 
-* sends back a pull request that does not name its CASA requirements, or
+* sends back a pull request without the gate's report, or
   whose checkbox is not ticked;
 * compares the named requirements with the changed files, using the
-  [code-area map](docs/casa-requirements.md#code-areas-and-the-requirements-they-touch);
+  "Affected by" column of the baseline;
 * checks that the evidence named for each touched requirement still exists
   and still passes;
 * refuses any erosion that the owner has not approved;
-* blocks the change on any failure against CASA, whatever its severity; and
-* holds back feature work while a gap in the CASA document is open.
+* blocks the change on any regression, whatever its severity; and
+* holds back feature work while G1, G2, G3 or G4 is open.
 
 The required CI checks must pass before a pull request merges
 ([ADR-0051](docs/adr/0051-tier-ci-by-event-and-run-the-full-matrix-in-the-merge-queue.md)).
-CI does not run the CASA check, the dependency audit or live homeservers.
+They check that the baseline is complete and that its evidence exists, not
+that a change keeps it. `security.yml` scans for secrets and for known
+vulnerabilities. CI does not run live homeservers.
 
 ## Licence
 

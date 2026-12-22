@@ -1,0 +1,269 @@
+#!/usr/bin/env python3
+"""Check the exploit mitigations of Persephone's release programs (DASA).
+
+Reads the headers of the first-party ELF, PE and Mach-O programs in a folder
+and reports, for each DASA requirement, the programs that do not meet it. It
+runs nothing from the folder and needs only the standard library.
+
+The baseline (docs/security/baseline.md, "Known program gaps") decides the exit
+status. A program that fails a requirement and is not listed for it there is a
+regression, and the run fails. A listed program is a known gap: it is printed
+and does not fail the run. A listed program that passes is printed too, so that
+the list can be made shorter.
+
+Exit status: 0 no regression, 1 regression, 2 the check could not run.
+"""
+
+from __future__ import annotations
+
+import argparse
+from pathlib import Path
+import struct
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from tools import check_baseline  # noqa: E402
+
+
+# The first-party programs of each bundle. The Windows screen helper
+# (ADR-0067) has no counterpart on the other platforms.
+PROGRAMS = {
+    "linux": ("persephone", "persephone-ui", "persephone-media-worker", "persephone-call-worker"),
+    "macos": ("persephone", "persephone-ui", "persephone-media-worker", "persephone-call-worker"),
+    "windows": (
+        "persephone.exe",
+        "persephone-ui.exe",
+        "persephone-media-worker.exe",
+        "persephone-call-worker.exe",
+        "persephone-screen-helper.exe",
+    ),
+}
+
+# The requirements this tool measures on each platform. Library paths
+# (DASA-1.5.2) are one part of that requirement on Linux and macOS.
+MEASURED = {
+    "linux": ("DASA-1.5.2", "DASA-4.1.1", "DASA-4.1.2", "DASA-4.1.3"),
+    "macos": ("DASA-1.5.2", "DASA-3.1.1", "DASA-3.1.2"),
+    "windows": ("DASA-2.1.1", "DASA-2.1.2", "DASA-2.1.3", "DASA-2.1.4"),
+}
+
+
+class Malformed(Exception):
+    """The file is not a program this tool can read."""
+
+
+def unpack(form: str, data: bytes, offset: int) -> tuple[int, ...]:
+    if offset < 0 or offset + struct.calcsize(form) > len(data):
+        raise Malformed("a header points outside the file")
+    return struct.unpack_from(form, data, offset)
+
+
+def c_string(data: bytes, offset: int) -> str:
+    end = data.find(b"\0", offset)
+    if offset < 0 or offset >= len(data) or end < 0:
+        raise Malformed("a string points outside the file")
+    return data[offset:end].decode("utf-8", "replace")
+
+
+def unsafe_library_path(path: str) -> bool:
+    """A search path is safe when it is a system folder, or a folder inside
+    the bundle named from the program's own place."""
+    if path.startswith(("/usr/lib", "/lib", "/System/Library")):
+        return "/../" in f"{path}/"
+    for origin in ("$ORIGIN", "${ORIGIN}", "@executable_path", "@loader_path"):
+        if path == origin or path.startswith(f"{origin}/"):
+            return False
+    return True
+
+
+def elf(data: bytes) -> dict[str, list[str]]:
+    """The problems of one 64-bit little-endian ELF program, by requirement."""
+    if data[:6] != b"\x7fELF\x02\x01":
+        raise Malformed("not a 64-bit little-endian ELF file")
+    kind, = unpack("<H", data, 16)
+    table, = unpack("<Q", data, 32)
+    size, count = unpack("<HH", data, 54)
+    segments = [unpack("<IIQQQQQQ", data, table + index * size) for index in range(count)]
+
+    def file_offset(address: int) -> int:
+        for segment, _, offset, start, _, in_file, _, _ in segments:
+            if segment == 1 and start <= address < start + in_file:
+                return offset + address - start
+        raise Malformed("an address is in no loaded segment")
+
+    dynamic: list[tuple[int, int]] = []
+    for segment, _, offset, _, _, in_file, _, _ in segments:
+        if segment == 2:
+            for at in range(offset, offset + in_file, 16):
+                tag, value = unpack("<qQ", data, at)
+                if tag == 0:
+                    break
+                dynamic.append((tag, value))
+    entries = dict(dynamic)
+    strings, names = 0, set()
+    if 5 in entries and 10 in entries:
+        strings = file_offset(entries[5])
+        names = set(data[strings : strings + entries[10]].split(b"\0"))
+
+    problems: dict[str, list[str]] = {name: [] for name in MEASURED["linux"]}
+    if kind != 3 or not any(segment[0] == 3 for segment in segments):
+        problems["DASA-4.1.1"].append("not a position-independent executable")
+    stack = [segment for segment in segments if segment[0] == 0x6474E551]
+    if not stack or stack[0][1] & 1:
+        problems["DASA-4.1.1"].append("executable stack")
+    if not any(segment[0] == 0x6474E552 for segment in segments):
+        problems["DASA-4.1.2"].append("no RELRO")
+    # DT_BIND_NOW, DF_BIND_NOW or DF_1_NOW.
+    if not (24 in entries or entries.get(30, 0) & 8 or entries.get(0x6FFFFFFB, 0) & 1):
+        problems["DASA-4.1.2"].append("no BIND_NOW, so RELRO is partial")
+    if b"__stack_chk_fail" not in names:
+        problems["DASA-4.1.2"].append("no stack canary")
+    if not any(name.startswith(b"__") and name.endswith(b"_chk") for name in names):
+        problems["DASA-4.1.3"].append("no fortified function")
+    for tag, value in dynamic:
+        if tag in (15, 29):  # DT_RPATH, DT_RUNPATH
+            for path in c_string(data, strings + value).split(":"):
+                if unsafe_library_path(path):
+                    problems["DASA-1.5.2"].append(f"library search path {path!r}")
+    return problems
+
+
+def pe(data: bytes) -> dict[str, list[str]]:
+    """The problems of one PE program, by requirement."""
+    header, = unpack("<I", data, 60)
+    if data[:2] != b"MZ" or data[header : header + 4] != b"PE\0\0":
+        raise Malformed("not a PE file")
+    machine, sections = unpack("<HH", data, header + 4)
+    optional_size, = unpack("<H", data, header + 20)
+    optional = header + 24
+    magic, = unpack("<H", data, optional)
+    flags, = unpack("<H", data, optional + 70)
+    problems: dict[str, list[str]] = {name: [] for name in MEASURED["windows"]}
+    if magic != 0x20B or machine not in (0x8664, 0xAA64):
+        problems["DASA-2.1.4"].append("not a 64-bit program")
+        return problems
+    if not flags & 0x40:
+        problems["DASA-2.1.1"].append("no DYNAMICBASE (ASLR)")
+    if not flags & 0x100:
+        problems["DASA-2.1.1"].append("no NXCOMPAT (DEP)")
+    if not flags & 0x20:
+        problems["DASA-2.1.3"].append("no HIGHENTROPYVA")
+
+    # Control Flow Guard needs the header flag and an instrumented image with
+    # a function table: the load configuration's GuardFlags has both bits.
+    guard = 0
+    directories, = unpack("<I", data, optional + 108)
+    if directories > 10:
+        address, _ = unpack("<II", data, optional + 112 + 10 * 8)
+        for index in range(sections if address else 0):
+            at = optional + optional_size + index * 40
+            virtual_size, virtual, raw_size, raw = unpack("<IIII", data, at + 8)
+            if virtual <= address < virtual + max(virtual_size, raw_size):
+                config = raw + address - virtual
+                if unpack("<I", data, config)[0] >= 148:
+                    guard, = unpack("<I", data, config + 144)
+    if not flags & 0x4000 or guard & 0x500 != 0x500:
+        problems["DASA-2.1.2"].append("no Control Flow Guard")
+    return problems
+
+
+def macho(data: bytes) -> dict[str, list[str]]:
+    """The problems of every architecture in one Mach-O program."""
+    problems: dict[str, list[str]] = {name: [] for name in MEASURED["macos"]}
+    if data[:4] == b"\xca\xfe\xba\xbe":
+        count, = unpack(">I", data, 4)
+        slices = []
+        for index in range(count):
+            _, _, offset, size, _ = unpack(">IIIII", data, 8 + index * 20)
+            slices.append(data[offset : offset + size])
+        if not slices:
+            raise Malformed("a universal file without programs")
+    else:
+        slices = [data]
+    for part in slices:
+        magic, cpu, _, kind, commands, _, flags, _ = unpack("<IiiIIIII", part, 0)
+        if magic != 0xFEEDFACF:
+            raise Malformed("not a 64-bit Mach-O program")
+        arch = {0x01000007: "x86_64", 0x0100000C: "arm64"}.get(cpu, hex(cpu))
+        if kind != 2 or not flags & 0x200000:
+            problems["DASA-3.1.1"].append(f"{arch}: not a position-independent executable")
+        names: set[bytes] = set()
+        at = 32
+        for _ in range(commands):
+            command, size = unpack("<II", part, at)
+            if size < 8:
+                raise Malformed("a load command is too short")
+            if command == 2:  # LC_SYMTAB
+                _, _, offset, length = unpack("<IIII", part, at + 8)
+                names = set(part[offset : offset + length].split(b"\0"))
+            elif command == 0x8000001C:  # LC_RPATH
+                path = c_string(part, at + unpack("<I", part, at + 8)[0])
+                if unsafe_library_path(path):
+                    problems["DASA-1.5.2"].append(f"{arch}: library search path {path!r}")
+            at += size
+        if b"___stack_chk_fail" not in names:
+            problems["DASA-3.1.2"].append(f"{arch}: no stack canary")
+    return problems
+
+
+READERS = {"linux": elf, "macos": macho, "windows": pe}
+
+
+def check(folder: Path, platform: str) -> dict[str, list[str]]:
+    """Each measured requirement and the problems of the programs under
+    `folder`. Every first-party program must be there exactly once."""
+    result: dict[str, list[str]] = {name: [] for name in MEASURED[platform]}
+    for program in PROGRAMS[platform]:
+        found = [path for path in folder.rglob(program) if path.is_file() and not path.is_symlink()]
+        if len(found) != 1:
+            raise Malformed(f"{program} found {len(found)} times under {folder}")
+        try:
+            problems = READERS[platform](found[0].read_bytes())
+        except Malformed as error:
+            raise Malformed(f"{program}: {error}") from error
+        for requirement, texts in problems.items():
+            result[requirement] += [f"{program}: {text}" for text in texts]
+    return result
+
+
+def verdict(result: dict[str, list[str]], known: dict[str, set[str]]) -> tuple[list[str], list[str]]:
+    """The report lines, and the regressions: problems of programs that the
+    baseline does not list for that requirement."""
+    lines, regressions = [], []
+    for requirement, problems in result.items():
+        allowed = known.get(requirement, set())
+        failing = set()
+        for problem in problems:
+            program = problem.split(":", 1)[0].removesuffix(".exe")
+            failing.add(program)
+            lines.append(f"{'known' if program in allowed else 'ERROR'} {requirement} {problem}")
+            if program not in allowed:
+                regressions.append(f"{requirement} ({program})")
+        if not problems:
+            lines.append(f"ok    {requirement}")
+        for program in sorted(allowed - failing):
+            lines.append(f"note  {requirement} {program} is not failing here; its known gap may be closed")
+    return lines, regressions
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--platform", choices=sorted(PROGRAMS), required=True)
+    parser.add_argument("folder", type=Path, help="folder that holds the first-party programs")
+    args = parser.parse_args()
+    try:
+        known = check_baseline.known_gaps(check_baseline.BASELINE.read_text(encoding="utf-8"))
+        result = check(args.folder, args.platform)
+    except (OSError, Malformed) as error:
+        print(f"The binary check could not run: {error}", file=sys.stderr)
+        return 2
+    lines, regressions = verdict(result, known)
+    print("\n".join(lines))
+    if regressions:
+        print(f"Security baseline regression: {', '.join(regressions)}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
