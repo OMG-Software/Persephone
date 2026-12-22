@@ -55,63 +55,90 @@ but that was not checked here.
 
 ## Secret scan
 
-`gitleaks dir` found nothing in the extracted `.deb` files, MSI, AppImage
-programs and macOS app. `gitleaks git` over the history of `4f74c07` found four
-values. All are synthetic test data (a made-up `syt_` token and sender keys in
-`crates/core/src/diagnostics.rs` and `crates/core/tests/account.rs`), and
-`.gitleaksignore` lists them by commit.
+**Correction.** The first version of this report said that `gitleaks dir` found
+nothing in the unpacked files. That result has no value: `gitleaks dir` skips
+program files. A made-up token added to a copy of an ELF and of a PE program was
+not found, and the log showed 0 bytes scanned.
 
-That first history scan had no patch for merge commits. A rerun on 22 December 2026
-with `--remerge-diff`, which adds them, found the same four values and no others,
-both at `4f74c07` and at `bf93ce8`. With `.gitleaksignore`, the scan of
+The scan was repeated on the readable text of every file, ASCII and UTF-16. The
+same two copies with the made-up token were then both reported.
+
+| Unpacked file | Files | Findings | `gitleaks` exit status |
+| --- | --- | --- | --- |
+| `.deb` x64 | 11 | none | 0 |
+| `.deb` arm64 | 11 | none | 0 |
+| MSI | 7 | none | 0 |
+| macOS app | 8 | none | 0 |
+| AppImage x64, all of it | 376 | 10 private keys in `usr/lib/libgnutls.so.30` | 1 |
+| Control: ELF with a token | 1 | the token | 1 |
+| Control: PE with a token | 1 | the token | 1 |
+
+The ten keys are in one block of GnuTLS, a library that the AppImage bundles, and
+the library names its source `crypto-selftests-pk.c`. Eight are identical to keys
+in Fedora's `gnutls` 3.8.14 package. The other two are EC keys that this package
+does not have. That all ten are GnuTLS's public self-test keys is an inference
+for those two. None comes from Persephone.
+
+The scan does not see text that is compressed inside a program, such as the UI's
+embedded page. The page's source is in the repository, which the history scan
+covers.
+
+`gitleaks git` over the history of `4f74c07` found four values. All are synthetic
+test data (a made-up `syt_` token and sender keys in
+`crates/core/src/diagnostics.rs` and `crates/core/tests/account.rs`), and
+`.gitleaksignore` lists them by commit. That scan had no patch for merge commits.
+A rerun with `--remerge-diff`, which adds them, found the same four values and no
+others, both at `4f74c07` and at `bf93ce8`. With `.gitleaksignore`, the scan of
 `bf93ce8` found nothing.
 
 ## Commands
 
-Each mitigation run exited with 0, and `sha256sum` reported each file as OK. The
-rows of the history scans give their own exit status. The exit status of the
-other steps was not recorded; their output was read. The files were in a temporary folder, called `$A` here. Neither the
-folder nor the raw output is kept. `$f` is each program.
+This is one complete rerun on 22 December 2026, over the five files above, each
+unpacked again into an empty folder. The programs come from commit `4f74c07` and
+its `Cargo.lock`. The checker and the baseline are those of commit
+`49ec5d22a61991f30530329cdd28857cedb9d4da`. The results are the same as in the
+first run, apart from the secret scan. `$A` is the ignored folder
+`.local/runs/binary-checks-49ec5d2`, `$D` the folder with the five files, and
+`$f` each program. The raw output stayed in `$A/log` and is not published.
 
-| Step | Command |
-| --- | --- |
-| Files | `gh release download latest`, then `sha256sum --ignore-missing -c SHA256SUMS` |
-| Unpack `.deb` | `ar x`, then `tar -xf data.tar.* -C r`, to `$A/deb-amd64/r` and `$A/deb-arm64/r` |
-| Unpack the others | `7z x` for the MSI (`$A/msi`) and AppImage (`$A/appimg`); `unzip` for the app (`$A/mac`) |
-| Linux programs | `readelf -hW`, `-lW`, `-dW`, `-SW` and `--dyn-syms -W` on `$f` |
-| Windows programs | `llvm-readobj --file-headers --coff-load-config $f` (also the certificate table) and `--coff-imports` on the core and the UI |
-| macOS programs | `llvm-otool -arch <arch> -hv $f`, `-l $f`, and `llvm-nm --arch=<arch> -u $f` |
-| macOS signature and entitlements | `python3 -I macsig.py $A/mac/Persephone.app/Contents/MacOS/*`. The script is [below](#macos-signature-script), with the command that writes it to a file. `codesign` needs macOS and was not run. |
-| Mitigations | `python3 tools/check_binaries.py --platform linux` on `deb-amd64/r` and `deb-arm64/r` (last run: with `--package deb`) and `appimg/usr/bin` (`--package appimage`); `--platform macos` on `mac`; `--platform windows` on a copy of the MSI programs with their installed names |
-| Secrets in the files | `gitleaks dir --no-banner --redact` on each unpacked folder |
-| Secrets in the history, first scan | `gitleaks git --no-banner --redact --log-opts=HEAD .` (no merge patches). Exit status 1 with four findings when no `.gitleaksignore` applies, and 0 with it. |
-| Secrets in the history, rerun | `gitleaks git --no-banner --redact --log-opts="--remerge-diff <commit>" <bare clone>`, run in an empty folder so that no `.gitleaksignore` applies: exit status 1, four findings. The command of `security.yml`, `gitleaks git --no-banner --redact --log-opts="--remerge-diff HEAD" .`, in the checkout: exit status 0. |
-
-The programs come from commit `4f74c07` and its `Cargo.lock`. The mitigation
-check ran four times on 22 December 2026, each time over the same five folders
-and each time with exit status 0. Each run used a working copy just before its
-commit:
-
-| Run | Checker and baseline committed in | Change |
+| Step | Command | Exit status |
 | --- | --- | --- |
-| First | `f977a15` | |
-| Rerun | `912e5a8` | Compares each missing mitigation, not each requirement; refuses library paths outside the bundle |
-| Rerun | `56c9b95` (checker), `912e5a8` (baseline) | Refuses such paths also after a doubled slash |
-| Rerun | the commit that added `--package` | Compares each package type and architecture on its own |
+| Checksums | `sha256sum --strict -c five.sha256`, with only the lines of the five files from `SHA256SUMS`. A missing file fails it. | 0, five files OK |
+| Unpack each `.deb` | `ar x`, then `tar -xf data.tar.* -C r`, in `$A/deb-amd64` and `$A/deb-arm64` | 0, 0 |
+| Unpack the MSI | `7z x -y -o$A/msi`; then its five programs were copied to `$A/win` with their installed names | 0 |
+| Unpack the AppImage | `7z x -y -o$A/appimg` | 0 |
+| Unpack the app | `unzip -q <file> -d $A/mac` | 0 |
+| Linux programs | `readelf -hW`, `-lW`, `-dW`, `-SW` and `--dyn-syms -W` on each `$f` | 0 for all |
+| Windows programs | `llvm-readobj --file-headers --coff-load-config $f` and `--coff-imports $f` | 0 for all |
+| macOS programs | for `x86_64` and `arm64`: `llvm-otool -arch <arch> -hv $f`, `llvm-otool -arch <arch> -l $f`, `llvm-nm --arch=<arch> -u $f` | 0 for all |
+| macOS signature and entitlements | `python3 -I macsig.py $A/mac/Persephone.app/Contents/MacOS/*`. `codesign` needs macOS and was not run. | 0 |
+| Mitigations, `.deb` x64 | `python3 tools/check_binaries.py --platform linux --package deb $A/deb-amd64/r` | 0, known gaps only |
+| Mitigations, `.deb` arm64 | `python3 tools/check_binaries.py --platform linux --package deb $A/deb-arm64/r` | 0, known gaps only |
+| Mitigations, AppImage x64 | `python3 tools/check_binaries.py --platform linux --package appimage $A/appimg/usr/bin` | 0, known gaps only |
+| Mitigations, macOS | `python3 tools/check_binaries.py --platform macos $A/mac` | 0, known gaps only |
+| Mitigations, Windows | `python3 tools/check_binaries.py --platform windows $A/win` | 0, known gaps only |
+| Text of the files | `python3 -I texts.py <unpacked folder> $A/text/<name>` | 0 for all |
+| Secrets in the files | `gitleaks dir --no-banner --redact $A/text/<name>`, run in an empty folder | see [Secret scan](#secret-scan) |
+| Secrets in the history, first scan | `gitleaks git --no-banner --redact --log-opts=HEAD .` | 1 without a `.gitleaksignore`, 0 with it |
+| Secrets in the history, rerun | `gitleaks git --no-banner --redact --log-opts="--remerge-diff <commit>" <bare clone>`, run in an empty folder so that no `.gitleaksignore` applies | 1, four findings |
+| Secrets in the history, as in `security.yml` | `gitleaks git --no-banner --redact --log-opts="--remerge-diff HEAD" .` in the checkout | 0 |
+
+The checker ran on the same files three times before, each time with exit status
+0: with the code of `f977a15`, of `912e5a8` and of `56c9b95`.
+
+`macsig.py` and `texts.py` are not files of the repository. To write them from
+the listings below, run this from the repository root:
+
+```bash
+sed -n '/^## macOS signature script$/,/^```$/p' docs/evidence/binary-checks.md | sed '1,/^```python$/d;$d' > macsig.py
+sed -n '/^## Text extraction script$/,/^```$/p' docs/evidence/binary-checks.md | sed '1,/^```python$/d;$d' > texts.py
+```
 
 ## macOS signature script
 
-The script finds the code directory (`fade0c02`), entitlements (`fade7171`, or
-`fade7172` in DER form) and CMS (`fade0b01`) blobs and prints the flags. The
-first version did not count the DER form. It is not a file of the repository. To write it to `macsig.py`, run this
-from the repository root:
-
-```bash
-sed -n '/^```python$/,/^```$/p' docs/evidence/binary-checks.md | sed '1d;$d' > macsig.py
-```
-
-A rerun on 22 December 2026 with the script extracted this way gave the same
-result for the four programs, and no entitlements in DER form.
+It finds the code directory (`fade0c02`), entitlements (`fade7171`, or `fade7172`
+in DER form) and CMS (`fade0b01`) blobs and prints the flags. The first version
+did not count the DER form.
 
 ```python
 import struct,sys
@@ -122,4 +149,23 @@ for p in sys.argv[1:]:
         if ver>>16==2: out.append((hex(fl)))
         i+=4
     print(p.rsplit('/',1)[1],'codedirectory flags',out,'entitlement blobs',d.count(b'\xfa\xde\x71\x71'),'DER entitlement blobs',d.count(b'\xfa\xde\x71\x72'),'cms',d.count(b'\xfa\xde\x0b\x01'))
+```
+
+## Text extraction script
+
+```python
+"""Write the readable text (ASCII and UTF-16LE, 6 characters or more) of every
+file under a folder to one text file for each, for a secret scan."""
+import pathlib, re, sys
+source, target = map(pathlib.Path, sys.argv[1:])
+target.mkdir(parents=True)
+count = size = 0
+for path in sorted(source.rglob("*")):
+    if path.is_symlink() or not path.is_file():
+        continue
+    data = path.read_bytes(); count += 1; size += len(data)
+    found = re.findall(rb"[\t\x20-\x7e]{6,}", data)
+    found += [text[::2] for text in re.findall(rb"(?:[\t\x20-\x7e]\0){6,}", data)]
+    (target / f"{count:05}.txt").write_bytes(str(path.relative_to(source)).encode() + b"\n" + b"\n".join(found) + b"\n")
+print(count, "files", size, "bytes")
 ```
