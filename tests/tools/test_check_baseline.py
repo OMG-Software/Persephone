@@ -77,8 +77,10 @@ class ValidatorRejects(unittest.TestCase):
         WHEN it is checked
         THEN an invalid status and a summary that no longer fits are reported."""
         row = next(line for line in TEXT.splitlines() if line.startswith("| DASA-2.1.4 "))
-        self.assertProblem(changed(row, row.replace("| PASS |", "| Met |")), "DASA-2.1.4 has the status 'Met'")
-        self.assertProblem(changed(row, row.replace("| PASS |", "| FAIL |")), "the summary for DASA")
+        status = check_baseline.cells(row)[3]
+        other = "PASS" if status == "FAIL" else "FAIL"
+        self.assertProblem(changed(row, row.replace(f"| {status} |", "| Met |")), "DASA-2.1.4 has the status 'Met'")
+        self.assertProblem(changed(row, row.replace(f"| {status} |", f"| {other} |")), "the summary for DASA")
 
     def test_an_unknown_status_without_what_is_missing(self):
         """GIVEN an UNKNOWN row that does not say what is missing
@@ -96,8 +98,8 @@ class ValidatorRejects(unittest.TestCase):
         self.assertProblem(changed("'no source uses raw HTML insertion'", "'a removed title'"), "has no test 'a removed title'")
         self.assertProblem(changed("](../evidence/sign-out.md)", "](../evidence/gone.md)"), "broken link")
 
-    def test_known_program_gaps_of_a_requirement_that_passes(self):
-        """GIVEN a known program gap for a requirement with the status PASS
+    def test_known_program_gaps_of_a_requirement_that_does_not_fail(self):
+        """GIVEN a known program gap for a requirement whose status is not FAIL
         WHEN it is checked
         THEN it is reported: the list cannot hide a regression."""
         self.assertProblem(changed("| DASA-3.1.2 | no stack canary |", "| DASA-3.1.1 | no stack canary |"), "DASA-3.1.1 has known program gaps")
