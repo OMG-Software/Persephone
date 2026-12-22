@@ -158,6 +158,9 @@ def security_scan_problems(workflow):
     for event in ("pull_request", "merge_group", "push", "workflow_dispatch", "schedule"):
         if event not in on:
             problems.append(f"no {event} trigger")
+    # A default shell such as "true {0}" would skip each unchanged scan step.
+    if "defaults" in workflow:
+        problems.append("the workflow has defaults")
     problems += [f"{event} has a filter" for event in ("pull_request", "merge_group") if on.get(event)]
     # Minute and hour are free; the other fields make it daily.
     crons = [str(entry.get("cron", "")) for entry in on.get("schedule") or []]
@@ -169,7 +172,7 @@ def security_scan_problems(workflow):
         if job is None:
             problems.append(f"no job reports {name!r}")
             continue
-        problems += [f"{name}: the job has {key}" for key in ("if", "needs", "strategy", "continue-on-error") if key in job]
+        problems += [f"{name}: the job has {key}" for key in ("if", "needs", "strategy", "continue-on-error", "defaults", "container") if key in job]
         problems += [f"{name}: no exact step {step['name']!r}" for step in expected if step not in steps(job)]
         for step in steps(job):
             if step not in expected and {"if", "continue-on-error"} & set(step):
@@ -397,6 +400,7 @@ class RepositoryWorkflows(unittest.TestCase):
             with self.subTest(job=job_id):
                 check = [step for step in steps(release_jobs[job_id]) if f"check_binaries.py --platform {platform}" in str(step.get("run", ""))]
                 self.assertEqual(len(check), 1)
+                self.assertEqual("--package" in check[0]["run"], platform == "linux")
                 self.assertNotIn("if", check[0])
                 self.assertNotIn("continue-on-error", check[0])
 
@@ -472,6 +476,9 @@ class RulesReject(unittest.TestCase):
             ("job skipped", lambda w: w["jobs"]["secrets"].update({"if": "false"}), "Secret scan: the job has if"),
             ("job renamed", lambda w: w["jobs"]["dependencies"].update(name="Audit"), "no job reports 'Dependency scan'"),
             ("install skipped", lambda w: step(w, "Install gitleaks").update({"if": "false"}), "Secret scan: a step can be skipped or ignored"),
+            ("job shell", lambda w: w["jobs"]["secrets"].update(defaults={"run": {"shell": "true {0}"}}), "Secret scan: the job has defaults"),
+            ("workflow shell", lambda w: w.update(defaults={"run": {"shell": "true {0}"}}), "the workflow has defaults"),
+            ("container", lambda w: w["jobs"]["dependencies"].update(container="example"), "Dependency scan: the job has container"),
             ("shallow", shallow, "Secret scan: the checkout is not the full history"),
             ("no schedule", lambda w: triggers(w).pop("schedule"), "no daily schedule"),
             ("weekly", lambda w: triggers(w).update(schedule=[{"cron": "17 5 * * 1"}]), "no daily schedule"),

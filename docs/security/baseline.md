@@ -135,7 +135,8 @@ credited here.
 "Affected by" names the main paths and kinds of change. It is a starting point:
 think of indirect effects too. Test names are functions or test titles in the
 file named before them. "Artifact check" means
-`python tools/check_binaries.py --platform <linux|macos|windows> <folder>`. It
+`python tools/check_binaries.py --platform <linux|macos|windows> <folder>`, with
+`--package <deb|rpm|appimage>` on Linux. It
 ran on 22 December 2026 over the `latest` pre-release of commit `4f74c07`; the
 results are in [binary checks](../evidence/binary-checks.md).
 
@@ -189,7 +190,7 @@ results are in [binary checks](../evidence/binary-checks.md).
 | DASA-3.1.2 | macOS programs | Stack canaries. | FAIL | Artifact check: `persephone-media-worker` has none in either architecture; the other three have them ([G7](#gaps)). | Artifact check. | Compiler flags, `Cargo.toml` profiles, Rust version |
 | DASA-3.2.1 | macOS app | Developer ID signature and notarization. | FAIL | The published app has only the linker's ad-hoc signature, on arm64, and no Developer ID ([G6](#gaps)). | `spctl -a -t exec -vv`; `stapler validate -v`; the `macos-sign` job. | `.github/workflows/release.yml`, Apple certificate |
 | DASA-3.3.1 | macOS app | Hardened Runtime. | FAIL | The published programs' code directory flags are `0x20002` (ad-hoc, linker-signed), without the `runtime` flag. A tag run signs with it and checks it ([G6](#gaps)). | `codesign -dv --verbose=4`. | As DASA-3.2.1; `src-tauri/tauri.conf.json` |
-| DASA-3.3.2 | macOS app | No dangerous entitlements. | UNKNOWN | Missing: an inspection of the `.dmg`'s programs. Found so far: The published programs hold no entitlements. `src-tauri/entitlements/call-worker.plist` gives the call worker only the microphone and the camera, and `macos-sign` fails on any other key. | `codesign -d --entitlements :-` on each program. | `src-tauri/entitlements/`, `.github/workflows/release.yml` |
+| DASA-3.3.2 | macOS app | No dangerous entitlements. | UNKNOWN | Missing: an inspection of the `.dmg`'s programs. Found so far: The published `.app.zip` programs hold no entitlements, in XML or DER form. `src-tauri/entitlements/call-worker.plist` gives the call worker only the microphone and the camera, and `macos-sign` fails on any other key. | `codesign -d --entitlements :-` on each program. | `src-tauri/entitlements/`, `.github/workflows/release.yml` |
 
 ### 4 Linux annex
 
@@ -317,15 +318,21 @@ it closes: mark it closed, with the date and the evidence.
 ## Known program gaps
 
 The artifact check reads this table. It fails when a program lacks a mitigation
-that is not listed here for it, so a FAIL cannot get worse unseen. Remove a
-program when it passes. Do not add one.
+that is not listed here for it in that build, so a FAIL cannot get worse unseen.
+A build is a package type and an architecture; `exe` and `app` are the Windows
+and macOS programs before packing. When a program passes in one build, remove
+that build, in a row of its own if others remain. Do not add one.
 
-| Requirement | Missing | Programs |
-| --- | --- | --- |
-| DASA-2.1.2 | no Control Flow Guard | persephone, persephone-ui, persephone-media-worker, persephone-call-worker, persephone-screen-helper |
-| DASA-3.1.2 | no stack canary | persephone-media-worker |
-| DASA-4.1.2 | no stack canary | persephone-ui, persephone-media-worker |
-| DASA-4.1.3 | no fortified function | persephone-ui, persephone-media-worker |
+The `rpm` builds and `appimage arm64` were not measured: they are listed because
+the same job packs the same programs. The first run of `release.yml` measures
+them. Remove each build that its log marks with "no longer has".
+
+| Requirement | Missing | Programs | Builds |
+| --- | --- | --- | --- |
+| DASA-2.1.2 | no Control Flow Guard | persephone, persephone-ui, persephone-media-worker, persephone-call-worker, persephone-screen-helper | exe x64 |
+| DASA-3.1.2 | no stack canary | persephone-media-worker | app x64, app arm64 |
+| DASA-4.1.2 | no stack canary | persephone-ui, persephone-media-worker | deb x64, deb arm64, rpm x64, rpm arm64, appimage x64, appimage arm64 |
+| DASA-4.1.3 | no fortified function | persephone-ui, persephone-media-worker | deb x64, deb arm64, rpm x64, rpm arm64, appimage x64, appimage arm64 |
 
 ## Known advisories
 
