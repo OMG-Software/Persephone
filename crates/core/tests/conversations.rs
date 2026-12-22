@@ -12,7 +12,7 @@ use matrix_sdk::{
     config::{RequestConfig, SyncSettings},
     ruma::{room_id, user_id},
 };
-use persephone_contracts::ConversationStart;
+use persephone_contracts::{ConversationStart, RoomCreation};
 use persephone_core::conversations;
 use serde_json::{Value, json};
 use wiremock::{
@@ -239,4 +239,44 @@ fn given_a_direct_room_someone_else_joined_then_it_is_not_reused() {
     );
     assert!(matches!(state, EncryptionState::Encrypted));
     assert_eq!(start, ConversationStart::NoIdentity {});
+}
+
+/// GIVEN a homeserver that creates a room but never shows its
+/// `m.room.encryption` event WHEN Persephone creates an encrypted room THEN
+/// the room counts as encrypted at once, without asking the homeserver, so
+/// no message to it is sent in plain text (RUSTSEC-2026-0704).
+#[test]
+fn given_a_server_that_hides_the_encryption_event_then_a_new_room_is_still_encrypted() {
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    runtime.block_on(async {
+        let server = MockServer::builder().start().await;
+        let client = synced(&server, true, &ALICE_AND_BOB).await;
+        Mock::given(method("POST"))
+            .and(path("/_matrix/client/v3/createRoom"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(json!({ "room_id": "!new:synthetic.test" })),
+            )
+            .expect(1)
+            .mount(&server)
+            .await;
+        lookup(&server, ResponseTemplate::new(404), 0).await;
+
+        let created = conversations::create_room(&client, "Synthetic", Vec::new())
+            .await
+            .unwrap();
+
+        assert_eq!(
+            created,
+            RoomCreation::Created {
+                room_id: "!new:synthetic.test".into()
+            }
+        );
+        let room = client.get_room(room_id!("!new:synthetic.test")).unwrap();
+        assert!(matches!(
+            room.encryption_state(),
+            EncryptionState::Encrypted
+        ));
+        server.verify().await;
+    });
 }
