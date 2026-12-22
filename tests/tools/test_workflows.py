@@ -325,6 +325,21 @@ class RepositoryWorkflows(unittest.TestCase):
                         self.assertNotRegex(line, r"--(all-)?features|\s-F", f"job {job_id}")
         self.assertGreaterEqual(builds, 6)
 
+    def test_the_security_scans_can_be_required_checks(self):
+        """GIVEN security.yml
+        WHEN a pull request or the merge queue runs it
+        THEN both scans run under their exact names and cannot be skipped or
+        ignored, so the owner can add them to the "Protect main" ruleset."""
+        workflow = load(WORKFLOWS / "security.yml")
+        self.assertLessEqual({"pull_request", "merge_group", "push"}, set(triggers(workflow)))
+        for event in ("pull_request", "merge_group"):
+            self.assertFalse(triggers(workflow)[event], f"{event} has a filter")
+        self.assertEqual({check_name(job_id, job) for job_id, job in jobs(workflow)}, {"Secret scan", "Dependency scan"})
+        for job_id, job in jobs(workflow):
+            with self.subTest(job=job_id):
+                self.assertFalse({"if", "needs", "strategy", "continue-on-error"} & set(job))
+                self.assertFalse([step for step in steps(job) if "continue-on-error" in step])
+
     def test_each_release_build_checks_the_programs_mitigations(self):
         """GIVEN release.yml
         WHEN a job builds the programs of a platform
