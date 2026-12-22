@@ -300,7 +300,7 @@ These are Persephone's own rows. They are not part of DASA or CASA.
 ## Gaps
 
 G1 to G4 were recorded on 21 December 2026, and feature work waits for them
-(rule 4). G5 to G7 were found on 22 December 2026. Do not delete an entry when
+(rule 4). G5 to G8 were found on 22 December 2026. Do not delete an entry when
 it closes: mark it closed, with the date and the evidence.
 
 | ID | Requirements | Gap | What closes it |
@@ -312,6 +312,7 @@ it closes: mark it closed, with the date and the evidence.
 | G5 | DASA-1.5.1, DASA-1.4.1 | Closed on 22 December 2026. The SDK is 0.20.1, the audit lists none of the six, and the [dependency review](../evidence/dependencies.md#matrix-sdk-0201-22-december-2026) has the checks. The gap was: the pinned `matrix-sdk` and `matrix-sdk-crypto` 0.20.0 had six advisories of 17 December 2026: RUSTSEC-2026-0699 to RUSTSEC-2026-0704. A malicious homeserver could inject a signing key during emoji or QR verification (Persephone does not compile the QR code), replace a running verification, get an identity marked as verified when the user enters the recovery key, read room history through a verification invite, or have a new encrypted room treated as unencrypted. The core calls the other affected functions (`crates/core/src/verification.rs`, `security.rs`, `conversations.rs`). | Done. No live run against a hostile homeserver was made. |
 | G6 | DASA-1.6.2, DASA-1.6.3, DASA-2.2.1, DASA-3.2.1, DASA-3.3.1, DASA-4.2.1 | Open. The only downloads, linked from `README.md` and the project page, are unsigned. The `release` environment has the two Windows secrets but not the Apple and GPG ones, so a tag run stops at `preflight`. A self-signed Windows certificate does not meet DASA-1.6.3 or DASA-2.2.1. | The owner gets a Windows certificate from a trusted authority, an Apple Developer ID and a GPG key, and a signed release passes `windows-verify` and `macos-sign`. Then decide whether `latest` stays public without signatures. |
 | G7 | DASA-2.1.2, DASA-3.1.2, DASA-4.1.2, DASA-4.1.3 | Open. Some programs lack Control Flow Guard, stack canaries or fortified functions. The media worker and, on Linux, the UI are almost pure Rust, which is memory-safe outside `unsafe` code, but the Test Guide asks for the mitigations in every first-party program. | Set the compiler options, or an owner exception for the pure Rust programs. The artifact check in `release.yml` then shows no "known" line. |
+| G8 | DASA-1.2.4, DASA-1.5.1 | Open. `Secret scan` and `Dependency scan` run on every change and each day, but they are not required checks, so a failing scan does not stop a merge. The baseline's scan rules are therefore not enforced yet; the author's gate and the review are the only stop. | The owner adds both checks to the "Protect main" ruleset after `security.yml` is on `main`, and `REQUIRED_CHECKS` in `tests/tools/test_workflows.py` gets the same names. |
 
 ## Known program gaps
 
@@ -440,5 +441,5 @@ does not match it.
 | 21 December 2026 | The owner confirmed that the recorded gaps come before feature work. |
 | 21 December 2026 | 6.1.1 and G3 record the open critical Vite advisory that Dependabot reports. |
 | 21 December 2026 | Review fixes: rules 1 and 4 state the baseline (no new gap; feature work waits while gaps are open); 2.2.3's ASVS mismatch; sign-out deletes the store files at the next start; 5.1.5 covers member-named SFU services; the harness profile path in 1.2.1 and S2; the evidence-section introduction. |
-| 22 December 2026 | The owner chose DASA with selected CASA items. This document moved here from `docs/casa-requirements.md`. The pin is now release 2.2.0. It has all 41 DASA rows, 15 selected CASA rows, the reason for each of the other 33, and 9 `LOCAL-*` rows. The statuses are PASS, FAIL, UNKNOWN and N/A. New gaps: G5 to G7. G3 is partly closed and corrected, and E4 is closed. |
+| 22 December 2026 | The owner chose DASA with selected CASA items. This document moved here from `docs/casa-requirements.md`. The pin is now release 2.2.0. It has all 41 DASA rows, 15 selected CASA rows, the reason for each of the other 33, and 9 `LOCAL-*` rows. The statuses are PASS, FAIL, UNKNOWN and N/A. New gaps: G5 to G8. G3 is partly closed and corrected, and E4 is closed. |
 | 22 December 2026 | `matrix-sdk` 0.20.1 closes G5. DASA-1.4.1 and DASA-1.5.1 go from FAIL to UNKNOWN. |
