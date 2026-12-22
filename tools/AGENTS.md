@@ -8,3 +8,4 @@
 - In `matrix_capabilities.py`, preserve bounded gateway bodies, no redirects/proxies, controlled capability cases, and errors that do not silently select another sync mode.
 - For controller changes, run `python -m unittest discover -s tests/tools -v`. For server changes, also run `python -m unittest discover -s tests/servers -v`.
 - Inspect `audit_dependencies.py` output destinations before running it. An advisory query needs network access and is separate from a local build result.
+- `check_baseline.py` checks the IDs, statuses, counts and evidence names of `docs/security/baseline.md`; `check_binaries.py` and `audit_dependencies.py --require-assessed` compare built programs and advisories with it. Keep their failure cases tested: each must fail when it cannot run.

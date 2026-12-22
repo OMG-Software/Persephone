@@ -43,6 +43,30 @@ REQUIRED_CHECKS = {
 CORE_GATE = {"windows", "ubuntu-latest"}
 REQUIRED_WORKFLOW = "check.yml"
 
+# The scan steps of security.yml, by the check that their job reports. They are
+# not required checks yet (gap G8 of docs/security/baseline.md).
+SECURITY_SCANS = {
+    "Secret scan": [
+        {
+            "name": "Scan the history",
+            "run": '"$RUNNER_TEMP/gitleaks" git --no-banner --redact --log-opts="--remerge-diff HEAD" .',
+        },
+    ],
+    "Dependency scan": [
+        {
+            "name": "Audit Cargo.lock",
+            "run": 'python tools/audit_dependencies.py --require-assessed --output "$RUNNER_TEMP/rust-advisories.json"',
+        },
+        {
+            "name": "Audit package-lock.json",
+            # Runs also when the Cargo audit fails, so that one run shows both.
+            "if": "${{ !cancelled() }}",
+            "working-directory": "frontend",
+            "run": "npm audit --package-lock-only --audit-level=moderate",
+        },
+    ],
+}
+
 QUEUE_ONLY = "${{ !cancelled() && github.event_name != 'pull_request' }}"
 PR_CANCEL = "${{ github.event_name == 'pull_request' }}"
 # The group suffix of a workflow that cancels: one group per pull request,
@@ -122,6 +146,41 @@ def duplicate_check_problems(name, workflow):
         reported = check_name(job_id, job)
         if reported in REQUIRED_CHECKS and (name != REQUIRED_WORKFLOW or REQUIRED_CHECKS[reported] != job_id):
             problems.append(f"{name}: job {job_id} also reports required check {reported!r}")
+    return problems
+
+
+def security_scan_problems(workflow):
+    """security.yml runs both scans on every change and each day. Each scan
+    step is exactly the expected one, so it cannot be removed, replaced,
+    skipped or ignored while its job still reports success."""
+    problems = []
+    on = triggers(workflow)
+    for event in ("pull_request", "merge_group", "push", "workflow_dispatch", "schedule"):
+        if event not in on:
+            problems.append(f"no {event} trigger")
+    # A default shell such as "true {0}" would skip each unchanged scan step.
+    if "defaults" in workflow:
+        problems.append("the workflow has defaults")
+    problems += [f"{event} has a filter" for event in ("pull_request", "merge_group") if on.get(event)]
+    # Minute and hour are free; the other fields make it daily.
+    crons = [str(entry.get("cron", "")) for entry in on.get("schedule") or []]
+    if not any(re.fullmatch(r"\d+ \d+ \* \* \*", cron) for cron in crons):
+        problems.append("no daily schedule")
+    by_name = {check_name(job_id, job): job for job_id, job in jobs(workflow)}
+    for name, expected in SECURITY_SCANS.items():
+        job = by_name.get(name)
+        if job is None:
+            problems.append(f"no job reports {name!r}")
+            continue
+        problems += [f"{name}: the job has {key}" for key in ("if", "needs", "strategy", "continue-on-error", "defaults", "container") if key in job]
+        problems += [f"{name}: no exact step {step['name']!r}" for step in expected if step not in steps(job)]
+        for step in steps(job):
+            if step not in expected and {"if", "continue-on-error"} & set(step):
+                problems.append(f"{name}: a step can be skipped or ignored")
+    # A shallow clone would hide the history from the scan.
+    checkouts = [step.get("with", {}) for step in steps(by_name.get("Secret scan", {})) if "checkout@" in str(step.get("uses"))]
+    if not any(options.get("fetch-depth") == 0 for options in checkouts):
+        problems.append("Secret scan: the checkout is not the full history")
     return problems
 
 
@@ -309,6 +368,46 @@ class RepositoryWorkflows(unittest.TestCase):
         self.assertEqual(downloads, ["${{ env.WORK }}/in"])
 
 
+    def test_release_builds_use_no_cargo_features(self):
+        """GIVEN release.yml
+        WHEN its jobs build the programs
+        THEN no build turns on a Cargo feature, so `dev-disposable-servers`
+        cannot reach a release (DASA-1.8.2). Tools installed with
+        `cargo install` may use features."""
+        builds = 0
+        for job_id, job in jobs(load(WORKFLOWS / "release.yml")):
+            for step in steps(job):
+                run = str(step.get("run", "")).replace("\\\n", " ")
+                for line in run.splitlines():
+                    if re.search(r"\bcargo (tauri )?build\b", line):
+                        builds += 1
+                        self.assertNotRegex(line, r"--(all-)?features|\s-F", f"job {job_id}")
+        self.assertGreaterEqual(builds, 6)
+
+    def test_the_security_scans_can_be_required_checks(self):
+        """GIVEN security.yml
+        WHEN a pull request or the merge queue runs it
+        THEN both scans run under their exact names and cannot be skipped or
+        ignored, so the owner can add them to the "Protect main" ruleset."""
+        self.assertEqual(security_scan_problems(load(WORKFLOWS / "security.yml")), [])
+
+    def test_each_release_build_checks_the_programs_mitigations(self):
+        """GIVEN release.yml
+        WHEN a job builds the programs of a platform
+        THEN it compares their mitigations with the security baseline."""
+        release_jobs = load(WORKFLOWS / "release.yml")["jobs"]
+        for job_id, platform in (("windows-build", "windows"), ("linux", "linux"), ("macos-build", "macos")):
+            with self.subTest(job=job_id):
+                check = [step for step in steps(release_jobs[job_id]) if f"check_binaries.py --platform {platform}" in str(step.get("run", ""))]
+                self.assertEqual(len(check), 1)
+                self.assertEqual("--package" in check[0]["run"], platform == "linux")
+                self.assertNotIn("if", check[0])
+                self.assertNotIn("continue-on-error", check[0])
+                # A package that runs could choose the files that are checked.
+                self.assertNotIn("--appimage-extract", check[0]["run"])
+                self.assertEqual("unsquashfs" in check[0]["run"], platform == "linux")
+
+
 MINIMAL = """
 on:
   push: {branches: [main]}
@@ -358,6 +457,40 @@ class RulesReject(unittest.TestCase):
             duplicate_check_problems("other.yml", workflow),
             ["other.yml: job other also reports required check 'debian-13'"],
         )
+
+    def test_a_security_scan_that_does_not_scan(self):
+        """GIVEN security.yml with a scan removed, replaced, skipped or ignored
+        WHEN the scan rule runs
+        THEN it reports each fault, though the job names are unchanged."""
+
+        def step(workflow, name):
+            return next(s for _, job in jobs(workflow) for s in steps(job) if s.get("name") == name)
+
+        def shallow(workflow):
+            steps(workflow["jobs"]["secrets"])[0]["with"].pop("fetch-depth")
+
+        for name in ("Scan the history", "Audit Cargo.lock", "Audit package-lock.json"):
+            for change in ({"run": "echo passed"}, {"if": "${{ false }}"}, {"continue-on-error": True}):
+                with self.subTest(step=name, change=change):
+                    workflow = load(WORKFLOWS / "security.yml")
+                    step(workflow, name).update(change)
+                    self.assertTrue(any(f"no exact step {name!r}" in p for p in security_scan_problems(workflow)))
+        for label, change, expected in (
+            ("job skipped", lambda w: w["jobs"]["secrets"].update({"if": "false"}), "Secret scan: the job has if"),
+            ("job renamed", lambda w: w["jobs"]["dependencies"].update(name="Audit"), "no job reports 'Dependency scan'"),
+            ("install skipped", lambda w: step(w, "Install gitleaks").update({"if": "false"}), "Secret scan: a step can be skipped or ignored"),
+            ("job shell", lambda w: w["jobs"]["secrets"].update(defaults={"run": {"shell": "true {0}"}}), "Secret scan: the job has defaults"),
+            ("workflow shell", lambda w: w.update(defaults={"run": {"shell": "true {0}"}}), "the workflow has defaults"),
+            ("container", lambda w: w["jobs"]["dependencies"].update(container="example"), "Dependency scan: the job has container"),
+            ("shallow", shallow, "Secret scan: the checkout is not the full history"),
+            ("no schedule", lambda w: triggers(w).pop("schedule"), "no daily schedule"),
+            ("weekly", lambda w: triggers(w).update(schedule=[{"cron": "17 5 * * 1"}]), "no daily schedule"),
+            ("filtered", lambda w: triggers(w).update(pull_request={"paths": ["docs/**"]}), "pull_request has a filter"),
+        ):
+            with self.subTest(change=label):
+                workflow = load(WORKFLOWS / "security.yml")
+                change(workflow)
+                self.assertIn(expected, security_scan_problems(workflow))
 
     def test_missing_triggers_and_a_branch_run_twice(self):
         """GIVEN check.yml without merge_group or workflow_dispatch, pushing on every branch

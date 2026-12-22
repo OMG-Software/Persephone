@@ -92,6 +92,8 @@ python tools/dev.py coverage
 python tools/dev.py audit
 python tools/dev.py sandbox --offline
 python tools/dev.py webrtc
+python tools/check_baseline.py
+python tools/check_binaries.py --platform linux --package deb <folder>
 ```
 
 `webrtc` downloads the pinned libwebrtc archive from `tools/webrtc.json`, verifies its size and SHA-256, and extracts it into `.local/cache/webrtc` for the call worker (ADR-0043). It prints the directory for `LK_CUSTOM_WEBRTC`. It needs network access unless the verified archive is already cached. With `--offline` it fails if nothing is cached.
@@ -130,6 +132,8 @@ This is a local toolchain workaround. Do not add a machine-specific LLVM path to
 ### Continuous integration
 
 [`.github/workflows/check.yml`](../.github/workflows/check.yml) runs `python tools/dev.py bootstrap` and `python tools/dev.py check` (`python3` in the distribution containers). Every job pins Rust 1.99.1 (with `rustfmt`, `clippy` and the `wasm32-unknown-unknown` target) and Node.js 24.15.0 and uses the committed lockfiles. Like the local check, it does not run live homeservers, the native sandbox probe or the dependency audit.
+
+[`.github/workflows/security.yml`](../.github/workflows/security.yml) scans the history for secrets and audits both lockfiles, on each change and each day. The build jobs of `release.yml` compare the programs' exploit mitigations with the [security baseline](security/baseline.md). The tests in `tests/tools`, which `check` runs, validate the baseline document.
 
 The jobs are tiered by event ([ADR-0051](adr/0051-tier-ci-by-event-and-run-the-full-matrix-in-the-merge-queue.md)):
 

@@ -17,12 +17,38 @@
 - Use UTF-8, LF, and a final newline. Follow `.editorconfig`. Keep generated files separate from their source.
 - Use clear, short sentences, active voice, and consistent technical terms. Follow ASD-STE100 principles without changing technical meaning. End user-facing answers with a confidence score from 0 to 100%.
 
-## Security minimum (CASA)
+## Security baseline gate
 
-- `docs/casa-requirements.md` sets the security minimum: the App Defense Alliance CASA specification 2.1.1, on OWASP ASVS 4.0.3. All work meets or exceeds it: a change adds no gap and erodes nothing. This applies to every agent and contributor and to every kind of change: features, fixes, refactors, dependency updates, build and CI changes, and documentation. Meeting CASA does not close the project's security gates.
-- The author of a pull request is responsible for its CASA check, also when an agent prepares the pull request for its human. Before you open it, check the change against the CASA document. In the pull request, name each requirement that the change touches by its CASA ID (with its ASVS reference where it has one) and say how it still holds, or say why it touches none. A reviewer's check is a second line of defence, not a substitute. A pull request that does not name its requirements is sent back.
-- Do not erode the minimum. Do not lower a requirement's status, remove or weaken the code or test named as its evidence, widen a "Not applicable" reason or add a surface that makes it untrue, add a switch, build feature or environment variable that turns a control off or loosens it, or loosen a rule in this file or a child `AGENTS.md` that goes beyond CASA. If the work cannot be done without one of these, stop and ask the owner before you raise the pull request.
-- A failure against CASA blocks the change, whatever its severity. Record a newly found gap in the CASA document's gap list. While any gap there is open, feature work (a change that adds or extends what the app does) waits; a change that closes a gap, and any other change that is not feature work and erodes nothing, can go ahead. When a change affects a requirement, update its entry in the same pull request.
+`docs/security/baseline.md` sets the security minimum: all 41 DASA requirements, the CASA requirements that apply to Persephone, and our own `LOCAL-*` controls. Meeting it does not close the project's security gates.
+
+Applies to every change, including dependencies, build, CI, packaging, deployment and configuration. Before you call a change complete:
+
+1. Read `docs/security/baseline.md` and inspect the full diff.
+2. List the affected CASA, DASA and `LOCAL-*` IDs. Consider indirect effects, not only the mapped paths. If there are none in a standard, say why.
+3. For a change to an API contract, auth, tokens, updates or shared code, check both the client and the server. Persephone has no server of its own: check what the core sends to and accepts from the homeserver, and never credit the homeserver's side.
+4. Verify each affected ID against the pinned Test Guide. Run the relevant checks and inspect their exit status.
+5. The change is BLOCKED if a PASS becomes FAIL or UNKNOWN, if a FAIL gets worse, or if new functionality does not meet an applicable requirement.
+6. Re-evaluate N/A entries, and CASA requirements that are "not selected", when the change adds a platform, component, data type or trust boundary.
+7. Update the baseline evidence in the same change. Never weaken a status, requirement, test or CI check to make a change pass. Only the user can approve an exception; record the ID, reason, owner and expiry date.
+8. End with this report:
+
+   ```text
+   Security baseline: PASS | BLOCKED | INCOMPLETE
+   CASA affected: <ID: before -> after, evidence>
+   DASA affected: <ID: before -> after, evidence>
+   LOCAL affected: <ID: before -> after, evidence>
+   Checks run: <command, exit status>
+   Not verified: <items, or none>
+   Existing gaps: <FAIL and UNKNOWN IDs>
+   ```
+
+PASS means no regression was found in the affected requirements. It does not mean that the project is CASA or DASA certified. Use INCOMPLETE if any required check did not run to completion.
+
+These project rules also apply:
+
+- The author of a pull request is responsible for the gate, also when an agent prepares the pull request for its human. Put the report in the pull request. A reviewer's check is a second line of defence, not a substitute. A pull request without the report is sent back.
+- Do not widen an "N/A" or "not selected" reason, add a surface that makes it untrue, add a switch, build feature or environment variable that turns a control off or loosens it, or loosen a rule in this file or a child `AGENTS.md` that goes beyond the baseline. If the work cannot be done without one of these, stop and ask the owner before you raise the pull request.
+- Record a newly found gap in the baseline's gap list. While G1, G2, G3 or G4 is open, feature work (a change that adds or extends what the app does) waits. Other gaps do not hold feature work, but must not get worse. A change that closes a gap, and any other change that is not feature work and erodes nothing, can go ahead.
 
 ## Architecture and security constraints
 
@@ -48,7 +74,7 @@
 | `tools/` | Development checks, dependency audit, and disposable-server controllers |
 | `docs/` | Requirements, ADRs, plans, and reproducible evidence |
 | `site/` | Static public project page |
-| `.github/` | CI, release, SonarQube and GitHub Pages workflows |
+| `.github/` | CI, security scan, release, SonarQube and GitHub Pages workflows |
 
 ## Build and verification
 
@@ -64,6 +90,8 @@ Run these commands from the repository root. Use the committed root `Cargo.lock`
 | `python tools/dev.py contracts` | Generated DTO/fixture drift and TypeScript checks |
 | `python tools/dev.py coverage` | Instrumented Rust tests writing LCOV for SonarQube; needs cargo-llvm-cov 0.9.1 |
 | `python tools/dev.py audit` | Network-dependent OSV dependency audit |
+| `python tools/check_baseline.py` | IDs, statuses, counts and evidence names of the security baseline |
+| `python tools/check_binaries.py --platform <os> <folder>` | Exploit mitigations of built release programs against the baseline |
 | `python tools/dev.py sandbox --offline` | Separate Windows native containment gate |
 
 - Add `--offline` only when dependencies are cached. `audit` requires network access. `check` does not run live homeservers, the native containment gate, or the dependency audit.
@@ -77,22 +105,22 @@ Run these commands from the repository root. Use the committed root `Cargo.lock`
 
 - Delegate well-bounded or repetitive reading, tracing, implementation, and checks when useful. Use the least expensive capable worker available. Parallelize independent work only.
 - Give each worker a clear scope, current baseline, authoritative requirements, edit ownership, expected output, and required verification. Preserve meaningful progress where supported.
-- Keep requirements, architecture, security, privacy, concurrency, compatibility, migrations, and data-integrity decisions with the lead agent. The lead agent does the CASA check for delegated work; a worker report does not replace it.
+- Keep requirements, architecture, security, privacy, concurrency, compatibility, migrations, and data-integrity decisions with the lead agent. The lead agent does the security baseline gate for delegated work; a worker report does not replace it.
 - Treat worker reports as claims. Inspect material results, verify important assumptions, confirm checks completed, and review high-risk changes directly. Check parallel edits for conflicts.
 - Prefer authoritative requirements, direct result inspection, completed command results, reports, targeted tests, then worker summaries. Resolve disagreements between requirements, tests, and implementation.
 
 ## Pull requests
 
-Keep descriptions brief. Explain the problem, resulting behavior, reason, CASA requirements touched, and actual validation. Use `.github/pull_request_template.md`, which has these headings and the author's CASA checkbox:
+Keep descriptions brief. Explain the problem, resulting behavior, reason, security baseline report, and actual validation. Use `.github/pull_request_template.md`, which has these headings and the author's checkbox:
 
 ```markdown
 ## Summary
 ## What changed
 ## Why it changed
-## CASA requirements this touches
+## Security baseline
 ## Tests
 ### Updated
 ### New
 ```
 
-Use `None` where no tests changed. Tick the author's checkbox only after the CASA check is done. Distinguish changed tests from checks actually run. Do not claim completion until the requested work and relevant verification are complete.
+Use `None` where no tests changed. Tick the author's checkbox only after the gate is done. Distinguish changed tests from checks actually run. Do not claim completion until the requested work and relevant verification are complete.

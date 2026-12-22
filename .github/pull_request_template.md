@@ -9,15 +9,24 @@ Use None where a section has nothing to say.
 
 ## Why it changed
 
-## CASA requirements this touches
+## Security baseline
 
 <!--
-Name each requirement in docs/casa-requirements.md that this change touches,
-by its CASA ID, with its ASVS reference where it has one, and say how it
-still holds (for example "4.1.1 (V9.1.2): TLS policy unchanged;
-tls_policy.rs still passes"). If it touches none, say why. A pull request
-without this section is sent back.
+The report of the gate in AGENTS.md ("Security baseline gate"). Name each
+requirement in docs/security/baseline.md that this change affects, with its
+status before and after and the evidence. If a standard is not affected, say
+why. A pull request without this report is sent back.
 -->
+
+```text
+Security baseline: PASS | BLOCKED | INCOMPLETE
+CASA affected:
+DASA affected:
+LOCAL affected:
+Checks run:
+Not verified:
+Existing gaps:
+```
 
 ## Tests
 
@@ -27,10 +36,11 @@ without this section is sent back.
 
 ## Author's check
 
-- [ ] Before I raised this pull request, I checked the change against
-      `docs/casa-requirements.md`. It adds no gap and erodes
-      no requirement: no status goes down, no named evidence is removed or
-      weakened, no "Not applicable" reason becomes wider or untrue, no switch,
-      build feature or environment variable turns a control off or loosens
-      it, and no project security rule beyond CASA is loosened. Where the
-      change affects a requirement, I updated its entry in that document.
+- [ ] Before I raised this pull request, I did the security baseline gate on
+      the full diff. No PASS becomes FAIL or UNKNOWN, no FAIL gets worse, and
+      new functionality meets the requirements that apply. No named evidence
+      or CI check is removed or weakened, no "N/A" or "not selected" reason
+      becomes wider or untrue, no switch, build feature or environment
+      variable turns a control off or loosens it, and no stricter project rule
+      is loosened. I updated the row of each affected requirement in
+      `docs/security/baseline.md`.

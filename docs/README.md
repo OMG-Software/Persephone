@@ -9,7 +9,7 @@
 - [SDK lifecycle completion contract](architecture/sdk-lifecycle.md): required stop-and-join ownership before lock, logout or store handoff can be approved.
 - [Image messaging design](architecture/image-messaging.md): P5 design for sending and receiving images, pixel transport and limits; built on Windows.
 - [Security design](architecture/security-design.md): proposed threat boundaries, controls, and release gates, and why the web view is the more secure design.
-- [CASA security minimum](casa-requirements.md): the 48 CASA 2.1.1 requirements (OWASP ASVS 4.0.3) that every change must keep, with status, evidence, open gaps and the rules for every pull request.
+- [Security baseline](security/baseline.md): the DASA requirements, the selected CASA requirements and our own web view controls that every change must keep, with status, evidence, open gaps and rules.
 - [Development guide](development.md): workspace commands, toolchain requirements, and local data layout.
 - [Release guide](release.md): signing secrets, cutting a draft release, and verifying downloads.
 - [Room tools](room-tools.md): drafts, partial local message search, ignore/report disclosures, room organisation, date navigation, pins, attachment browsing, search filters and connection health; implemented, with automated checks recorded and native UI/live-server acceptance open.
@@ -45,6 +45,7 @@
 
 Run records and supporting artifacts are grouped under [evidence](evidence). The [verification ledger](evidence/verification.json) records the checks, statuses, and source hashes. Historical evidence preserves original command lines and paths as provenance; use the Development guide for current commands and locations.
 
+- [Checks of the published programs](evidence/binary-checks.md): exploit mitigations, signatures and a secret scan of the unsigned `latest` files on 22 December 2026; static inspection only, nothing was run.
 - [Room tools](evidence/room-tools.md): coordinated checks passed on 1 November 2026; source hashes, behavior coverage, and remaining live/native acceptance work.
 - [Room navigation and media health](evidence/room-navigation-media-health.md): automated checks and remaining native UI/live-server acceptance.
 - [Room navigation review fixes](evidence/room-navigation-review-fixes.md): pin edits and time limits, visible date targets, UI corrections and reproducible documentation checks for PR 47.

@@ -1,0 +1,79 @@
+# Security scans for the security baseline (docs/security/baseline.md):
+# secrets in the history, and known vulnerabilities in both lockfiles.
+#
+# Static analysis is SonarQube (sonar.yml) and Clippy (check.yml). The baseline
+# document itself is checked by tests/tools in check.yml. The programs'
+# mitigations are checked in release.yml, which builds them.
+#
+# The daily run finds advisories that are published while nothing changes. A
+# new advisory fails `Dependency scan` until the baseline assesses it.
+name: Security
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  merge_group:
+  workflow_dispatch:
+  schedule:
+    - cron: "17 5 * * *"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: security-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  secrets:
+    name: Secret scan
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      GITLEAKS_VERSION: "8.30.1"
+      GITLEAKS_SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Install gitleaks
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/gitleaks.tar.gz" \
+            "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          echo "$GITLEAKS_SHA256  $RUNNER_TEMP/gitleaks.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/gitleaks.tar.gz" -C "$RUNNER_TEMP" gitleaks
+
+      # .gitleaksignore lists the known synthetic test values. Without
+      # --remerge-diff, git shows no patch for a merge, so a secret added while
+      # resolving one would be missed.
+      - name: Scan the history
+        run: '"$RUNNER_TEMP/gitleaks" git --no-banner --redact --log-opts="--remerge-diff HEAD" .'
+
+  dependencies:
+    name: Dependency scan
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.14"
+
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: "24.15.0"
+
+      - name: Audit Cargo.lock
+        run: python tools/audit_dependencies.py --require-assessed --output "$RUNNER_TEMP/rust-advisories.json"
+
+      # Reads the lockfile only: nothing is installed or run.
+      - name: Audit package-lock.json
+        if: ${{ !cancelled() }}
+        working-directory: frontend
+        run: npm audit --package-lock-only --audit-level=moderate

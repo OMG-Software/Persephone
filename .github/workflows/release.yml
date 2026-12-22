@@ -332,6 +332,10 @@ jobs:
           cp "$RUNNER_TEMP/tools/bin/cargo-tauri.exe" "$RUNNER_TEMP/stage/tauri-cli/cargo-tauri.exe"
           ls -l "$RUNNER_TEMP/stage/exes" "$RUNNER_TEMP/stage/tauri-cli"
 
+      # The programs' mitigations against the security baseline's known gaps.
+      - name: Check the programs' mitigations
+        run: python tools/check_binaries.py --platform windows "$RUNNER_TEMP/stage/exes"
+
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: stage-windows-exes-unsigned
@@ -668,7 +672,7 @@ jobs:
       - name: Install Tauri prerequisites
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev build-essential pkg-config file librsvg2-dev libayatana-appindicator3-dev libpipewire-0.3-dev libclang-dev
+          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev build-essential pkg-config file librsvg2-dev libayatana-appindicator3-dev libpipewire-0.3-dev libclang-dev rpm2cpio cpio squashfs-tools
 
       # Ubuntu 22.04's PipeWire 0.3.48 headers are older than the pipewire
       # crates need. The script unpacks hash-pinned PipeWire 1.0.5 headers and
@@ -777,6 +781,25 @@ jobs:
         run: |
           cargo tauri build --target "$TRIPLE" --no-bundle --config ../.local/release/tauri.release.json -- --locked
           cargo tauri bundle --target "$TRIPLE" --bundles appimage,deb,rpm --config ../.local/release/tauri.release.json
+
+      # The programs' mitigations against the security baseline's known gaps.
+      # Each package is checked, because bundling can change a program: the
+      # AppImage's have another library search path. The Arch package holds the
+      # .deb's files. No package is run here: the AppImage's file system starts
+      # where its ELF runtime ends, after the section headers.
+      - name: Check the programs' mitigations
+        run: |
+          bundle="$PWD/.local/build/rust/$TRIPLE/release/bundle"
+          mkdir -p "$RUNNER_TEMP/check/deb" "$RUNNER_TEMP/check/rpm" "$RUNNER_TEMP/check/appimage"
+          dpkg-deb -x "$bundle"/deb/*.deb "$RUNNER_TEMP/check/deb"
+          rpm2cpio "$bundle"/rpm/*.rpm > "$RUNNER_TEMP/check/rpm.cpio"
+          (cd "$RUNNER_TEMP/check/rpm" && cpio -idm --quiet < ../rpm.cpio)
+          offset=$(LC_ALL=C readelf -hW "$bundle"/appimage/*.AppImage | awk -F: '/Start of section headers/ {start = $2 + 0} /Size of section headers/ {size = $2 + 0} /Number of section headers/ {count = $2 + 0} END {print start + size * count}')
+          unsquashfs -no-progress -offset "$offset" -dest "$RUNNER_TEMP/check/appimage/squashfs-root" "$bundle"/appimage/*.AppImage usr/bin > /dev/null
+          for programs in deb/usr/bin rpm/usr/bin appimage/squashfs-root/usr/bin; do
+            echo "== $programs"
+            python tools/check_binaries.py --platform linux --package "${programs%%/*}" "$RUNNER_TEMP/check/$programs"
+          done
 
       - name: Collect the bundles
         run: |
@@ -1035,6 +1058,10 @@ jobs:
       - name: Bundle the app without signing
         working-directory: src-tauri
         run: cargo tauri bundle --target "$TRIPLE" --bundles app --no-sign --config ../.local/release/tauri.release.json
+
+      # The programs' mitigations against the security baseline's known gaps.
+      - name: Check the programs' mitigations
+        run: python tools/check_binaries.py --platform macos ".local/build/rust/$TRIPLE/release/bundle/macos/Persephone.app"
 
       - name: Pack the unsigned app
         run: |

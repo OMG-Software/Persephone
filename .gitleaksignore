@@ -1,0 +1,6 @@
+# Synthetic test values in the history of main (docs/evidence/binary-checks.md).
+# Add a line only for a value that was never a real secret.
+2a255573b0c75439472dde9a8aa1695e86737aee:crates/core/src/diagnostics.rs:generic-api-key:1075
+d9e914bfc295e4fbc1dccc6f54a5a82289312eb2:crates/core/tests/account.rs:generic-api-key:4511
+65d3e73ccce0de6daed778ad4b493e6af4467149:crates/core/tests/account.rs:generic-api-key:192
+a89a891f0d0a668d063b2ff7a7989b15dc6e4859:crates/core/tests/account.rs:generic-api-key:84
