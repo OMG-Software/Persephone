@@ -10,12 +10,12 @@
     "coverage": "node --test --experimental-test-coverage --test-coverage-include=\"src/**/*.ts\" --test-reporter=spec --test-reporter-destination=stdout --test-reporter=lcov --test-reporter-destination=../.local/coverage/frontend/lcov.info"
   },
   "dependencies": {
-    "@tauri-apps/api": "2.12.4",
-    "svelte": "5.57.2"
+    "@tauri-apps/api": "2.13.0",
+    "svelte": "5.60.2"
   },
   "devDependencies": {
-    "@sveltejs/vite-plugin-svelte": "7.3.1",
-    "svelte-check": "4.7.7",
+    "@sveltejs/vite-plugin-svelte": "7.3.3",
+    "svelte-check": "4.7.9",
     "typescript": "6.0.3",
     "vite": "8.4.4"
   }
