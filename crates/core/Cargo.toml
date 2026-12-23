@@ -21,7 +21,7 @@ persephone-call-protocol = { path = "../call-protocol" }
 persephone-media-protocol = { path = "../media-protocol" }
 serde = { version = "=1.0.230", features = ["derive"] }
 serde_json = "=1.0.157"
-getrandom = "=0.4.3"
+getrandom = "=0.4.4"
 # ADR-0006: Argon2id derives the key that seals the store key under the
 # profile passphrase. No default features: no password-hash strings or OS RNG.
 argon2 = { version = "=0.6.0", default-features = false, features = ["alloc", "zeroize"] }
@@ -35,7 +35,7 @@ futures-core = { version = "=0.3.34", default-features = false }
 # logger, and the patterns that remove credentials from library text. All
 # three are already in the lock through matrix-sdk and reqwest, at these
 # versions and features.
-log = { version = "=0.4.34", default-features = false }
+log = { version = "=0.4.35", default-features = false }
 regex = "=1.13.2"
 tracing = { version = "=0.1.44", default-features = false, features = ["std"] }
 # Same explicit features as the P0 Matrix fixtures; rustls-aws-lc-rs is also
@@ -56,7 +56,7 @@ reqwest = { version = "=0.13.5", default-features = false, features = ["socks"] 
 # The MSC4195 LiveKit participant identity, a SHA-256 hash (ADR-0056). The
 # version that matrix-sdk, matrix-sdk-crypto and vodozemac already use; no
 # default features.
-sha2 = { version = "=0.11.1", default-features = false }
+sha2 = { version = "=0.11.3", default-features = false }
 # net and io-util: the OAuth sign-in's loopback redirect (ADR-0030).
 tokio = { version = "=1.54.1", features = ["io-util", "macros", "net", "rt-multi-thread", "sync", "time"] }
 url = "=2.5.9"
@@ -89,8 +89,8 @@ libc = "=0.2.191"
 # ADR-0010. Both are already in the lock through the Tauri GTK stack.
 # GTK3 runs the core's prompts and file choosers on its `core-gtk` thread;
 # `gtk::glib` is used through this crate, not as a separate dependency. See
-# docs/evidence/dependencies.md for the glib 0.18.5 advisory.
-gtk = { version = "=0.18.2", default-features = false }
+# docs/evidence/dependencies.md for the glib 0.18.5 advisory, fixed with 0.19.0.
+gtk = { version = "=0.19.0", default-features = false }
 # The session bus: the Secret Service vault (plain session), the systemd user
 # manager's transient scope for the UI, and the OpenURI portal. Only the
 # blocking API on zbus's own async-io executor; no tokio integration.

@@ -25,4 +25,4 @@ wasmi = { version = "=2.0.5", default-features = false, features = [
 # Native reference decoder for the benchmark only; never a runtime dependency.
 persephone-media-decoder = { path = "../media-decoder" }
 png = { version = "=0.18.1", default-features = false }
-wat = "=1.261.0"
+wat = "=1.264.0"

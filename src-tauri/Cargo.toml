@@ -24,14 +24,14 @@ serde_json = "=1.0.157"
 # The diagnostic log (ADR-0058): this process's `log` records go to the core
 # while the user has it on. Already in the lock through tauri's stack at this
 # version.
-log = { version = "=0.4.34", default-features = false }
+log = { version = "=0.4.35", default-features = false }
 # Explicit features only. `custom-protocol` makes every build, debug included,
 # serve the embedded frontend; there is no development server. Off: devtools in
 # release, dynamic ACL changes, tracing (which records IPC payloads),
 # compression, isolation, and the Linux-only x11/dbus until Linux is built.
 # `tray-icon`: the main menu's "Minimise to tray" (ADR-0060); the crate was
 # already in the lock at this version.
-tauri = { version = "=2.12.4", default-features = false, features = [
+tauri = { version = "=2.13.0", default-features = false, features = [
   "wry",
   "common-controls-v6",
   "custom-protocol",
@@ -39,7 +39,7 @@ tauri = { version = "=2.12.4", default-features = false, features = [
 ] }
 # ADR-0022: desktop notifications (Windows toasts), shown from Rust only. No
 # capability grants the page any of its commands; the plugin has no features.
-tauri-plugin-notification = { version = "=2.7.0", default-features = false }
+tauri-plugin-notification = { version = "=2.8.1", default-features = false }
 
 [target.'cfg(unix)'.dependencies]
 # Linux and macOS: moving the core channel off descriptors 0 and 1.
@@ -49,7 +49,7 @@ libc = "=0.2.191"
 # Linux: reads which GDK display (Wayland or X11) the window opened on, for
 # the capture note (ADR-0047). The same version Tauri already links; no
 # features of its own.
-gtk = { version = "=0.18.2", default-features = false }
+gtk = { version = "=0.19.0", default-features = false }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "=0.61.2", features = [
@@ -65,11 +65,11 @@ windows-sys = { version = "=0.61.2", features = [
 ] }
 
 [build-dependencies]
-tauri-build = { version = "=2.7.3" }
+tauri-build = { version = "=2.8.0" }
 
 [dev-dependencies]
 # The mock runtime used by the IPC permission tests.
-tauri = { version = "=2.12.4", default-features = false, features = [
+tauri = { version = "=2.13.0", default-features = false, features = [
   "wry",
   "common-controls-v6",
   "custom-protocol",

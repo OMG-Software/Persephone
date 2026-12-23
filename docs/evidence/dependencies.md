@@ -260,6 +260,34 @@ Commands (Cargo 1.99.1, Cargo home `.local/cache/cargo`): `cargo update -p vodoz
 * **Audit.** `python tools/dev.py audit` queried 806 of 806 pairs and found 8 advisory entries, none of these six.
 * **Not run.** No live homeserver, and no run against a hostile one.
 
+## Dependency update, 23 December 2026
+
+All Rust and npm dependencies were checked. Each update is the newest compatible release that was published by 9 December 2026, 14 days earlier, as for `tract-onnx` in [ADR-0068](../adr/0068-add-background-blur-backgrounds-colour-filters-and-a-mirrored-preview-to-call-video.md). The two newer versions, `matrix-sdk` 0.20.1 (a security release) and Vite 8.4.4, were already pinned. The rest of `Cargo.lock` was refreshed under the same limit.
+
+| Direct dependency | From | To |
+| --- | --- | --- |
+| `tauri`, `@tauri-apps/api` | 2.12.4 | 2.13.0 |
+| `tauri-build` | 2.7.3 | 2.8.0 |
+| `tauri-plugin-notification` | 2.7.0 | 2.8.1 |
+| `gtk` | 0.18.2 | 0.19.0 |
+| `tract-onnx` | 0.23.10 | 0.23.11 |
+| `sha2` | 0.11.1 | 0.11.3 |
+| `anyhow` | 1.0.104 | 1.0.105 |
+| `getrandom` | 0.4.3 | 0.4.4 |
+| `log` | 0.4.34 | 0.4.35 |
+| `wat` (tests) | 1.261.0 | 1.264.0 |
+| `svelte` | 5.57.2 | 5.60.2 |
+| `@sveltejs/vite-plugin-svelte` | 7.3.1 | 7.3.3 |
+| `svelte-check` | 4.7.7 | 4.7.9 |
+
+* **Advisories.** `python tools/dev.py audit` queried 810 of 810 pairs and found 5 advisory entries; there were 8. Tauri 2.13.0 uses GTK bindings 0.19, so `glib` goes from 0.18.5 to 0.22.11 (GHSA-wrw7-89jp-8q8g, RUSTSEC-2024-0429) and `proc-macro-error` (RUSTSEC-2024-0370) is gone. The other five are maintenance notices with unchanged dispositions. `npm audit` finds nothing.
+* **Tauri review.** Between the published 2.12.4 and 2.13.0 crates, `src/ipc/protocol.rs` and `src/ipc/authority.rs` are identical, so the findings of the [IPC review](tauri-ipc.md) still apply. The page now loads from `tauri://localhost/` with a final slash on Linux and macOS; the navigation check compares the scheme and host, so it still accepts only the app. The notification plugin changes only Android options.
+* **Tauri CLI stays at 2.12.3.** From 2.13.0 the bundler downloads a prebuilt GStreamer plugin and puts it in every `.deb` and `.rpm`, also when the `asset://` protocol is off (`copy_gst_plugin` in `tauri-bundler`). Persephone does not use it. The bundle-type marker that the CLI looks for in the program is the same in both versions. No bundle was built with this pair here; the release workflow does that on `main`.
+* **Compiled graph.** `cargo tree` for Linux x64, Windows x64 and macOS arm64 was compared for each program. The features of `rustls`, `reqwest`, `matrix-sdk`, `aws-lc-rs`, `wasmi` and `tauri` are the same. The only new crate that every network program compiles is `utf_types`, under `utf8_iter`, by the same author.
+* **Not taken.** `matrix-sdk` 0.21.0 (six days old, breaking), and `rusqlite`, which must match the SDK's. `livekit` 0.13 or later: the three vendored crates need their patches again. `windows` and `windows-sys` 0.101 (breaking; needs a Windows build). `zbus` 6 (breaking; the notification plugin still needs 5). TypeScript 7 (`svelte-check` needs 7.1, which is too new). CI actions, the Rust and Node.js versions and the release tools were not changed.
+* **Checks.** On Fedora 45 x64 with Rust 1.100.1 and Node.js 24.22.3, every command of `python tools/dev.py check` was run, some at the same time, and each exited 0: 1553 workspace tests, 424 call worker tests and 1136 core tests with the development feature (these repeat the core's own), Clippy, format, contracts, frontend and Python tests. No source code changed. Lock SHA-256 before: `62ed2c27…6f37`; after: `2d00c9a8…bb88`.
+* **Not run.** Windows and macOS builds, Rust 1.99.1 (the version CI pins), the ignored live Linux tests (Secret Service and UI scope), a release bundle and its mitigation check, live homeservers and calls. The app was not started, so the GTK 0.19 windows have not been seen.
+
 ## Historical per-package inventory
 
 Before the repository restructure, five separate Rust lockfiles were audited: matrix (412 registry entries), storage (260), resources (0), Windows sandbox (2), and contracts (20), for 418 distinct crate/version pairs after deduplication. Those counts and package-specific notes describe that earlier workspace shape. They are not the scope of the current single-lockfile result above, and the current JSON must not be interpreted as five separate lockfile reports.

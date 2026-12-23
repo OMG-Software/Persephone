@@ -14,7 +14,7 @@ livekit = { version = "=0.11.0", default-features = false, features = ["native",
 livekit-signaling = { version = "=0.2.0", default-features = false }
 # The diagnostic log (ADR-0058): LiveKit and libwebrtc report through `log`.
 # Already in the lock through livekit at this version.
-log = { version = "=0.4.34", default-features = false }
+log = { version = "=0.4.35", default-features = false }
 tokio = { version = "=1.54.1", features = ["macros", "net", "rt-multi-thread", "sync", "time"] }
 tokio-stream = { version = "=0.1.19", default-features = false }
 zeroize = "=1.9.2"
@@ -22,7 +22,7 @@ zeroize = "=1.9.2"
 # model. No default feature: `transformers` (language-model operators) is not
 # needed. tract starts a thread pool only with `tract-linalg/multithread-mm`,
 # which stays off.
-tract-onnx = { version = "=0.23.10", default-features = false }
+tract-onnx = { version = "=0.23.11", default-features = false }
 
 [target.'cfg(windows)'.dependencies]
 # Camera capture through Media Foundation (ADR-0048), the frame pipe of the
@@ -118,7 +118,7 @@ objc2-core-video = { version = "=0.3.2", default-features = false, features = [
 [dev-dependencies]
 # The SHA-256 test of the embedded segmenter model (ADR-0068). The same
 # version as `persephone-core` uses, so the lock gains no crate.
-sha2 = { version = "=0.11.1", default-features = false }
+sha2 = { version = "=0.11.3", default-features = false }
 
 [features]
 # Development only: run without the contained launcher and report the
